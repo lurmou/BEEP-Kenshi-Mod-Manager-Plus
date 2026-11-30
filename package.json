@@ -14,23 +14,22 @@
   "homepage": "https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus#readme",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win dir && node -e \"require('child_process').execSync(require('path').join('node_modules','rcedit','bin','rcedit-x64.exe')+' \\\"dist/win-unpacked/BEEP Kenshi Mod Manager.exe\\\" --set-icon icon.ico')\"",
-    "build:linux": "electron-builder --linux dir"
+    "build": "electron-builder --win dir && node tools/postbuild.js win",
+    "build:linux": "electron-builder --linux dir && node tools/postbuild.js linux",
+    "manifest": "node tools/make-version-json.js"
   },
   "build": {
     "appId": "com.beepkenshi.modmanagerplus",
     "productName": "BEEP Kenshi Mod Manager Plus",
     "win": {
-      "target": ["dir", "zip"],
+      "target": "dir",
       "icon": "icon.ico",
-      "signAndEditExecutable": false,
-      "artifactName": "BEEP-Plus-${version}-win.zip"
+      "signAndEditExecutable": false
     },
     "linux": {
-      "target": ["dir", "zip"],
+      "target": "dir",
       "icon": "icon.png",
-      "category": "Game",
-      "artifactName": "BEEP-Plus-${version}-linux.zip"
+      "category": "Game"
     },
     "files": [
       "main.js",

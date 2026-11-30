@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// Post-build step for BEEP Plus.
+//
+// electron-builder is invoked with `--dir` only, because two things have to happen
+// before the release archive is valid:
+//
+//   1. The Windows exe needs its icon and version strings. electron-builder skips that
+//      when signAndEditExecutable is false, so rcedit is run here.
+//   2. The zip the in-app updater downloads must be created AFTER step 1 — otherwise
+//      the archive ships an exe with the default Electron icon.
+//
+// Usage: node tools/postbuild.js [win|linux]
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const pkg = require('../package.json');
+const root = path.join(__dirname, '..');
+const dist = path.join(root, 'dist');
+const platform = process.argv[2] || 'win';
+
+const productName = pkg.build.productName;
+const unpacked = path.join(dist, `${platform}-unpacked`);
+
+if (!fs.existsSync(unpacked)) {
+  console.error(`Missing ${unpacked}. Run electron-builder first.`);
+  process.exit(1);
+}
+
+function stampWindowsExe() {
+  const exe = path.join(unpacked, `${productName}.exe`);
+  const rcedit = path.join(root, 'node_modules', 'rcedit', 'bin', 'rcedit-x64.exe');
+
+  if (!fs.existsSync(exe)) {
+    console.warn(`warning: ${exe} not found, skipping icon/version stamp`);
+    return;
+  }
+  if (!fs.existsSync(rcedit)) {
+    console.warn('warning: rcedit not installed, skipping icon/version stamp');
+    return;
+  }
+
+  try {
+    const exeArgs = [
+      exe,
+      '--set-icon', path.join(root, 'icon.ico'),
+      '--set-file-version', pkg.version,
+      '--set-product-version', pkg.version,
+      '--set-version-string', 'ProductName', productName,
+      '--set-version-string', 'FileDescription', productName,
+    ];
+    execFileSync(rcedit, exeArgs, { stdio: 'inherit' });
+    console.log(`Stamped ${path.basename(exe)} (icon, version ${pkg.version})`);
+  } catch (err) {
+    // Not fatal: the build is still publishable, just with default metadata.
+    console.warn('warning: rcedit failed, exe metadata left untouched:', err.message);
+  }
+}
+
+function makeZip(zipPath) {
+  fs.rmSync(zipPath, { force: true });
+
+  // 7za ships with electron-builder and is much faster than Compress-Archive on a
+  // few-hundred-MB app directory.
+  try {
+    const seven = require('7zip-bin');
+    execFileSync(seven.path7za, ['a', '-tzip', '-mx=5', zipPath, '.'], {
+      cwd: unpacked,
+      stdio: 'inherit',
+    });
+    return;
+  } catch (err) {
+    console.warn('warning: 7za unavailable, falling back to Compress-Archive:', err.message);
+  }
+
+  const ps = `Compress-Archive -Path '${path.join(unpacked, '*')}' -DestinationPath '${zipPath}' -CompressionLevel Optimal -Force`;
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'inherit' });
+}
+
+if (platform === 'win') stampWindowsExe();
+
+const zipName = `BEEP-Plus-${pkg.version}-${platform}.zip`;
+const zipPath = path.join(dist, zipName);
+makeZip(zipPath);
+
+const sizeMb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
+console.log(`Wrote ${zipPath} (${sizeMb} MB)`);
+console.log(`Workshop upload folder: ${unpacked}`);
