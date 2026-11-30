@@ -361,6 +361,51 @@ body.kenshi-theme .category-column.drop-after::after {
   background: #e0b070;
 }
 
+/* ===== Column skeleton while scanning ===== */
+/* A spinner alone tells you nothing about what is coming. Three column-shaped blocks
+   preview the layout, which is exactly what the lexicon asks for past one second. */
+.category-columns.is-loading {
+  position: relative;
+}
+
+.category-columns.is-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background-image:
+    linear-gradient(#1c1c22, #1c1c22),
+    linear-gradient(#1c1c22, #1c1c22),
+    linear-gradient(#1c1c22, #1c1c22);
+  background-repeat: no-repeat;
+  background-size: 23% 100%, 23% 100%, 23% 100%;
+  background-position: 0 0, 25.5% 0, 51% 0;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+body.kenshi-theme .category-columns.is-loading::after {
+  background-image:
+    linear-gradient(#332a22, #332a22),
+    linear-gradient(#332a22, #332a22),
+    linear-gradient(#332a22, #332a22);
+}
+
+/* Destructive confirmation must not look like the safe one. */
+.btn-danger {
+  background: #a54a4a;
+  border-color: #a54a4a;
+  color: #fff;
+}
+
+.btn-danger:hover {
+  background: #bf5c5c;
+}
+
 /* ===== Keyboard focus ===== */
 /* Nothing in the app had a focus ring — buttons, menu items, tabs, cards and column
    headers were all invisible to keyboard navigation. :focus-visible keeps it off for
@@ -416,10 +461,10 @@ body.kenshi-theme .column-empty {
 
 .toast-container {
   position: fixed;
-  top: 14px;
+  bottom: 46px;
   right: 14px;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   gap: 8px;
   z-index: 2000;
   pointer-events: none;
@@ -455,12 +500,12 @@ body.kenshi-theme .column-empty {
 
 .toast.toast-out {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(6px);
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
 @keyframes toast-in {
-  from { opacity: 0; transform: translateY(-8px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 

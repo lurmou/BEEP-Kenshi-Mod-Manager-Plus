@@ -89,7 +89,7 @@ function showInputModal(title, defaultValue) {
   });
 }
 
-function showConfirmModal(title) {
+function showConfirmModal(title, danger = false) {
   return new Promise((resolve) => {
     const overlay = document.getElementById('input-modal');
     const input = document.getElementById('input-modal-input');
@@ -100,11 +100,15 @@ function showConfirmModal(title) {
     titleEl.textContent = title;
     input.classList.add('hidden');
     overlay.classList.remove('hidden');
+    // Destructive actions get a red confirm button: "Cancel" and "Delete" must not
+    // look equally inviting.
+    okBtn.classList.toggle('btn-danger', danger);
     okBtn.focus();
 
     function cleanup() {
       overlay.classList.add('hidden');
       input.classList.remove('hidden');
+      okBtn.classList.remove('btn-danger');
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
     }
@@ -225,6 +229,9 @@ async function showMainScreen() {
 
 async function loadMods() {
   setBusy(t('status.loading'));
+  // Scanning a few hundred mods takes over a second on a cold cache. A bare spinner
+  // reads as "frozen" — the column skeleton shows the shape that is coming.
+  columnsContainer.classList.add('is-loading');
   try {
     mods = await window.api.discoverMods(config);
     applyCategoriesToMods();
@@ -272,6 +279,8 @@ async function loadMods() {
     updateDepStatus();
   } catch (err) {
     setStatus(t('status.loadError', { error: err.message }), 'error');
+  } finally {
+    columnsContainer.classList.remove('is-loading');
   }
 }
 
@@ -2907,6 +2916,14 @@ contextMenu.addEventListener('click', async (e) => {
     renderColumns();
     return;
   } else if (action === 'delete') {
+    // The confirmation lived on the column-header button that was removed in v1.3.5;
+    // without it this menu entry deleted a category outright, moving every mod in it
+    // back to Uncategorized.
+    const confirmed = await showConfirmModal(
+      t('confirm.deleteCategory', { name: categoryLabel(cat) }),
+      true
+    );
+    if (!confirmed) { hideContextMenu(); return; }
     // Move all mods in this category to uncategorized
     for (const mod of mods) {
       if (mod.category === cat.id) {
@@ -3037,7 +3054,7 @@ addCategoryBtn.addEventListener('click', () => {
 
 const resetCategoriesBtn = document.getElementById('reset-categories-btn');
 resetCategoriesBtn.addEventListener('click', async () => {
-  const confirmed = await showConfirmModal(t('confirm.resetCategories'));
+  const confirmed = await showConfirmModal(t('confirm.resetCategories'), true);
   if (!confirmed) return;
 
   // Move all mods to uncategorized
@@ -3180,7 +3197,7 @@ async function refreshPacksList() {
     delBtn.className = 'btn btn-danger-subtle';
     delBtn.textContent = t('packs.del');
     delBtn.addEventListener('click', async () => {
-      const confirmed = await showConfirmModal(t('confirm.deletePack', { name: pack.name }));
+      const confirmed = await showConfirmModal(t('confirm.deletePack', { name: pack.name }), true);
       if (!confirmed) return;
       await window.api.deletePack(pack.name);
       refreshPacksList();
