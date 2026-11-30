@@ -1727,6 +1727,32 @@ function computeLoadOrder() {
 
 // ===== Category Helpers =====
 
+// categories[].name stays English on purpose: it is the stable key used by the
+// export format, the AI prompt and the auto-sort rules. Only what the user sees is
+// translated. Renaming a category renames the stored value, in which case there is
+// no mapping and the user's own text is shown as-is.
+const CATEGORY_LABEL_KEYS = {
+  'ui, graphics, performance': 'category.ui',
+  'animations': 'category.animations',
+  'new races & race edits': 'category.races',
+  'animals': 'category.animals',
+  'game starts': 'category.gameStarts',
+  'faction edits & additions': 'category.factions',
+  'buildings': 'category.buildings',
+  'armor & weapons': 'category.weapons',
+  'overhauls & world changes': 'category.overhauls',
+  'patches': 'category.patches',
+  'economy': 'category.economy',
+};
+
+function categoryLabel(cat) {
+  if (!cat) return '';
+  const key = CATEGORY_LABEL_KEYS[String(cat.name || '').toLowerCase().trim()];
+  if (!key) return cat.name;
+  const label = t(key);
+  return label === key ? cat.name : label;
+}
+
 function getModsForCategory(catId) {
   const catMods = mods.filter((m) => m.category === catId);
   const orderList = modOrders[catId] || [];
@@ -1842,7 +1868,7 @@ function renderColumns() {
   pinnedPanel.innerHTML = '';
 
   for (const cat of allCats) {
-    const column = createColumn(cat.id, cat.name, cat.color || '#555', globalOrder);
+    const column = createColumn(cat.id, categoryLabel(cat), cat.color || '#555', globalOrder);
     if (uncategorizedPinned && cat.id === UNCATEGORIZED) {
       // Add search filter input
       const searchBox = document.createElement('div');
@@ -2047,7 +2073,7 @@ function createColumn(catId, name, color, globalOrder) {
       e.stopPropagation();
       const cat = categories.find((c) => c.id === catId);
       if (!cat) return;
-      const confirmed = await showConfirmModal(t('confirm.deleteCategory', { name: cat.name }));
+      const confirmed = await showConfirmModal(t('confirm.deleteCategory', { name: categoryLabel(cat) }));
       if (!confirmed) return;
       for (const mod of mods) {
         if (mod.category === cat.id) {
@@ -2672,7 +2698,7 @@ function showModContextMenu(x, y, mod) {
     dot.className = 'context-cat-dot';
     dot.style.backgroundColor = cat.color;
     item.appendChild(dot);
-    item.appendChild(document.createTextNode(cat.name));
+    item.appendChild(document.createTextNode(categoryLabel(cat)));
     item.addEventListener('click', () => {
       for (const m of bulkMods) {
         moveMod(m, cat.id, null, true);
@@ -2784,7 +2810,7 @@ addCategoryBtn.addEventListener('click', () => {
   for (const cat of sorted) {
     const opt = document.createElement('option');
     opt.value = cat.id;
-    opt.textContent = cat.name;
+    opt.textContent = categoryLabel(cat);
     posSelect.appendChild(opt);
   }
   const endOpt = document.createElement('option');
@@ -4082,7 +4108,15 @@ async function init() {
     modNotes = config.modNotes || {};
     if (typeof config.mapZoomSpeed === 'number') mapZoomSpeed = config.mapZoomSpeed;
     if (typeof config.columnScrollSpeed === 'number') columnScrollSpeed = config.columnScrollSpeed;
-    uncategorizedPinned = config.uncategorizedPinned || false;
+    // The uncategorized column used to sit collapsed at the far right, so every
+    // sorting session began with a horizontal scroll to reach the mods that need
+    // sorting. Dock it once by default; afterwards the button wins.
+    if (!config.pinDefaultApplied) {
+      uncategorizedPinned = true;
+      config.pinDefaultApplied = true;
+    } else {
+      uncategorizedPinned = config.uncategorizedPinned === true;
+    }
     if (uncategorizedPinned) {
       pinUncatBtn.classList.add('btn-pinned-active');
       pinUncatBtn.textContent = t('toolbar.unpinUncat');

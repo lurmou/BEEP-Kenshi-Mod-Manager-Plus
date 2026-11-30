@@ -94,6 +94,24 @@ for (const rel of ['worker/conflict-worker.js', 'lib/conflict-detector.js']) {
   }
 }
 
+// A stale output directory ships old code under a new version number. That happens
+// when electron-builder cannot delete the previous appOutDir (locked files, sandbox
+// guards) and silently reuses it. Compare what is actually inside the archive.
+let packagedVersion = null;
+try {
+  const asar = require('@electron/asar');
+  packagedVersion = JSON.parse(asar.extractFile(asarPath, 'package.json').toString('utf8')).version;
+} catch (err) {
+  console.error(`Could not read app.asar metadata: ${err.message}`);
+  process.exit(1);
+}
+
+if (packagedVersion !== pkg.version) {
+  console.error(`Packaged version is ${packagedVersion}, expected ${pkg.version}.`);
+  console.error('The output directory is stale — remove dist/ and rebuild.');
+  process.exit(1);
+}
+
 if (platform === 'win') stampWindowsExe();
 
 const zipName = `BEEP-Plus-${pkg.version}-${platform}.zip`;

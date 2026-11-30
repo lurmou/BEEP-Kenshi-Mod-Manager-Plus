@@ -232,7 +232,7 @@ body::after {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 10px 16px;
+  padding: 8px 14px;
   background: #141418;
   border-bottom: 1px solid #252528;
 }
@@ -253,6 +253,7 @@ body::after {
 .toolbar-left h2 {
   color: #8ab4f8;
   font-size: 16px;
+  white-space: nowrap;
 }
 
 .mod-count {
@@ -310,9 +311,30 @@ body::after {
 .toolbar-right {
   display: flex;
   gap: 4px;
+  row-gap: 6px;
   margin-left: auto;
   align-items: center;
   flex-wrap: wrap;
+}
+
+/* Secondary actions stay available but read as quieter than Save / Play, so the
+   eye lands on the two things that actually end a session. */
+#fcs-btn,
+#mods-folder-btn,
+#link-all-btn,
+#unlink-all-btn,
+#export-list-btn,
+#import-list-btn {
+  opacity: 0.78;
+}
+
+#fcs-btn:hover,
+#mods-folder-btn:hover,
+#link-all-btn:hover,
+#unlink-all-btn:hover,
+#export-list-btn:hover,
+#import-list-btn:hover {
+  opacity: 1;
 }
 
 .btn-group {
@@ -423,7 +445,7 @@ body.kenshi-theme .pinned-search-input::placeholder {
 }
 
 .category-column {
-  min-width: 200px;
+  min-width: 175px;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -874,8 +896,8 @@ body.kenshi-theme .drag-ghost-more {
 
 /* ===== Detail Panel (left sidebar) ===== */
 .detail-panel {
-  width: 280px;
-  min-width: 100px;
+  width: 264px;
+  min-width: 180px;
   flex-shrink: 0;
   background: #141418;
   border-right: none;
