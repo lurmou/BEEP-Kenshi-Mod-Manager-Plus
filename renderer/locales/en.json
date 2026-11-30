@@ -64,6 +64,8 @@
   "category.patches": "Patches",
   "category.economy": "Economy",
   "category.translations": "Translations",
+  "category.emptyColumn": "Drop mods here",
+  "category.emptyUncat": "Nothing left to sort",
   "toolbar.themeDark": "Dark",
   "toolbar.themeKenshi": "Kenshi",
   "toolbar.fcs": "FCS",

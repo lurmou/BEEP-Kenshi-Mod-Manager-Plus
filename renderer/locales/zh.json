@@ -64,6 +64,8 @@
   "category.patches": "补丁",
   "category.economy": "经济",
   "category.translations": "汉化 / 译本",
+  "category.emptyColumn": "把模组拖到这里",
+  "category.emptyUncat": "没有待分类的模组",
   "toolbar.themeDark": "暗色",
   "toolbar.themeKenshi": "Kenshi",
 

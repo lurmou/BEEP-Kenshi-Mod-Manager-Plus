@@ -317,6 +317,55 @@ body::after {
   flex-wrap: wrap;
 }
 
+/* ===== Keyboard focus ===== */
+/* Nothing in the app had a focus ring — buttons, menu items, tabs, cards and column
+   headers were all invisible to keyboard navigation. :focus-visible keeps it off for
+   mouse users and shows it only when Tab is used. */
+:focus-visible {
+  outline: 2px solid #8ab4f8;
+  outline-offset: 2px;
+}
+
+body.kenshi-theme :focus-visible {
+  outline-color: #e0b070;
+}
+
+/* Buttons must not rely on colour alone to look primary: Play is the single filled
+   accent on screen, everything else is secondary or ghost. */
+.btn-play {
+  background: transparent;
+  border-color: #3a8a3a;
+  color: #7cc47c;
+}
+
+.btn-play:hover {
+  background: rgba(58, 138, 58, 0.18);
+  color: #9ada9a;
+}
+
+body.kenshi-theme .btn-play {
+  border-color: #8a7a45;
+  color: #d8c078;
+}
+
+body.kenshi-theme .btn-play:hover {
+  background: rgba(138, 122, 69, 0.2);
+  color: #efd79a;
+}
+
+/* Empty column: say what to do next, not just nothing. */
+.column-empty {
+  padding: 20px 12px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #6f6f7a;
+  text-align: center;
+}
+
+body.kenshi-theme .column-empty {
+  color: #9a8a70;
+}
+
 /* ===== Toasts (top-right, auto-dismiss) ===== */
 /* Every action button lives in the top-right toolbar, but feedback used to appear
    in the bottom-left status bar — far from where the eye already is. */

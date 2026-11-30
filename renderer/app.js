@@ -2161,6 +2161,14 @@ function createColumn(catId, name, color, globalOrder) {
     modsList.appendChild(createModCard(mod, color, globalOrder));
   }
 
+  // An empty column used to be a blank rectangle. Say what goes there instead.
+  if (catMods.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'column-empty';
+    empty.textContent = t(catId === UNCATEGORIZED ? 'category.emptyUncat' : 'category.emptyColumn');
+    modsList.appendChild(empty);
+  }
+
   // Drop zone for the column (empty area)
   modsList.addEventListener('dragover', (e) => {
     e.preventDefault();
