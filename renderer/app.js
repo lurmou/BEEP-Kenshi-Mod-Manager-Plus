@@ -1986,23 +1986,8 @@ function createColumn(catId, name, color, globalOrder) {
   header.className = 'column-header';
   header.style.borderTopColor = color;
 
-  // Category toggle checkbox
   const catMods = getModsForCategory(catId);
   const activeInCat = catMods.filter((m) => m.active);
-  const headerCb = document.createElement('input');
-  headerCb.type = 'checkbox';
-  headerCb.className = 'column-header-checkbox';
-  headerCb.checked = catMods.length > 0 && activeInCat.length === catMods.length;
-  headerCb.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const turnOn = headerCb.checked;
-    for (const mod of catMods) {
-      mod.active = turnOn;
-    }
-    syncModCategories();
-    persistConfig();
-    renderColumns();
-  });
 
   const headerName = document.createElement('span');
   headerName.className = 'column-header-name';
@@ -2059,36 +2044,6 @@ function createColumn(catId, name, color, globalOrder) {
       showContextMenu(e.clientX, e.clientY, catId);
     });
 
-    // Direction-aware move buttons
-    const upIcon = verticalLayout ? '\u25B2' : '\u25C0';
-    const downIcon = verticalLayout ? '\u25BC' : '\u25B6';
-
-    function swapCategory(direction) {
-      const sorted = [...categories].sort((a, b) => a.order - b.order);
-      const idx = sorted.findIndex((c) => c.id === catId);
-      const swapIdx = idx + direction;
-      if (swapIdx < 0 || swapIdx >= sorted.length) return;
-      // Simple order value swap
-      const tmp = sorted[idx].order;
-      sorted[idx].order = sorted[swapIdx].order;
-      sorted[swapIdx].order = tmp;
-      syncModCategories();
-      persistConfig();
-      renderColumns();
-    }
-
-    const moveUp = document.createElement('span');
-    moveUp.className = 'column-move-btn';
-    moveUp.textContent = upIcon;
-    moveUp.title = verticalLayout ? t('category.moveUp') : t('category.moveLeft');
-    moveUp.addEventListener('click', (e) => { e.stopPropagation(); swapCategory(-1); });
-
-    const moveDown = document.createElement('span');
-    moveDown.className = 'column-move-btn';
-    moveDown.textContent = downIcon;
-    moveDown.title = verticalLayout ? t('category.moveDown') : t('category.moveRight');
-    moveDown.addEventListener('click', (e) => { e.stopPropagation(); swapCategory(1); });
-
     const headerRow1 = document.createElement('div');
     headerRow1.className = 'column-header-row';
     headerRow1.append(headerName, headerCount);
@@ -2110,34 +2065,12 @@ function createColumn(catId, name, color, globalOrder) {
       colorPicker.click();
     });
 
-    // Delete button
-    const deleteBtn = document.createElement('span');
-    deleteBtn.className = 'column-move-btn column-delete-btn';
-    deleteBtn.textContent = '\u2715';
-    deleteBtn.title = t('category.deleteTooltip');
-    deleteBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const cat = categories.find((c) => c.id === catId);
-      if (!cat) return;
-      const confirmed = await showConfirmModal(t('confirm.deleteCategory', { name: categoryLabel(cat) }));
-      if (!confirmed) return;
-      for (const mod of mods) {
-        if (mod.category === cat.id) {
-          mod.category = UNCATEGORIZED;
-          delete modCategories[mod.filename];
-        }
-      }
-      categories = categories.filter((c) => c.id !== cat.id);
-      delete modOrders[cat.id];
-      categories.sort((a, b) => a.order - b.order).forEach((c, i) => c.order = i);
-      syncModCategories();
-      persistConfig();
-      renderColumns();
-    });
-
+    // Only colour and collapse stay on the header. Enabling, reordering and
+    // deleting a category all live in the right-click menu: the header used to
+    // carry six controls and was louder than the mods it described.
     const headerRow2 = document.createElement('div');
     headerRow2.className = 'column-header-row';
-    headerRow2.append(headerCb, moveUp, moveDown, colorBtn, minimizeBtn, deleteBtn);
+    headerRow2.append(colorBtn, minimizeBtn);
 
     header.append(headerRow1, headerRow2);
   } else {
@@ -2147,7 +2080,7 @@ function createColumn(catId, name, color, globalOrder) {
 
     const headerRow2 = document.createElement('div');
     headerRow2.className = 'column-header-row';
-    headerRow2.append(headerCb, minimizeBtn);
+    headerRow2.append(minimizeBtn);
 
     header.append(headerRow1, headerRow2);
   }
@@ -2789,6 +2722,29 @@ contextMenu.addEventListener('click', async (e) => {
     colorPicker.value = cat.color;
     colorPicker.dataset.catId = cat.id;
     colorPicker.click();
+  } else if (action === 'enable-all' || action === 'disable-all') {
+    const turnOn = action === 'enable-all';
+    for (const mod of mods) {
+      if (mod.category === cat.id) mod.active = turnOn;
+    }
+    hideContextMenu();
+    syncModCategories();
+    persistConfig();
+    renderColumns();
+    return;
+  } else if (action === 'move-earlier' || action === 'move-later') {
+    const sorted = [...categories].sort((a, b) => a.order - b.order);
+    const idx = sorted.findIndex((c) => c.id === cat.id);
+    const swapIdx = idx + (action === 'move-earlier' ? -1 : 1);
+    hideContextMenu();
+    if (swapIdx < 0 || swapIdx >= sorted.length) return;
+    const tmp = sorted[idx].order;
+    sorted[idx].order = sorted[swapIdx].order;
+    sorted[swapIdx].order = tmp;
+    syncModCategories();
+    persistConfig();
+    renderColumns();
+    return;
   } else if (action === 'delete') {
     // Move all mods in this category to uncategorized
     for (const mod of mods) {

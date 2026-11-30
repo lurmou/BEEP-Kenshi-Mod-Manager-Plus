@@ -48,6 +48,10 @@
   "toolbar.aiExport": "AI 排序导出",
   "toolbar.aiImport": "AI 排序导入",
 
+  "category.enableAll": "启用本列全部模组",
+  "category.disableAll": "禁用本列全部模组",
+  "category.moveEarlier": "在加载顺序中前移",
+  "category.moveLater": "在加载顺序中后移",
   "category.ui": "界面、画面与性能",
   "category.animations": "动画",
   "category.races": "新种族与种族编辑",

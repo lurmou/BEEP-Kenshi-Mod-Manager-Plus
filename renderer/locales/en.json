@@ -48,6 +48,10 @@
   "toolbar.aiExport": "AI Sort Export",
   "toolbar.aiImport": "AI Sort Import",
 
+  "category.enableAll": "Enable all mods in this category",
+  "category.disableAll": "Disable all mods in this category",
+  "category.moveEarlier": "Move earlier in load order",
+  "category.moveLater": "Move later in load order",
   "category.ui": "UI, Graphics, Performance",
   "category.animations": "Animations",
   "category.races": "New Races & Race Edits",
