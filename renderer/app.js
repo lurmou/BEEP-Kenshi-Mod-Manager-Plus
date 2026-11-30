@@ -2040,6 +2040,30 @@ function renderColumns() {
   updateDepStatus();
 }
 
+// ===== Category drag-reorder =====
+// Dragging a column header reorders the categories. Order values are rewritten to
+// 0..n-1 afterwards, the same normalisation the delete path uses, so nothing has to
+// know about gaps.
+let draggingCatId = null;
+
+function reorderCategory(sourceId, targetId, before) {
+  if (!sourceId || !targetId || sourceId === targetId) return;
+  const sorted = [...categories].sort((a, b) => a.order - b.order);
+  const srcIdx = sorted.findIndex((c) => c.id === sourceId);
+  if (srcIdx < 0) return;
+
+  const [moved] = sorted.splice(srcIdx, 1);
+  const dstIdx = sorted.findIndex((c) => c.id === targetId);
+  if (dstIdx < 0) return;
+
+  sorted.splice(before ? dstIdx : dstIdx + 1, 0, moved);
+  sorted.forEach((c, i) => { c.order = i; });
+
+  syncModCategories();
+  persistConfig();
+  renderColumns();
+}
+
 function createColumn(catId, name, color, globalOrder) {
   const col = document.createElement('div');
   col.className = 'category-column';
@@ -2108,6 +2132,67 @@ function createColumn(catId, name, color, globalOrder) {
       showContextMenu(e.clientX, e.clientY, catId);
     });
 
+    // ---- Drag the header to reorder categories ----
+    header.draggable = true;
+
+    header.addEventListener('dragstart', (e) => {
+      draggingCatId = catId;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', catId);
+
+      // Same trap as the mod cards: the header sits inside a scrolling area, so the
+      // browser's default drag image becomes the whole column. Build a small one.
+      const ghost = document.createElement('div');
+      ghost.className = 'drag-ghost';
+      ghost.style.width = `${Math.max(120, Math.min(220, header.offsetWidth))}px`;
+      const item = document.createElement('div');
+      item.className = 'drag-ghost-item';
+      item.textContent = name;
+      ghost.appendChild(item);
+      document.body.appendChild(ghost);
+      void ghost.offsetWidth;
+      e.dataTransfer.setDragImage(ghost, 12, 12);
+      setTimeout(() => ghost.remove(), 0);
+
+      requestAnimationFrame(() => col.classList.add('column-dragging'));
+    });
+
+    header.addEventListener('dragover', (e) => {
+      if (!draggingCatId || draggingCatId === catId) return;
+      // Stop the column's own drop handler from treating this as "move mods here".
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = header.getBoundingClientRect();
+      const before = verticalLayout
+        ? e.clientY < rect.top + rect.height / 2
+        : e.clientX < rect.left + rect.width / 2;
+      col.classList.toggle('drop-before', before);
+      col.classList.toggle('drop-after', !before);
+    });
+
+    header.addEventListener('dragleave', () => {
+      col.classList.remove('drop-before', 'drop-after');
+    });
+
+    header.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const before = col.classList.contains('drop-before');
+      col.classList.remove('drop-before', 'drop-after');
+      const source = draggingCatId;
+      draggingCatId = null;
+      reorderCategory(source, catId, before);
+    });
+
+    header.addEventListener('dragend', () => {
+      draggingCatId = null;
+      col.classList.remove('column-dragging');
+      document.querySelectorAll('.drop-before, .drop-after').forEach((el) => {
+        el.classList.remove('drop-before', 'drop-after');
+      });
+    });
+
     const headerRow1 = document.createElement('div');
     headerRow1.className = 'column-header-row';
     headerRow1.append(headerName, headerCount);
@@ -2171,8 +2256,9 @@ function createColumn(catId, name, color, globalOrder) {
 
   // Drop zone for the column (empty area)
   modsList.addEventListener('dragover', (e) => {
+    if (draggingCatId) return; // reordering a column header, not moving mods
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
+    e.dataTransfer.dropEffect = 'move'; 'move';
     // Only highlight column if not over a card
     if (e.target === modsList) {
       col.classList.add('drag-over-column');
@@ -2186,6 +2272,7 @@ function createColumn(catId, name, color, globalOrder) {
   });
 
   modsList.addEventListener('drop', (e) => {
+    if (draggingCatId) return;
     e.preventDefault();
     col.classList.remove('drag-over-column');
     const data = e.dataTransfer.getData('text/plain');
@@ -2431,6 +2518,7 @@ function createModCard(mod, catColor, globalOrder) {
   });
 
   card.addEventListener('dragover', (e) => {
+    if (draggingCatId) return; // reordering a column header
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'move';
@@ -2450,6 +2538,7 @@ function createModCard(mod, catColor, globalOrder) {
   });
 
   card.addEventListener('drop', (e) => {
+    if (draggingCatId) return;
     e.preventDefault();
     e.stopPropagation();
     const droppedAbove = card.classList.contains('drop-above');

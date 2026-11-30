@@ -317,6 +317,50 @@ body::after {
   flex-wrap: wrap;
 }
 
+/* ===== Category drag-reorder ===== */
+.column-dragging {
+  opacity: 0.45;
+}
+
+.category-column.drop-before,
+.category-column.drop-after {
+  position: relative;
+}
+
+.category-column.drop-before::before,
+.category-column.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #8ab4f8;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.category-column.drop-before::before { left: -1px; }
+.category-column.drop-after::after { right: -1px; }
+
+/* Vertical layout: the insertion marker has to run horizontally instead. */
+.category-columns.vertical .category-column.drop-before::before,
+.category-columns.vertical .category-column.drop-after::after {
+  top: auto;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 3px;
+}
+
+.category-columns.vertical .category-column.drop-before::before { top: -1px; }
+.category-columns.vertical .category-column.drop-after::after { bottom: -1px; }
+
+body.kenshi-theme .category-column.drop-before::before,
+body.kenshi-theme .category-column.drop-after::after {
+  background: #e0b070;
+}
+
 /* ===== Keyboard focus ===== */
 /* Nothing in the app had a focus ring — buttons, menu items, tabs, cards and column
    headers were all invisible to keyboard navigation. :focus-visible keeps it off for
