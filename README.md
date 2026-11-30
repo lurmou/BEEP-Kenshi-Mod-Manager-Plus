@@ -1,5 +1,7 @@
 # BEEP Kenshi Mod Manager Plus
 
+**English** | [简体中文](README.zh-CN.md)
+
 A mod load order manager for [Kenshi](https://store.steampowered.com/app/233860/Kenshi/), supporting Steam and GOG installations. Mods are organized into columns whose order determines the load order; the application also performs conflict detection, visualizes conflicts on the world map, and prepares mod lists for AI-assisted sorting.
 
 ## Relationship to the original project
