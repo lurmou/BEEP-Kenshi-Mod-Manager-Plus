@@ -2720,6 +2720,73 @@ body.kenshi-theme .category-columns.vertical .category-column {
   border-bottom-color: #6a5a45;
 }
 
+/* ===== First-run hint bar ===== */
+.first-run-hint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: rgba(74, 111, 165, 0.14);
+  border-bottom: 1px solid #3a4a62;
+  color: #c8d4e4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.first-run-hint span {
+  flex: 1;
+}
+
+.btn-small {
+  padding: 3px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+body.kenshi-theme .first-run-hint {
+  background: rgba(171, 90, 66, 0.16);
+  border-bottom-color: #6a5a45;
+  color: #e8dcc8;
+}
+
+/* ===== Setup: first-run checklist ===== */
+.setup-steps {
+  margin: 14px 0 18px;
+  padding: 10px 14px;
+  background: rgba(74, 111, 165, 0.10);
+  border-left: 3px solid #4a6fa5;
+  border-radius: 4px;
+  text-align: left;
+}
+
+.setup-steps-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9ab0cc;
+  margin-bottom: 6px;
+}
+
+.setup-steps ol {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #bbb;
+}
+
+body.kenshi-theme .setup-steps {
+  background: rgba(171, 90, 66, 0.12);
+  border-left-color: #ab5a42;
+}
+
+body.kenshi-theme .setup-steps-title {
+  color: #d8b070;
+}
+
+body.kenshi-theme .setup-steps ol {
+  color: #baa888;
+}
+
 /* ===== Modal validation message (AI import) ===== */
 .modal-error {
   margin-top: 8px;

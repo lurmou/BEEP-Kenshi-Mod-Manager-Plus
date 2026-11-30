@@ -192,10 +192,33 @@ continueBtn.addEventListener('click', async () => {
 
 // ===== Main Screen =====
 
+// --- First-run hint ------------------------------------------------------
+// The main screen opens onto 20+ toolbar buttons and a grid of empty columns.
+// Without one sentence saying "drag mods into the columns, then Save", the first
+// thing a new user does is guess. Shown once, remembered in config.
+
+const firstRunHint = document.getElementById('first-run-hint');
+const firstRunHintClose = document.getElementById('first-run-hint-close');
+
+function maybeShowFirstRunHint() {
+  if (!firstRunHint) return;
+  if (config && config.hintDismissed) return;
+  firstRunHint.classList.remove('hidden');
+}
+
+if (firstRunHintClose) {
+  firstRunHintClose.addEventListener('click', () => {
+    firstRunHint.classList.add('hidden');
+    config.hintDismissed = true;
+    persistConfig();
+  });
+}
+
 async function showMainScreen() {
   setupScreen.classList.add('hidden');
   mainScreen.classList.remove('hidden');
   await loadMods();
+  maybeShowFirstRunHint();
 }
 
 async function loadMods() {

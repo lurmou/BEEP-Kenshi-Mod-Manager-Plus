@@ -35,6 +35,15 @@
 
       <p data-i18n="setup.description">Works with Steam and GOG installations. Click Auto-Detect or browse to your Kenshi game folder manually.</p>
 
+      <div class="setup-steps">
+        <div class="setup-steps-title" data-i18n="setup.stepsTitle">Three steps to get going</div>
+        <ol>
+          <li data-i18n="setup.step1">Pick your Kenshi folder — the one containing kenshi_x64.exe, not the Mods subfolder.</li>
+          <li data-i18n="setup.step2">Drag mods between the category columns to set your load order, left to right.</li>
+          <li data-i18n="setup.step3">Press Save to write mods.cfg, then Play to launch the game. Full guide is in the Tutorial tab.</li>
+        </ol>
+      </div>
+
       <div class="auto-detect-section">
         <button id="auto-detect-btn" class="btn btn-primary" data-i18n="setup.autoDetect">Auto-Detect Kenshi</button>
         <span id="auto-detect-status" class="auto-detect-status"></span>
@@ -109,6 +118,12 @@
           <button id="app-settings-btn" class="btn btn-icon" data-i18n-title="settings.tooltip" title="Settings">&#9881;</button>
         </div>
       </div>
+    </div>
+
+    <!-- First-run hint -->
+    <div id="first-run-hint" class="first-run-hint hidden">
+      <span data-i18n="hint.body">Drag mods between the category columns on the right to set your load order — it reads left to right. Nothing is written until you press Save Load Order. The full walkthrough is in the Tutorial tab on the left.</span>
+      <button id="first-run-hint-close" class="btn btn-small" data-i18n="hint.gotIt">Got it</button>
     </div>
 
     <!-- Content -->
