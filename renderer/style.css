@@ -672,7 +672,9 @@ body.kenshi-theme .mod-card.mod-placed {
 }
 
 .drag-ghost {
-  position: absolute;
+  /* fixed, not absolute: the ghost is appended to <body> and must not depend on
+     which ancestor happens to be positioned. */
+  position: fixed;
   top: -1000px;
   left: -1000px;
   background: #252528;
@@ -682,6 +684,7 @@ body.kenshi-theme .mod-card.mod-placed {
   min-width: 140px;
   box-shadow: 0 4px 12px rgba(0,0,0,0.5);
   z-index: 9999;
+  pointer-events: none;
 }
 
 .drag-ghost-item {

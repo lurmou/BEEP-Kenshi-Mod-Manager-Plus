@@ -2301,27 +2301,48 @@ function createModCard(mod, catColor, globalOrder) {
 
   card.addEventListener('dragstart', (e) => {
     e.dataTransfer.effectAllowed = 'move';
-    // If dragging a selected mod, include all selected mods
-    if (selectedMods.has(mod.filename) && selectedMods.size > 1) {
-      e.dataTransfer.setData('text/plain', [...selectedMods].join('\n'));
 
-      // Custom drag image showing all selected mods
-      const ghost = document.createElement('div');
-      ghost.className = 'drag-ghost';
-      const names = [...selectedMods].slice(0, 5).map((fn) => {
-        const m = mods.find((mod) => mod.filename === fn);
-        return m ? m.displayName : fn;
-      });
-      ghost.innerHTML = names.map((n) => `<div class="drag-ghost-item">${n}</div>`).join('');
-      if (selectedMods.size > 5) {
-        ghost.innerHTML += `<div class="drag-ghost-more">+${selectedMods.size - 5} more</div>`;
-      }
-      document.body.appendChild(ghost);
-      e.dataTransfer.setDragImage(ghost, 10, 10);
-      requestAnimationFrame(() => document.body.removeChild(ghost));
+    const isMulti = selectedMods.has(mod.filename) && selectedMods.size > 1;
+    if (isMulti) {
+      e.dataTransfer.setData('text/plain', [...selectedMods].join('\n'));
     } else {
       e.dataTransfer.setData('text/plain', mod.filename);
     }
+
+    // Always build our own drag image. Falling back to the browser default made the
+    // ghost an image of the whole scrolling column: the card sits inside .column-mods
+    // (overflow-y: auto), and Chromium snapshots that scroll container, not the card.
+    const names = isMulti
+      ? [...selectedMods].slice(0, 5).map((fn) => {
+        const m = mods.find((x) => x.filename === fn);
+        return m ? m.displayName : fn;
+      })
+      : [mod.displayName];
+
+    const ghost = document.createElement('div');
+    ghost.className = 'drag-ghost';
+    ghost.style.width = `${Math.max(140, card.offsetWidth)}px`;
+    for (const n of names) {
+      const item = document.createElement('div');
+      item.className = 'drag-ghost-item';
+      item.textContent = n;
+      ghost.appendChild(item);
+    }
+    if (isMulti && selectedMods.size > 5) {
+      const more = document.createElement('div');
+      more.className = 'drag-ghost-more';
+      more.textContent = `+${selectedMods.size - 5} more`;
+      ghost.appendChild(more);
+    }
+
+    document.body.appendChild(ghost);
+    void ghost.offsetWidth; // force layout so the browser can snapshot it
+    e.dataTransfer.setDragImage(ghost, 12, 12);
+
+    // Remove only after the drag image has been taken. Removing inside the same
+    // frame (rAF) lets Chromium fall back to a full-page snapshot.
+    setTimeout(() => ghost.remove(), 0);
+
     requestAnimationFrame(() => card.classList.add('dragging'));
   });
 
