@@ -23,6 +23,9 @@
 
   "toolbar.pinUncat": "Pin Uncategorized",
   "toolbar.unpinUncat": "Unpin Uncategorized",
+  "toolbar.aiSort": "AI Sort",
+  "toolbar.more": "More",
+  "toolbar.update": "Check for updates",
   "toolbar.github": "GitHub",
   "toolbar.githubTooltip": "View on GitHub",
   "toolbar.resetCategories": "Reset Categories",

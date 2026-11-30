@@ -317,24 +317,71 @@ body::after {
   flex-wrap: wrap;
 }
 
-/* Secondary actions stay available but read as quieter than Save / Play, so the
-   eye lands on the two things that actually end a session. */
-#fcs-btn,
-#mods-folder-btn,
-#link-all-btn,
-#unlink-all-btn,
-#export-list-btn,
-#import-list-btn {
-  opacity: 0.78;
+/* ===== Toolbar dropdowns ===== */
+.toolbar {
+  position: relative;
 }
 
-#fcs-btn:hover,
-#mods-folder-btn:hover,
-#link-all-btn:hover,
-#unlink-all-btn:hover,
-#export-list-btn:hover,
-#import-list-btn:hover {
-  opacity: 1;
+.dropdown-trigger::after {
+  content: ' \25BE';
+  font-size: 9px;
+  opacity: 0.65;
+}
+
+.dropdown {
+  position: absolute;
+  top: 100%;
+  min-width: 200px;
+  background: #1c1c22;
+  border: 1px solid #3a3a44;
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  padding: 4px;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+}
+
+.dropdown-item {
+  background: transparent;
+  border: none;
+  color: #d8d8dc;
+  text-align: left;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dropdown-item:hover {
+  background: #2c2c36;
+  color: #fff;
+}
+
+.dropdown-sep {
+  height: 1px;
+  background: #333;
+  margin: 4px 2px;
+}
+
+body.kenshi-theme .dropdown {
+  background: #3e3428;
+  border-color: #6a5a45;
+}
+
+body.kenshi-theme .dropdown-item {
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .dropdown-item:hover {
+  background: #4f4334;
+  color: #fff;
+}
+
+body.kenshi-theme .dropdown-sep {
+  background: #504535;
 }
 
 .btn-group {

@@ -360,6 +360,52 @@ document.getElementById('tutorial-folder-setup-btn').addEventListener('click', (
   settingsBtn.click();
 });
 
+// ===== Toolbar dropdowns =====
+// The toolbar had fifteen buttons of equal weight. Everything low-frequency now
+// lives in two menus. The items are the original buttons moved into a container,
+// so their existing handlers keep working — nothing is re-bound or duplicated.
+
+function closeDropdowns() {
+  document.querySelectorAll('.dropdown').forEach((m) => m.classList.add('hidden'));
+}
+
+function positionDropdown(menu, trigger) {
+  const toolbar = document.querySelector('.toolbar');
+  if (!toolbar) return;
+  const tRect = trigger.getBoundingClientRect();
+  const tbRect = toolbar.getBoundingClientRect();
+  const left = tRect.left - tbRect.left;
+  const maxLeft = tbRect.width - menu.offsetWidth - 10;
+  menu.style.left = `${Math.max(8, Math.min(left, maxLeft))}px`;
+}
+
+function setupDropdown(triggerId, menuId) {
+  const trigger = document.getElementById(triggerId);
+  const menu = document.getElementById(menuId);
+  if (!trigger || !menu) return;
+
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = menu.classList.contains('hidden');
+    closeDropdowns();
+    if (!willOpen) return;
+    menu.classList.remove('hidden');
+    positionDropdown(menu, trigger);
+  });
+
+  // An item runs its own handler first (bubbling from the button), then closes.
+  menu.addEventListener('click', () => closeDropdowns());
+}
+
+setupDropdown('ai-sort-menu-btn', 'ai-sort-menu');
+setupDropdown('more-menu-btn', 'more-menu');
+
+document.addEventListener('click', (e) => {
+  if (!(e.target instanceof Element) || !e.target.closest('.dropdown')) closeDropdowns();
+});
+
+window.addEventListener('blur', closeDropdowns);
+
 // GitHub link
 document.getElementById('github-btn').addEventListener('click', () => {
   window.api.openExternal(REPO_URL);

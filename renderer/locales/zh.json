@@ -23,6 +23,9 @@
 
   "toolbar.pinUncat": "固定未分类",
   "toolbar.unpinUncat": "取消固定未分类",
+  "toolbar.aiSort": "AI 排序",
+  "toolbar.more": "更多",
+  "toolbar.update": "检查更新",
   "toolbar.github": "GitHub",
   "toolbar.githubTooltip": "在 GitHub 上查看",
   "toolbar.resetCategories": "重置分类",
