@@ -42,4 +42,5 @@ contextBridge.exposeInMainWorld('api', {
   // only the text (which would overflow fixed-width rows).
   setZoomFactor: (factor) => webFrame.setZoomFactor(factor),
   getZoomFactor: () => webFrame.getZoomFactor(),
+  testProxy: (proxyUrl) => ipcRenderer.invoke('test-proxy', proxyUrl),
 });

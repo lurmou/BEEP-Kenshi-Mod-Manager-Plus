@@ -1026,6 +1026,8 @@ const setColScroll = document.getElementById('set-col-scroll');
 const setColScrollVal = document.getElementById('set-col-scroll-val');
 const setUiScale = document.getElementById('set-ui-scale');
 const setColWidth = document.getElementById('set-col-width');
+const setProxyInput = document.getElementById('set-proxy');
+const setProxyTest = document.getElementById('set-proxy-test');
 
 function applyUiScale() {
   if (window.api && typeof window.api.setZoomFactor === 'function') {
@@ -1044,6 +1046,7 @@ function syncSettingsUI() {
   setColScrollVal.textContent = Number(columnScrollSpeed).toFixed(2) + '×';
   setUiScale.value = String(uiScale);
   setColWidth.value = String(columnWidth);
+  setProxyInput.value = config.proxyUrl || '';
 }
 
 appSettingsBtn.addEventListener('click', () => {
@@ -1086,6 +1089,31 @@ setColWidth.addEventListener('change', () => {
   renderColumns();
   config.columnWidth = columnWidth;
   persistConfig();
+});
+
+// Only HTTPS through an HTTP proxy (CONNECT) is supported — that covers the Clash
+// 7890 and v2rayN 10809 ports people actually use.
+setProxyInput.addEventListener('change', () => {
+  config.proxyUrl = setProxyInput.value.trim();
+  persistConfig();
+});
+
+setProxyTest.addEventListener('click', async () => {
+  const url = setProxyInput.value.trim();
+  setProxyTest.disabled = true;
+  setStatus(t('settings.proxyTesting'));
+  try {
+    const result = await window.api.testProxy(url);
+    if (result.ok) {
+      setStatus(t('settings.proxyOk'), 'success');
+    } else {
+      setStatus(t('settings.proxyFail', { error: result.error }), 'error');
+    }
+  } catch (err) {
+    setStatus(t('settings.proxyFail', { error: err.message }), 'error');
+  } finally {
+    setProxyTest.disabled = false;
+  }
 });
 
 settingsResetBtn.addEventListener('click', () => {

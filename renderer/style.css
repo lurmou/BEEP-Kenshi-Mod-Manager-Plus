@@ -2196,6 +2196,39 @@ body.kenshi-theme .update-changes-line {
   cursor: pointer;
 }
 
+.setting-row input[type="text"] {
+  flex: 1.1;
+  min-width: 120px;
+  padding: 3px 6px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #ddd;
+  background: #1c1c22;
+  border: 1px solid #3a3a44;
+  border-radius: 4px;
+}
+
+.setting-row input[type="text"]:focus {
+  border-color: #4a6fa5;
+}
+
+.setting-hint {
+  margin: -10px 0 16px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #888;
+}
+
+body.kenshi-theme .setting-row input[type="text"] {
+  background: #3e3428;
+  border-color: #6a5a45;
+  color: #f0e6d2;
+}
+
+body.kenshi-theme .setting-hint {
+  color: #9a8a70;
+}
+
 .setting-value {
   width: 48px;
   text-align: right;

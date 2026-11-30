@@ -655,6 +655,13 @@ Test.mod</pre>
       </div>
 
       <div class="setting-row">
+        <label for="set-proxy" data-i18n="settings.proxy">Network proxy</label>
+        <input type="text" id="set-proxy" class="setting-input" placeholder="http://127.0.0.1:7890" spellcheck="false">
+        <button id="set-proxy-test" class="btn btn-small" data-i18n="settings.proxyTest">Test</button>
+      </div>
+      <p class="setting-hint" data-i18n="settings.proxyHint">Point this at your HTTP proxy port — Clash 7890, v2rayN 10809. Leave empty to connect directly. SOCKS5 is not supported; use the HTTP port.</p>
+
+      <div class="setting-row">
         <label for="set-map-zoom" data-i18n="settings.mapZoomSpeed">Map zoom speed</label>
         <input type="range" id="set-map-zoom" min="0.05" max="0.4" step="0.05">
         <span class="setting-value" id="set-map-zoom-val"></span>

@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, utilityProcess } = require('
 const path = require('path');
 const fs = require('fs');
 const configStore = require('./lib/config-store');
+const network = require('./lib/network');
 const modDiscovery = require('./lib/mod-discovery');
 const loadOrder = require('./lib/load-order');
 const steamDetect = require('./lib/steam-detect');
@@ -109,11 +110,29 @@ function createWindow() {
 // IPC Handlers
 
 ipcMain.handle('get-config', () => {
-  return configStore.loadConfig(app.getPath('userData'));
+  const cfg = configStore.loadConfig(app.getPath('userData'));
+  // The proxy lives in the config file but is needed by the main-process fetchers,
+  // so every config read is also a chance to sync it.
+  if (cfg && cfg.proxyUrl) network.setProxy(cfg.proxyUrl);
+  return cfg;
 });
 
 ipcMain.handle('save-config', (_event, config) => {
   configStore.saveConfig(app.getPath('userData'), config);
+  if (config && typeof config.proxyUrl === 'string') network.setProxy(config.proxyUrl);
+});
+
+// Settings dialog "Test" button: opens a CONNECT tunnel to the update endpoint.
+// The configured proxy is restored afterwards, so testing a bad address cannot
+// break update checks that were working.
+ipcMain.handle('test-proxy', async (_event, proxyUrl) => {
+  const previous = network.getProxy();
+  network.setProxy(proxyUrl);
+  try {
+    return await network.testProxy();
+  } finally {
+    network.setProxy(previous);
+  }
 });
 
 ipcMain.handle('pick-folder', async () => {
