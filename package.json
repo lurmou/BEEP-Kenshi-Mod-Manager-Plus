@@ -41,7 +41,8 @@
       "renderer/locales/**/*"
     ],
     "asarUnpack": [
-      "worker/**/*"
+      "worker/**/*",
+      "lib/**/*"
     ]
   },
   "devDependencies": {
