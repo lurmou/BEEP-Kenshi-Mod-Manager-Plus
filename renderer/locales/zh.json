@@ -296,6 +296,7 @@
   "status.dbBuilt": "数据库已构建：{count} 个模组已保存到 {path}",
   "status.checkingUpdate": "正在检查更新...",
   "status.updateCheckFailed": "无法检查更新。",
+  "status.updateCheckFailedManual": "无法连接更新服务器（GitHub 可能被屏蔽）。已为你打开下载页面，请在那里下载最新的 .zip。",
   "status.upToDate": "你已使用最新版本（v{version}）。",
   "status.updateAvailable": "有可用更新 v{version}！请从 GitHub 手动下载。",
   "status.updateCancelled": "更新已取消。",

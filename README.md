@@ -15,7 +15,7 @@ Based on [BEEP Kenshi Mod Manager](https://github.com/Derthi/BEEP-Kenshi-Mod-Man
 - **AI Sort import actually works.** The old parser demanded exact category and filename matches and did nothing when it failed. It now matches case-insensitively, accepts shortened headers like `[UI]`, and keeps the dialog open with an explanation.
 - **Mod notes.** Write "load above X, below Y" on any mod — it persists between sessions and shows a pencil marker on the card.
 - **In-place updates that work.** The new build is staged, the app quits, the files are swapped and the app restarts — instead of writing over the running `.exe`, which Windows blocks.
-- **Configurable update source.** Your own static host is tried before GitHub, so players who cannot reach GitHub still get updates.
+- **Configurable update source.** A self-hosted manifest is tried before GitHub; until one is configured, GitHub Releases is the only source, and a failed check offers the download page instead of a dead end.
 
 ## Updating
 
@@ -126,7 +126,7 @@ Matching is deliberately forgiving:
 
 ### From release (recommended)
 
-1. Download the latest release from the [Releases](https://github.com/Derthi/BEEP-Kenshi-Mod-Manager/releases) page.
+1. Download the latest release from the [Releases](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/releases) page.
 2. Extract anywhere.
 3. Run `BEEP Kenshi Mod Manager.exe`.
 
@@ -135,7 +135,7 @@ Works with both **Steam** and **GOG** versions of Kenshi. Windows 64-bit only.
 ### From source
 
 ```bash
-git clone https://github.com/Derthi/BEEP-Kenshi-Mod-Manager.git
+git clone https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus.git
 cd BEEP-Kenshi-Mod-Manager
 npm install
 npm start

@@ -6,8 +6,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Derthi/BEEP-Kenshi-Mod-Manager"
+    "url": "https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus"
   },
+  "bugs": {
+    "url": "https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/issues"
+  },
+  "homepage": "https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus#readme",
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --win dir && node -e \"require('child_process').execSync(require('path').join('node_modules','rcedit','bin','rcedit-x64.exe')+' \\\"dist/win-unpacked/BEEP Kenshi Mod Manager.exe\\\" --set-icon icon.ico')\"",

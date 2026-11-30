@@ -1,3 +1,7 @@
+// Project links — kept in one place so a rename never leaves stale URLs behind.
+const REPO_URL = 'https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus';
+const RELEASES_URL = `${REPO_URL}/releases/latest`;
+
 // State
 let mods = [];
 let selectedMod = null;
@@ -335,7 +339,7 @@ document.getElementById('tutorial-folder-setup-btn').addEventListener('click', (
 
 // GitHub link
 document.getElementById('github-btn').addEventListener('click', () => {
-  window.api.openExternal('https://github.com/Derthi/BEEP-Kenshi-Mod-Manager');
+  window.api.openExternal(REPO_URL);
 });
 
 // Pin Uncategorized toggle
@@ -804,6 +808,8 @@ async function doUpdate(info) {
     return true;
   }
   setStatus(t('status.updateFailed', { error: result.error }), 'error');
+  // Downloads commonly fail when GitHub is throttled or blocked — offer the manual route.
+  window.api.openExternal(info.releaseUrl || RELEASES_URL);
   return false;
 }
 
@@ -814,7 +820,11 @@ updateBtn.addEventListener('click', async () => {
 
   const info = await window.api.checkForUpdate();
   if (!info) {
-    setStatus(t('status.updateCheckFailed'), 'error');
+    // GitHub is the only source until a self-hosted manifest exists, so a failed
+    // check usually means api.github.com is unreachable. Dead-ending on an error
+    // leaves the player stuck — open the release page instead.
+    setStatus(t('status.updateCheckFailedManual'), 'error');
+    window.api.openExternal(RELEASES_URL);
     updateBtn.disabled = false;
     return;
   }
@@ -828,7 +838,7 @@ updateBtn.addEventListener('click', async () => {
   // No installable build for this OS (e.g. Linux/macOS) — point at the releases page instead.
   if (!info.downloadUrl || window.api.platform !== 'win32') {
     setStatus(t('status.updateAvailable', { version: info.latestVersion }), 'success');
-    window.api.openExternal(info.releaseUrl || 'https://github.com/Derthi/BEEP-Kenshi-Mod-Manager/releases');
+    window.api.openExternal(info.releaseUrl || RELEASES_URL);
     updateBtn.disabled = false;
     return;
   }
@@ -902,7 +912,7 @@ async function autoCheckForUpdate() {
   const downloadLink = document.getElementById('update-download-link');
   const githubLink = document.getElementById('update-github-link');
 
-  const releaseUrl = info.releaseUrl || 'https://github.com/Derthi/BEEP-Kenshi-Mod-Manager/releases';
+  const releaseUrl = info.releaseUrl || RELEASES_URL;
 
   if (info.downloadUrl && window.api.platform === 'win32') {
     // Windows: install in place (no Save-As, no blank window).
