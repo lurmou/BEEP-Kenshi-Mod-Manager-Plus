@@ -317,6 +317,101 @@ body::after {
   flex-wrap: wrap;
 }
 
+/* ===== Toasts (top-right, auto-dismiss) ===== */
+/* Every action button lives in the top-right toolbar, but feedback used to appear
+   in the bottom-left status bar — far from where the eye already is. */
+
+.toast-container {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 2000;
+  pointer-events: none;
+}
+
+.toast {
+  min-width: 220px;
+  max-width: 400px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #eee;
+  background: #26262e;
+  border-left: 3px solid #4a6fa5;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  animation: toast-in 0.18s ease-out;
+  pointer-events: auto;
+  white-space: pre-line;
+}
+
+.toast.success {
+  border-left-color: #4a9f4a;
+}
+
+.toast.error {
+  border-left-color: #c25a4a;
+}
+
+.toast.loading {
+  border-left-color: #b08840;
+}
+
+.toast.toast-out {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+body.kenshi-theme .toast {
+  background: #3e3428;
+  color: #f0e6d2;
+}
+
+/* ===== Settings selects ===== */
+.setting-select {
+  min-width: 96px;
+  padding: 3px 6px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #ddd;
+  background: #1c1c22;
+  border: 1px solid #3a3a44;
+  border-radius: 4px;
+}
+
+body.kenshi-theme .setting-select {
+  background: #3e3428;
+  border-color: #6a5a45;
+  color: #f0e6d2;
+}
+
+/* Spinner shown in the status bar while a long operation runs. */
+.status-bar.busy::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  vertical-align: -1px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #8ab4f8;
+  border-radius: 50%;
+  animation: status-spin 0.7s linear infinite;
+}
+
+@keyframes status-spin {
+  to { transform: rotate(360deg); }
+}
+
 /* ===== Toolbar dropdowns ===== */
 .toolbar {
   position: relative;
@@ -492,7 +587,7 @@ body.kenshi-theme .pinned-search-input::placeholder {
 }
 
 .category-column {
-  min-width: 175px;
+  min-width: var(--col-width, 175px);
   flex: 1;
   display: flex;
   flex-direction: column;

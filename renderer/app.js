@@ -22,6 +22,8 @@ const DEFAULT_MAP_ZOOM_SPEED = 0.1;       // half of the original 0.2 per wheel 
 const DEFAULT_COLUMN_SCROLL_SPEED = 0.5;  // half of the original 1.0x deltaY
 let mapZoomSpeed = DEFAULT_MAP_ZOOM_SPEED;
 let columnScrollSpeed = DEFAULT_COLUMN_SCROLL_SPEED;
+let uiScale = 1;
+let columnWidth = 175;
 let justMovedMods = new Set();
 let linkedMods = new Set(); // steam mods with active symlinks in game folder
 
@@ -222,7 +224,7 @@ async function showMainScreen() {
 }
 
 async function loadMods() {
-  setStatus(t('status.loading'));
+  setBusy(t('status.loading'));
   try {
     mods = await window.api.discoverMods(config);
     applyCategoriesToMods();
@@ -682,7 +684,7 @@ async function runConflictCheck() {
     return;
   }
 
-  setStatus(t('status.scanning', { count: activeMods.length }));
+  setBusy(t('status.scanning', { count: activeMods.length }));
   generateConflictsBtn.disabled = true;
 
   // Live progress from the worker process. The scan now runs out of process,
@@ -1013,12 +1015,26 @@ const setMapZoom = document.getElementById('set-map-zoom');
 const setMapZoomVal = document.getElementById('set-map-zoom-val');
 const setColScroll = document.getElementById('set-col-scroll');
 const setColScrollVal = document.getElementById('set-col-scroll-val');
+const setUiScale = document.getElementById('set-ui-scale');
+const setColWidth = document.getElementById('set-col-width');
+
+function applyUiScale() {
+  if (window.api && typeof window.api.setZoomFactor === 'function') {
+    window.api.setZoomFactor(uiScale);
+  }
+}
+
+function applyColumnWidth() {
+  document.documentElement.style.setProperty('--col-width', `${columnWidth}px`);
+}
 
 function syncSettingsUI() {
   setMapZoom.value = mapZoomSpeed;
   setColScroll.value = columnScrollSpeed;
   setMapZoomVal.textContent = Number(mapZoomSpeed).toFixed(2);
   setColScrollVal.textContent = Number(columnScrollSpeed).toFixed(2) + '×';
+  setUiScale.value = String(uiScale);
+  setColWidth.value = String(columnWidth);
 }
 
 appSettingsBtn.addEventListener('click', () => {
@@ -1048,11 +1064,32 @@ setColScroll.addEventListener('change', () => {
   persistConfig();
 });
 
+setUiScale.addEventListener('change', () => {
+  uiScale = parseFloat(setUiScale.value) || 1;
+  applyUiScale();
+  config.uiScale = uiScale;
+  persistConfig();
+});
+
+setColWidth.addEventListener('change', () => {
+  columnWidth = parseInt(setColWidth.value, 10) || 175;
+  applyColumnWidth();
+  renderColumns();
+  config.columnWidth = columnWidth;
+  persistConfig();
+});
+
 settingsResetBtn.addEventListener('click', () => {
   mapZoomSpeed = DEFAULT_MAP_ZOOM_SPEED;
   columnScrollSpeed = DEFAULT_COLUMN_SCROLL_SPEED;
+  uiScale = 1;
+  columnWidth = 175;
   config.mapZoomSpeed = mapZoomSpeed;
   config.columnScrollSpeed = columnScrollSpeed;
+  config.uiScale = uiScale;
+  config.columnWidth = columnWidth;
+  applyUiScale();
+  applyColumnWidth();
   syncSettingsUI();
   persistConfig();
 });
@@ -1727,10 +1764,37 @@ zoneMapContainer.style.overflow = 'auto';
 
 // ===== Status Bar =====
 
+const toastContainer = document.getElementById('toast-container');
+
+// Transient feedback anchored to the top-right, where every action button lives.
+// The status bar still holds the persistent "what is happening" line.
+function showToast(message, type) {
+  if (!toastContainer || !message) return;
+  const el = document.createElement('div');
+  el.className = `toast${type ? ` ${type}` : ''}`;
+  el.textContent = message;
+  toastContainer.appendChild(el);
+  setTimeout(() => {
+    el.classList.add('toast-out');
+    setTimeout(() => el.remove(), 300);
+  }, type === 'error' ? 5200 : 3200);
+}
+
 function setStatus(msg, type) {
   statusBar.textContent = msg;
   statusBar.className = 'status-bar';
   if (type) statusBar.classList.add(type);
+  if (type) showToast(msg, type);
+}
+
+// Long operations: spinner in the status bar so "nothing happened" never happens.
+function setBusy(msg) {
+  setStatus(msg);
+  statusBar.classList.add('busy');
+}
+
+function clearBusy() {
+  statusBar.classList.remove('busy');
 }
 
 function updateDepStatus() {
@@ -4049,7 +4113,24 @@ const DEFAULT_CATEGORIES = [
   { name: 'Overhauls & World Changes', color: '#cc7a33' },
   { name: 'Patches',                  color: '#a54a7a' },
   { name: 'Economy',                  color: '#5a8a5a' },
+  // Localisation patches rewrite text that every other mod may also touch, so they
+  // belong after Economy — the only category the guide insists goes last otherwise.
+  { name: 'Translations',             color: '#7a7a8a' },
 ];
+
+// Installs created before the Translations category existed get it appended once, at
+// the very end, so nobody's hand-tuned column order shifts around.
+function ensureTranslationsCategory() {
+  if (categories.some((c) => normalizeKey(c.name) === 'translations')) return false;
+  const maxOrder = categories.reduce((m, c) => Math.max(m, c.order), -1);
+  categories.push({
+    id: generateId(),
+    name: 'Translations',
+    color: '#7a7a8a',
+    order: maxOrder + 1,
+  });
+  return true;
+}
 
 function ensureDefaultCategories() {
   if (categories.length === 0) {
@@ -4109,6 +4190,10 @@ async function init() {
     modOrders = config.modOrders || {};
     modNotes = config.modNotes || {};
     if (typeof config.mapZoomSpeed === 'number') mapZoomSpeed = config.mapZoomSpeed;
+    if (typeof config.uiScale === 'number') uiScale = config.uiScale;
+    if (typeof config.columnWidth === 'number') columnWidth = config.columnWidth;
+    applyUiScale();
+    applyColumnWidth();
     if (typeof config.columnScrollSpeed === 'number') columnScrollSpeed = config.columnScrollSpeed;
     // The uncategorized column used to sit collapsed at the far right, so every
     // sorting session began with a horizontal scroll to reach the mods that need
@@ -4133,6 +4218,7 @@ async function init() {
       tutorialModal.classList.remove('hidden');
     }
     ensureDefaultCategories();
+    if (ensureTranslationsCategory()) persistConfig();
     showMainScreen();
     autoCheckForUpdate();
   } else {

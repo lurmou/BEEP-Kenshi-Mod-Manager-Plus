@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
@@ -38,4 +38,8 @@ contextBridge.exposeInMainWorld('api', {
   createModLinks: (data) => ipcRenderer.invoke('create-mod-links', data),
   removeModLinks: (data) => ipcRenderer.invoke('remove-mod-links', data),
   relaunchAsAdmin: () => ipcRenderer.invoke('relaunch-as-admin'),
+  // Interface scale: Chromium's own zoom, so every size scales together instead of
+  // only the text (which would overflow fixed-width rows).
+  setZoomFactor: (factor) => webFrame.setZoomFactor(factor),
+  getZoomFactor: () => webFrame.getZoomFactor(),
 });
