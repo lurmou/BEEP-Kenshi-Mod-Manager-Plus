@@ -3,3 +3,15 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+
+# Runtime output written next to the app in dev mode
+mod-database.json
+update.zip
+
+# Build/release artifacts are published, never committed
+*.zip
+version.json
+
+# Editor noise
+.vscode/
+.idea/
