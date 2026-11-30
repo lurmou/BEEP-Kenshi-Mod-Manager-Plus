@@ -499,12 +499,14 @@ document.addEventListener('mouseup', () => {
   }
 });
 
-// Horizontal scroll wheel support
+// Shift+wheel pans between columns. A plain wheel must reach the column under the
+// cursor: hijacking every wheel event made the mod lists impossible to scroll, which
+// read as "shift is always held down".
 columnsContainer.addEventListener('wheel', (e) => {
-  if (!verticalLayout) {
-    e.preventDefault();
-    columnsContainer.scrollLeft += e.deltaY * columnScrollSpeed;
-  }
+  if (verticalLayout) return;
+  if (!e.shiftKey) return;
+  e.preventDefault();
+  columnsContainer.scrollLeft += (e.deltaY || e.deltaX) * columnScrollSpeed;
 }, { passive: false });
 
 // ===== Drag Auto-Scroll =====
@@ -1814,10 +1816,23 @@ function showToast(message, type) {
 }
 
 function setStatus(msg, type) {
+  if (type === 'error') {
+    // Errors stay put: a toast can be missed if the user looked away.
+    statusBar.textContent = msg;
+    statusBar.className = 'status-bar error';
+    showToast(msg, 'error');
+    return;
+  }
+  if (type === 'success') {
+    // Success is transient. Echoing it in the status bar duplicated the toast and
+    // left a stale sentence sitting there for the rest of the session.
+    showToast(msg, 'success');
+    statusBar.textContent = t('status.ready');
+    statusBar.className = 'status-bar';
+    return;
+  }
   statusBar.textContent = msg;
   statusBar.className = 'status-bar';
-  if (type) statusBar.classList.add(type);
-  if (type) showToast(msg, type);
 }
 
 // Long operations: spinner in the status bar so "nothing happened" never happens.

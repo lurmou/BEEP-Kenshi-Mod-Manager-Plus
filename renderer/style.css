@@ -91,12 +91,17 @@ body::after {
 /* Setup Screen */
 #setup-screen {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
+  /* Centring with flex clipped both ends once the form grew past the viewport, which
+     put the Continue button out of reach on shorter windows. Scroll instead. */
+  overflow-y: auto;
+  padding: 32px 16px;
 }
 
 .setup-container {
   width: 500px;
+  margin: auto 0;
   text-align: center;
 }
 
