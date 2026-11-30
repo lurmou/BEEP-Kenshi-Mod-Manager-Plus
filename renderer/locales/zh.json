@@ -1,5 +1,5 @@
 {
-  "setup.title": "BEEP Kenshi 模组管理器",
+  "setup.title": "BEEP Kenshi 模组管理器 Plus",
   "setup.tagline": "Beep 增强每一次游戏体验",
   "setup.description": "支持 Steam 和 GOG 安装。点击自动检测或手动浏览到你的 Kenshi 游戏文件夹。",
   "setup.autoDetect": "自动检测 Kenshi",
@@ -148,7 +148,7 @@
   "zoneMap.newSector": "Sector {x},{y} — new sector (no base)",
 
   "tutorial.heading": "Beep!",
-  "tutorial.welcome": "欢迎使用 BEEP Kenshi 模组管理器",
+  "tutorial.welcome": "欢迎使用 BEEP Kenshi 模组管理器 Plus",
   "tutorial.tagline": "Beep 增强每一次游戏体验",
   "tutorial.quickOverview": "快速概览",
   "tutorial.organize": "整理模组——在分类列之间拖放模组以排列加载顺序",

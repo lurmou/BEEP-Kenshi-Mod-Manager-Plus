@@ -1,12 +1,33 @@
-# BEEP Kenshi Mod Manager
+# BEEP Kenshi Mod Manager Plus
 
-**Beep Enhances Every Playthrough**
+**Beep Enhances Every Playthrough** — continued.
 
-A Electron-based mod load order manager for [Kenshi](https://store.steampowered.com/app/233860/Kenshi/). Works with both **Steam** and **GOG** installations. Organize your mods into categories, detect conflicts at every level, visualize them on the world map, and get AI-assisted sorting suggestions.
+A mod load order manager for [Kenshi](https://store.steampowered.com/app/233860/Kenshi/), working with both **Steam** and **GOG** installs. Organize your mods into categories, detect conflicts at every level, visualize them on the world map, and get AI-assisted sorting suggestions.
 
-[Steam Workshop Guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3704937622)
+Based on [BEEP Kenshi Mod Manager](https://github.com/Derthi/BEEP-Kenshi-Mod-Manager) by Derthi, used under the MIT license.
 
-[Discord](https://discord.gg/QvFTmRKHSz)
+> **This is an independent continuation.** The original project's last commit was 2026-06-14 and its issue tracker has gone unanswered since. Fixes and features land here; the upstream repo stays as the reference baseline.
+
+## What's different in Plus
+
+- **Conflict scans no longer freeze the window.** Parsing moved into a separate process, with a live progress counter in the status bar.
+- **Repeat scans are instant.** Results are cached against each `.mod` file's size and mtime, so nothing is re-parsed unless a mod actually changed.
+- **AI Sort import actually works.** The old parser demanded exact category and filename matches and did nothing when it failed. It now matches case-insensitively, accepts shortened headers like `[UI]`, and keeps the dialog open with an explanation.
+- **Mod notes.** Write "load above X, below Y" on any mod — it persists between sessions and shows a pencil marker on the card.
+- **In-place updates that work.** The new build is staged, the app quits, the files are swapped and the app restarts — instead of writing over the running `.exe`, which Windows blocks.
+- **Configurable update source.** Your own static host is tried before GitHub, so players who cannot reach GitHub still get updates.
+
+## Updating
+
+| Method | What happens |
+|---|---|
+| **Steam Workshop** (recommended for players) | Subscribe to the workshop item — Steam syncs new builds into the workshop folder automatically. |
+| **In-app updater** | Toolbar → update. Downloads, stages, swaps, relaunches. No reinstall; settings and mod packs are untouched. |
+| **Manual** | Grab the `.zip` from Releases and extract over the existing folder. |
+
+Settings live in `%APPDATA%\BEEP Kenshi Mod Manager Plus\`. On first launch an existing
+folder from the original BEEP is copied over automatically, so upgrading keeps your
+categories, load order, notes and mod packs.
 
 ## Features
 
@@ -155,13 +176,19 @@ The import dialog stays open and shows the reason. The two real causes are:
 2. The reply uses category names you do not have. Names are matched case-insensitively with a prefix fallback, but `[Weapons]` will not match a category called `Armor & Weapons` unless that is the closest prefix.
 
 **Only some mods were applied.**
-The status bar reports how many filenames and category names failed. Open the DevTools console (`Ctrl+Shift+I`) — the exact filenames and unknown category names are logged with a `[BEEP v1.2.12]` prefix.
+The status bar reports how many filenames and category names failed. Open the DevTools console (`Ctrl+Shift+I`) — the exact filenames and unknown category names are logged with a `[BEEP Plus]` prefix.
 
 **Checking conflicts freezes the window (v1.2.10 and earlier).**
 Fixed in v1.2.11: parsing moved into a separate utility process, so the window stays responsive and the status bar shows progress. Repeat scans with no file changes are served from a cache.
 
 **Symlink creation fails on Windows.**
 Creating directory symlinks requires administrator rights. Use the in-app relaunch-as-admin action, or enable Windows Developer Mode.
+
+## Credits & third-party assets
+
+- Application code: MIT, originally by **Derthi**, modifications by **lurmou** — see [LICENSE](LICENSE).
+- `renderer/kenshi-map.jpg` is derived from Kenshi's in-game GUI map texture, and the Beep artwork comes from Kenshi. Both remain the property of **Lo-Fi Games** and are **not** covered by the MIT license. They are included for the same non-commercial, player-facing purpose as the original project, and using this tool requires owning Kenshi.
+- Kenshi is a trademark of Lo-Fi Games. This tool is unofficial and is neither affiliated with nor endorsed by Lo-Fi Games.
 
 ## License
 

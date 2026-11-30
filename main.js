@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, utilityProcess } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const configStore = require('./lib/config-store');
 const modDiscovery = require('./lib/mod-discovery');
 const loadOrder = require('./lib/load-order');
@@ -316,13 +317,12 @@ ipcMain.handle('check-for-update', () => {
 
 ipcMain.handle('download-update', async (_event, downloadUrl) => {
   const appPath = path.dirname(app.getPath('exe'));
-  const result = await updater.downloadAndApplyUpdate(downloadUrl, appPath);
-  if (result.success) {
-    // Relaunch after a short delay
-    setTimeout(() => {
-      app.relaunch();
-      app.exit(0);
-    }, 1000);
+  const exeName = path.basename(app.getPath('exe'));
+  const result = await updater.downloadAndApplyUpdate(downloadUrl, appPath, exeName);
+  if (result.success && result.willRestart) {
+    // A detached helper waits for this process to exit, copies the staged files over
+    // the locked .exe, then relaunches — so quit instead of app.relaunch() here.
+    setTimeout(() => app.quit(), 400);
   }
   return result;
 });
@@ -441,7 +441,33 @@ ipcMain.handle('remove-mod-links', (_event, { gamePath, mods }) => {
   return { removed, skipped, errors };
 });
 
-app.whenReady().then(createWindow);
+// Renaming the product moves Electron's userData folder, which is where the config
+// lives (categories, mod assignments, notes, packs). Copy it once so anyone
+// upgrading from the original BEEP keeps their setup instead of an empty list.
+const LEGACY_PRODUCT_NAME = 'BEEP Kenshi Mod Manager';
+const PRODUCT_NAME = 'BEEP Kenshi Mod Manager Plus';
+
+function migrateLegacyUserData() {
+  try {
+    const appDataRoot = app.getPath('appData'); // %APPDATA% on Windows
+    const legacyDir = path.join(appDataRoot, LEGACY_PRODUCT_NAME);
+    const currentDir = path.join(appDataRoot, PRODUCT_NAME);
+
+    if (!fs.existsSync(path.join(legacyDir, 'config.json'))) return;
+    if (fs.existsSync(path.join(currentDir, 'config.json'))) return;
+
+    fs.mkdirSync(currentDir, { recursive: true });
+    fs.cpSync(legacyDir, currentDir, { recursive: true, force: false });
+    console.log('[BEEP Plus] migrated settings from', legacyDir);
+  } catch (err) {
+    console.warn('[BEEP Plus] settings migration skipped:', err.message);
+  }
+}
+
+app.whenReady().then(() => {
+  migrateLegacyUserData();
+  createWindow();
+});
 
 app.on('window-all-closed', () => {
   app.quit();

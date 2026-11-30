@@ -1,5 +1,5 @@
 {
-  "setup.title": "BEEP Kenshi Mod Manager",
+  "setup.title": "BEEP Kenshi Mod Manager Plus",
   "setup.tagline": "Beep Enhances Every Playthrough",
   "setup.description": "Works with Steam and GOG installations. Click Auto-Detect or browse to your Kenshi game folder manually.",
   "setup.autoDetect": "Auto-Detect Kenshi",
@@ -159,7 +159,7 @@
   "zoneMap.newSector": "Sector {x},{y} — new sector (no base)",
 
   "tutorial.heading": "Beep!",
-  "tutorial.welcome": "Welcome to BEEP Kenshi Mod Manager",
+  "tutorial.welcome": "Welcome to BEEP Kenshi Mod Manager Plus",
   "tutorial.tagline": "Beep Enhances Every Playthrough",
   "tutorial.quickOverview": "Quick Overview",
   "tutorial.organize": "Organize mods — drag and drop mods between category columns to sort your load order",
