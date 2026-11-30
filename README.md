@@ -1,96 +1,99 @@
 # BEEP Kenshi Mod Manager Plus
 
-**Beep Enhances Every Playthrough** — continued.
+A mod load order manager for [Kenshi](https://store.steampowered.com/app/233860/Kenshi/), supporting Steam and GOG installations. Mods are organized into columns whose order determines the load order; the application also performs conflict detection, visualizes conflicts on the world map, and prepares mod lists for AI-assisted sorting.
 
-A mod load order manager for [Kenshi](https://store.steampowered.com/app/233860/Kenshi/), working with both **Steam** and **GOG** installs. Organize your mods into categories, detect conflicts at every level, visualize them on the world map, and get AI-assisted sorting suggestions.
+## Relationship to the original project
 
-Based on [BEEP Kenshi Mod Manager](https://github.com/Derthi/BEEP-Kenshi-Mod-Manager) by Derthi, used under the MIT license.
+This repository continues [BEEP Kenshi Mod Manager](https://github.com/Derthi/BEEP-Kenshi-Mod-Manager) by Derthi under the MIT license. It retains the upstream commit history and the original copyright notice; see [LICENSE](LICENSE). The upstream repository remains the reference baseline.
 
-> **This is an independent continuation.** The original project's last commit was 2026-06-14 and its issue tracker has gone unanswered since. Fixes and features land here; the upstream repo stays as the reference baseline.
+## Changes in this branch
 
-## What's different in Plus
-
-- **Conflict scans no longer freeze the window.** Parsing moved into a separate process, with a live progress counter in the status bar.
-- **Repeat scans are instant.** Results are cached against each `.mod` file's size and mtime, so nothing is re-parsed unless a mod actually changed.
-- **AI Sort import actually works.** The old parser demanded exact category and filename matches and did nothing when it failed. It now matches case-insensitively, accepts shortened headers like `[UI]`, and keeps the dialog open with an explanation.
-- **Mod notes.** Write "load above X, below Y" on any mod — it persists between sessions and shows a pencil marker on the card.
-- **In-place updates that work.** The new build is staged, the app quits, the files are swapped and the app restarts — instead of writing over the running `.exe`, which Windows blocks.
-- **Configurable update source.** A self-hosted manifest is tried before GitHub; until one is configured, GitHub Releases is the only source, and a failed check offers the download page instead of a dead end.
+- Conflict scanning runs in a separate process and reports progress while it works.
+- Scan results are cached against each `.mod` file's size and modification time.
+- AI Sort import accepts case-insensitive names, abbreviated headers such as `[UI]`, and common list markers.
+- Per-mod notes are stored with the configuration and survive restarts.
+- Updates are applied in place: the build is staged, the application exits, files are replaced, and it relaunches.
+- An optional HTTP proxy can be configured for update checks and Workshop metadata requests.
+- Interface scale and category column width are configurable.
 
 ## Updating
 
-| Method | What happens |
+| Method | Behaviour |
 |---|---|
-| **Steam Workshop** (recommended for players) | Subscribe to the workshop item — Steam syncs new builds into the workshop folder automatically. |
-| **In-app updater** | Toolbar → update. Downloads, stages, swaps, relaunches. No reinstall; settings and mod packs are untouched. |
-| **Manual** | Grab the `.zip` from Releases and extract over the existing folder. |
+| **Steam Workshop** | Subscribe to the workshop item; Steam delivers new builds to the workshop directory. |
+| **In-app updater** | Toolbar → More → Check for updates. The build is downloaded, staged, swapped in, and the application restarts. Settings and mod packs are preserved. |
+| **Manual** | Download the `.zip` from Releases and extract it over the existing folder. |
 
-Settings live in `%APPDATA%\BEEP Kenshi Mod Manager Plus\`. On first launch an existing
-folder from the original BEEP is copied over automatically, so upgrading keeps your
-categories, load order, notes and mod packs.
+Settings are stored in `%APPDATA%\BEEP Kenshi Mod Manager Plus\` for packaged builds. On first launch, a configuration folder from the original BEEP is copied over if present, preserving categories, load order, notes and mod packs.
 
 ## Features
 
-### Mod Sorting
-- **Category-based sorting** — Organize mods into customizable categories (UI, Animations, Races, Weapons, etc.) displayed as columns. Load order reads left-to-right, top-to-bottom.
-- **Drag and drop** — Reorder mods within and between categories. Drag column headers to reorder entire categories.
-- **Multi-select** — Ctrl+click to toggle, Shift+click for range select. Right-click to move all selected mods to a category at once.
-- **Group drag** — Drag multiple selected mods together with a visual preview of all mod names.
-- **Pin Uncategorized** — Pin uncategorized mods to a resizable side panel for easy sorting.
-- **Horizontal & vertical layouts** — Toggle between column view and stacked list view.
-- **Preserved load order** — First launch respects your existing mods.cfg load order instead of alphabetical.
+### Mod sorting
+
+- **Category columns** — Mods are grouped into customizable categories displayed as columns. Load order reads left to right, top to bottom.
+- **Drag and drop** — Reorder mods within a category or move them between categories. Column headers can be dragged to reorder the categories themselves.
+- **Multi-select** — Ctrl+click to toggle, Shift+click to select a range. Right-click moves the whole selection to a category.
+- **Group drag** — Multiple selected mods are dragged together, with a preview listing their names.
+- **Pinned Uncategorized column** — Docks the uncategorized mods to a resizable side panel.
+- **Horizontal and vertical layouts** — Column view or stacked list view.
+- **Preserved load order** — The first scan reads the existing `mods.cfg` order rather than sorting alphabetically.
 
 ### Categories
-- **Click to rename** — Click category names directly to rename them.
-- **Inline controls** — Arrow buttons to reorder, color picker, collapse/expand, and delete on every header.
-- **Position picker** — Choose where new categories appear when creating them.
-- **Reset Categories** — Restore the default category set.
 
-### Dependency Detection
-- **Missing dependency warnings** — Mods with uninstalled dependencies are highlighted in red.
-- **Inactive dependency detection** — Dependencies that exist but are disabled are flagged.
-- **Load order validation** — Dependencies that load after the mods that need them are caught.
-- **Hover for details** — Hover over red-highlighted mods to see the specific dependency issue.
-- **Status bar alerts** — Summary of all dependency problems shown in the status bar, updated in real-time.
-- **Detail panel** — Missing dependencies shown in red in the Dependencies/References rows.
+- **Rename** — Click a category name, or use the context menu.
+- **Header actions** — The header carries the colour swatch and the collapse toggle. Rename, colour, enable/disable all mods, move earlier or later, and delete are in the header's context menu.
+- **Reorder** — Drag a header, or use Move earlier / Move later in the context menu.
+- **Translations category** — Added after Economy in the default set. Localisation patches replace text used by other mods, so they load last.
+- **Reset Categories** — Restores the default category set.
 
-### Conflict Detection
-- **Deep conflict detection** — Parses .mod binary files, leveldata, and interior data to detect when multiple mods modify the same game data.
-- **Actual values shown** — Expand any conflicting property to see what each mod sets, with the winning value highlighted in green.
-- **Same-value filtering** — Conflicts where all mods set identical values are hidden (no false positives from FCS saving unchanged properties).
-- **Asset override detection** — Scans mod directories for file-level overrides (meshes, textures, sounds) where one mod's files replace another's.
-- **Level data parsing** — Deep-parses .level files to detect exterior (world placement) and interior (building layout) conflicts at the item/property level.
-- **Three-way conflict indicators** — Green (winning), red (overridden), and yellow (both overridden by a third mod).
-- **Focus mode** — Dims all non-conflicting mods to 15% opacity for easy identification.
+### Dependency detection
 
-### Interactive Conflict Map
-- **4K Kenshi world map** — Converted from the game's GUI map texture.
-- **Conflict zone overlays** — Red squares highlight zones with conflicts, click to see details.
-- **Zoom and pan** — Scroll wheel to zoom toward cursor, click and drag to pan.
-- **Exterior/Interior toggle** — Switch between viewing world placement and building interior conflicts.
-- **Sidebar grouped by winning mod** — Collapsible mod groups with zone sub-items showing conflicting mods and properties.
-- **Click-to-focus** — Click a zone on the map to scroll the sidebar to details. Click zone filenames in the conflicts tab to open the map.
+- **Missing dependencies** — Mods whose dependencies are not installed are highlighted.
+- **Inactive dependencies** — Dependencies that exist but are disabled are flagged.
+- **Load order validation** — Dependencies that load after the mods requiring them are reported.
+- **Status bar summary** — A running count of dependency problems.
+- **Detail panel** — Missing dependencies are marked in the Dependencies and References rows.
 
-### Import & Export
-- **Export List** — Save your full setup (categories, load order, active/inactive state) to a shareable text file.
-- **Import List (BEEP format)** — Restore categories, ordering, and active state from a BEEP export file.
-- **Import List (generic)** — Import a plain list of .mod filenames to reorder uncategorized mods.
-- **Mod Packs** — Save and load complete mod configurations. Great for switching between playthroughs or backing up before AI sort.
+### Conflict detection
 
-### AI-Assisted Sorting
-- **AI Sort Export** — Fetches Steam Workshop descriptions and builds a text file for AI chatbots.
-- **AI Sort Import** — Paste the AI's sorted response to apply the new category order.
-- No data is sent automatically — you are the middleman. The app only contacts Steam's public API.
-- Supports Claude (recommended for large lists) and ChatGPT.
+- **Data conflicts** — Parses `.mod` files, level data and interior data to identify game data modified by more than one mod.
+- **Values shown** — Each conflicting property can be expanded to show the value set by every mod, with the effective value highlighted.
+- **Same-value filtering** — Entries where all mods set identical values are not counted as conflicts.
+- **Asset overrides** — Scans mod directories for file-level overrides of meshes, textures and sounds.
+- **Level data parsing** — `.level` files are parsed to detect exterior and interior conflicts at item and property level.
+- **Three-way indicators** — Winning, overridden, and overridden by a third mod.
+- **Focus mode** — Dims non-conflicting mods to isolate the conflicts.
 
-**Step by step**
+### Conflict map
 
-1. Switch to the **Packs** tab and save a pack — this is your undo button.
-2. Click **AI Sort Export** and pick a mode (`Uncategorized Only` is the most accurate; `All Mods Compact` handles 500+ mods).
-3. Save the `.txt` file and paste its **entire contents** into Claude or ChatGPT.
-4. Copy the **complete reply**, including the `[Category]` header lines.
-5. Click **AI Sort Import**, paste, then **Apply Order**.
-6. The status bar reports what happened. If nothing could be applied, the dialog stays open and explains why instead of closing silently.
+- **World map** — Derived from the game's GUI map texture.
+- **Zone overlays** — Zones containing conflicts are marked; clicking one shows its details.
+- **Zoom and pan** — Wheel zooms toward the cursor, drag pans.
+- **Exterior and interior views** — Toggle between world placement and building interiors.
+- **Sidebar grouped by winning mod** — Collapsible groups with per-zone entries.
+- **Navigation** — Clicking a zone focuses the sidebar entry, and vice versa.
+
+### Import and export
+
+- **Export List** — Writes categories, load order and active state to a text file.
+- **Import List (BEEP format)** — Restores categories, ordering and active state from an export.
+- **Import List (generic)** — Applies a plain list of `.mod` filenames.
+- **Mod Packs** — Saves and restores complete configurations.
+
+### AI-assisted sorting
+
+- **AI Sort Export** — Collects Workshop descriptions into a text file for an external assistant.
+- **AI Sort Import** — Applies the assistant's reply as categories and order.
+- No data is transmitted automatically; the application contacts only Steam's public API, and the file is transferred by the user.
+- Written for Claude and ChatGPT.
+
+**Procedure**
+
+1. Open the **Packs** tab and save a pack. This is the restore point.
+2. Select **AI Sort Export** and choose a mode. `Uncategorized Only` produces the most accurate result; `All Mods Compact` handles lists of several hundred mods.
+3. Save the `.txt` file and paste its complete contents into the assistant.
+4. Copy the complete reply, including the `[Category]` lines.
+5. Select **AI Sort Import**, paste the reply, then **Apply Order**.
 
 The reply must contain bracketed category headers, each followed by `filename.mod` lines:
 
@@ -103,34 +106,40 @@ Nice Map.mod
 AnimationOverhaul.mod
 ```
 
-Matching is deliberately forgiving:
+Parsing rules:
 
-- Case does not matter, for category names or filenames (`.MOD` works too).
-- List markers (`-`, `*`, `1.`) and trailing commentary (`Foo.mod — loads late`) are stripped.
-- A shortened header like `[UI]` matches `UI, Graphics, Performance`.
-- If the AI invents a category you do not have, those mods are reported as unmatched instead of being dropped somewhere random.
+- Category names and filenames are matched case-insensitively (`.MOD` is accepted).
+- List markers (`-`, `*`, `1.`) and trailing remarks are stripped.
+- An abbreviated header such as `[UI]` matches `UI, Graphics, Performance`.
+- Filenames under a category that does not exist are reported as unmatched; they are not assigned elsewhere.
 
-### Other Features
-- **Steam & GOG support** — Auto-detects Kenshi from Steam libraries, GOG Galaxy registry, and common install paths on all drives.
-- **Folder Setup** — Easily change or clear game paths from the toolbar or welcome screen.
-- **Mod notes** — Select a mod and write a note in the Details panel ("load above X, below Y"). Notes are saved per mod, persist between sessions, and show a pencil marker on the mod card.
-- **Kenshi & Dark themes** — Toggle between a warm Kenshi-inspired theme with grain texture and a dark grey theme.
-- **Built-in tutorial** — Full usage guide accessible from the Tutorial tab.
-- **Mod preview images** — Displays Steam Workshop thumbnails in the detail panel.
-- **Integrated browsing** — View mod Steam/Nexus pages, the Kenshi modding guide, and the Steam Workshop directly in the app.
-- **Auto-update** — Checks for updates on launch and notifies you with download links.
-- **Launch game** — Save your load order and launch Kenshi directly from the app.
-- **GitHub link** — Quick access to the project repository from the toolbar.
+### Settings
+
+- **Interface scale** — 90% to 150%, applied through Chromium's zoom so all dimensions scale together.
+- **Category column width** — 175 to 280 px.
+- **Map zoom speed** and **category scroll speed**.
+- **Network proxy** — HTTP proxy address used for update checks and Workshop metadata, with a connection test. Leave empty for a direct connection. HTTPS through an HTTP proxy is supported; SOCKS5 is not.
+
+### Other
+
+- **Steam and GOG detection** — Searches Steam libraries, the GOG Galaxy registry and common install paths.
+- **Mod notes** — Notes are stored per mod and marked with a pencil icon on the card.
+- **Themes** — Kenshi (warm) and Dark.
+- **Tutorial** — Usage guide available from the Tutorial tab.
+- **Preview images** — Workshop thumbnails in the detail panel.
+- **Integrated browsing** — Mod pages, the modding guide and the Workshop open inside the application.
+- **Update check** — Runs at launch and indicates availability in the toolbar menu without opening a dialog.
+- **Launch game** — Saves the load order and starts Kenshi.
 
 ## Install
 
-### From release (recommended)
+### From release
 
-1. Download the latest release from the [Releases](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/releases) page.
-2. Extract anywhere.
-3. Run `BEEP Kenshi Mod Manager.exe`.
+1. Download the latest archive from [Releases](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/releases).
+2. Extract it to any directory.
+3. Run `BEEP Kenshi Mod Manager Plus.exe`.
 
-Works with both **Steam** and **GOG** versions of Kenshi. Windows 64-bit only.
+Supports Steam and GOG installations of Kenshi. Windows x64 only.
 
 ### From source
 
@@ -147,47 +156,44 @@ npm start
 npm run build
 ```
 
-Output is in `dist/win-unpacked/`.
+Output is written to `dist/win-unpacked/`.
 
 ## How it works
 
-- Mods are discovered from `{GamePath}/Mods/` (local) and Steam Workshop (`steamapps/workshop/content/233860/`).
-- Mod metadata (author, description, dependencies) is read from the binary `.mod` file header.
-- Dependencies are matched using case-insensitive substring matching.
-- Conflict detection parses `.mod` files for data conflicts, `.level` files for world/interior conflicts, and scans directories for asset overrides.
-- Level data items with zone coordinates are mapped to the Kenshi world map for visual conflict display.
-- Load order is saved to `{GamePath}/data/mods.cfg` — the same file Kenshi reads.
-- Categories, mod assignments, and ordering are persisted in `%APPDATA%/kenshi-mod-sorter/config.json`.
+- Mods are discovered in `{GamePath}/Mods/` and in Steam Workshop (`steamapps/workshop/content/233860/`). Workshop mods are read in place and are not copied into the game directory.
+- Metadata (author, description, dependencies) is read from the binary `.mod` header.
+- Dependencies are matched by case-insensitive substring.
+- Conflict detection reads `.mod` files for data conflicts, `.level` files for world and interior conflicts, and scans directories for asset overrides.
+- Level items carrying zone coordinates are mapped onto the world map.
+- The load order is written to `{GamePath}/data/mods.cfg`, the file Kenshi reads.
+- Categories, assignments and ordering are stored in `config.json` under the application data directory.
 
-## AI Sort Export Modes
+## AI Sort Export modes
 
-- **Uncategorized Only** — Only unsorted mods, full descriptions (recommended)
-- **Uncategorized Compact** — Unsorted mods with tags + truncated descriptions (best for 50+ mods)
-- **All Mods Compact** — Everything in one file with tags + short descriptions (handles 500+ mods)
-- **All Mods Full** — Complete descriptions (most accurate, largest file)
-- **Split Batches** — Multiple files with ~50 mods each
+- **Uncategorized Only** — Unsorted mods with full descriptions (recommended)
+- **Uncategorized Compact** — Unsorted mods with tags and truncated descriptions (lists of 50+)
+- **All Mods Compact** — All mods with tags and short descriptions (several hundred mods)
+- **All Mods Full** — Complete descriptions (largest file)
+- **Split Batches** — Several files of roughly 50 mods each
 
 ## Troubleshooting
 
-**Apply Order does nothing.**
-The import dialog stays open and shows the reason. The two real causes are:
+**Apply Order does not change anything.**
+The dialog remains open and states the reason. Two causes account for most cases:
 
-1. The reply has no `[Category]` header lines — the parser needs at least one bracketed header before it accepts filenames.
-2. The reply uses category names you do not have. Names are matched case-insensitively with a prefix fallback, but `[Weapons]` will not match a category called `Armor & Weapons` unless that is the closest prefix.
+1. The reply contains no `[Category]` header. At least one bracketed header is required before filenames are accepted.
+2. The reply uses category names that do not exist. Names are matched case-insensitively with a prefix fallback; `[Weapons]` does not match `Armor & Weapons`.
 
-**Only some mods were applied.**
-The status bar reports how many filenames and category names failed. Open the DevTools console (`Ctrl+Shift+I`) — the exact filenames and unknown category names are logged with a `[BEEP Plus]` prefix.
-
-**Checking conflicts freezes the window (v1.2.10 and earlier).**
-Fixed in v1.2.11: parsing moved into a separate utility process, so the window stays responsive and the status bar shows progress. Repeat scans with no file changes are served from a cache.
+**Only part of the list was applied.**
+The status bar reports the number of unmatched filenames and category names. The DevTools console (`Ctrl+Shift+I`) lists the specific entries with a `[BEEP Plus]` prefix.
 
 **Symlink creation fails on Windows.**
-Creating directory symlinks requires administrator rights. Use the in-app relaunch-as-admin action, or enable Windows Developer Mode.
+Creating directory symlinks requires administrative rights. Use the relaunch-as-admin action, or enable Windows Developer Mode. Symlinks are only needed to open Workshop mods in the Forgotten Construction Set; the game loads Workshop mods without them.
 
-## Credits & third-party assets
+## Credits and third-party assets
 
 - Application code: MIT, originally by **Derthi**, modifications by **lurmou** — see [LICENSE](LICENSE).
-- `renderer/kenshi-map.jpg` is derived from Kenshi's in-game GUI map texture, and the Beep artwork comes from Kenshi. Both remain the property of **Lo-Fi Games** and are **not** covered by the MIT license. They are included for the same non-commercial, player-facing purpose as the original project, and using this tool requires owning Kenshi.
+- `renderer/kenshi-map.jpg` is derived from Kenshi's in-game GUI map texture, and the Beep artwork originates from Kenshi. Both remain the property of **Lo-Fi Games** and are not covered by the MIT license. They are included for the same non-commercial, player-facing purpose as in the original project.
 - Kenshi is a trademark of Lo-Fi Games. This tool is unofficial and is neither affiliated with nor endorsed by Lo-Fi Games.
 
 ## License
