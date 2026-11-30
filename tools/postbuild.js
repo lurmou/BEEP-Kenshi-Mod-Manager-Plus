@@ -78,6 +78,22 @@ function makeZip(zipPath) {
   execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'inherit' });
 }
 
+// Refuse to ship a half-built directory: a failed electron-builder run leaves no
+// app.asar, and an asarUnpack regression leaves worker/ unable to resolve lib/.
+const asarPath = path.join(unpacked, 'resources', 'app.asar');
+if (!fs.existsSync(asarPath)) {
+  console.error(`Missing ${asarPath}. The electron-builder run did not finish.`);
+  process.exit(1);
+}
+
+const unpackedRoot = path.join(unpacked, 'resources', 'app.asar.unpacked');
+for (const rel of ['worker/conflict-worker.js', 'lib/conflict-detector.js']) {
+  if (!fs.existsSync(path.join(unpackedRoot, rel))) {
+    console.error(`Missing app.asar.unpacked/${rel}. Check asarUnpack in package.json.`);
+    process.exit(1);
+  }
+}
+
 if (platform === 'win') stampWindowsExe();
 
 const zipName = `BEEP-Plus-${pkg.version}-${platform}.zip`;
