@@ -43,4 +43,9 @@ contextBridge.exposeInMainWorld('api', {
   setZoomFactor: (factor) => webFrame.setZoomFactor(factor),
   getZoomFactor: () => webFrame.getZoomFactor(),
   testProxy: (proxyUrl) => ipcRenderer.invoke('test-proxy', proxyUrl),
+  onUpdateProgress: (cb) => {
+    const handler = (_event, progress) => cb(progress);
+    ipcRenderer.on('update-progress', handler);
+    return () => ipcRenderer.removeListener('update-progress', handler);
+  },
 });

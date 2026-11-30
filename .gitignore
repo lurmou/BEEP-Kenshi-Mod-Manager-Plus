@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# Staging area for the "pretend to be an older version" update-test build
+dist-test/
 *.log
 .DS_Store
 Thumbs.db

@@ -334,10 +334,17 @@ ipcMain.handle('check-for-update', () => {
   return updater.checkForUpdate();
 });
 
-ipcMain.handle('download-update', async (_event, downloadUrl) => {
+ipcMain.handle('download-update', async (event, downloadUrl) => {
+  let lastProgressAt = 0;
   const appPath = path.dirname(app.getPath('exe'));
   const exeName = path.basename(app.getPath('exe'));
-  const result = await updater.downloadAndApplyUpdate(downloadUrl, appPath, exeName);
+  const result = await updater.downloadAndApplyUpdate(downloadUrl, appPath, exeName, (progress) => {
+    // Chunks arrive ~64KB apart; forwarding every one would flood the IPC channel.
+    const now = Date.now();
+    if (now - lastProgressAt < 120) return;
+    lastProgressAt = now;
+    if (!event.sender.isDestroyed()) event.sender.send('update-progress', progress);
+  });
   if (result.success && result.willRestart) {
     // A detached helper waits for this process to exit, copies the staged files over
     // the locked .exe, then relaunches — so quit instead of app.relaunch() here.

@@ -593,6 +593,18 @@ body.kenshi-theme .setting-select {
   color: #fff;
 }
 
+/* Marks "Check for updates" when a newer release exists, without a modal on launch. */
+.dropdown-item.has-update::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 7px;
+  border-radius: 50%;
+  background: #d08a4a;
+  vertical-align: middle;
+}
+
 .dropdown-sep {
   height: 1px;
   background: #333;

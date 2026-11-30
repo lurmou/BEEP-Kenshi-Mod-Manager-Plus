@@ -876,13 +876,28 @@ document.addEventListener('keydown', async (e) => {
 // Confirm, then download + install the update in place (the app relaunches on success).
 // Windows-only; the main process refuses to auto-apply on other platforms.
 async function doUpdate(info) {
-  const confirmed = await showConfirmModal(
-    t('confirm.updateAvailable', { current: info.currentVersion, latest: info.latestVersion })
-  );
-  if (!confirmed) { setStatus(t('status.updateCancelled')); return false; }
+  // No second confirmation: reaching here means the user already pressed
+  // "Download & install" in the update dialog. Asking again was the double prompt.
+  setBusy(t('status.downloading', { version: info.latestVersion }));
 
-  setStatus(t('status.downloading', { version: info.latestVersion }));
-  const result = await window.api.downloadUpdate(info.downloadUrl);
+  // The asset is ~115MB. Without a counter the window looks hung for the whole time.
+  const offProgress = window.api.onUpdateProgress(({ received, total }) => {
+    const mb = (received / 1048576).toFixed(1);
+    if (total) {
+      const pct = Math.min(100, Math.floor((received / total) * 100));
+      setBusy(t('status.downloadProgress', { pct, mb, totalMb: (total / 1048576).toFixed(1) }));
+    } else {
+      setBusy(t('status.downloadedSoFar', { mb }));
+    }
+  });
+
+  let result;
+  try {
+    result = await window.api.downloadUpdate(info.downloadUrl);
+  } finally {
+    offProgress();
+  }
+
   if (result.success) {
     setStatus(t('status.updateInstalled'), 'success');
     return true;
@@ -981,37 +996,18 @@ function renderUpdateNotes(body, container) {
 }
 
 async function autoCheckForUpdate() {
-  const info = await window.api.checkForUpdate();
+  let info;
+  try {
+    info = await window.api.checkForUpdate();
+  } catch {
+    return; // offline is normal, never surface it on startup
+  }
   if (!info || !info.hasUpdate) return;
 
-  document.getElementById('update-version-text').textContent =
-    `v${info.currentVersion} → v${info.latestVersion}`;
-
-  renderUpdateNotes(info.body, document.getElementById('update-changes'));
-
-  const downloadLink = document.getElementById('update-download-link');
-  const githubLink = document.getElementById('update-github-link');
-
-  const releaseUrl = info.releaseUrl || RELEASES_URL;
-
-  if (info.downloadUrl && window.api.platform === 'win32') {
-    // Windows: install in place (no Save-As, no blank window).
-    downloadLink.classList.remove('hidden');
-    downloadLink.onclick = (e) => {
-      e.preventDefault();
-      updateModal.classList.add('hidden');
-      doUpdate(info);
-    };
-  } else if (info.downloadUrl) {
-    // Other platforms: in-app install isn't supported — open the releases page in the browser.
-    downloadLink.onclick = (e) => { e.preventDefault(); window.api.openExternal(releaseUrl); };
-  } else {
-    downloadLink.classList.add('hidden');
-  }
-
-  githubLink.onclick = (e) => { e.preventDefault(); window.api.openExternal(releaseUrl); };
-
-  updateModal.classList.remove('hidden');
+  // A modal on every launch is noise — the user opened the app to sort mods, not to
+  // update. Mark the toolbar entry and raise a toast; the full dialog is one click away.
+  updateBtn.classList.add('has-update');
+  showToast(t('status.updateAvailable', { version: info.latestVersion }), 'success');
 }
 
 // ===== Settings Modal =====
