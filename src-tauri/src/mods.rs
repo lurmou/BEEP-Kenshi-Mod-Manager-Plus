@@ -219,7 +219,60 @@ fn scan_folder(folder: &Path, active: &[String], source: &str) -> Vec<Value> {
             "order": order_index.map(|i| i as i64).unwrap_or(-1),
         }));
     }
+    // read_dir order is filesystem-specific; sort so duplicate resolution and
+    // tie-breaking between identically named mods are stable across runs.
+    mods.sort_by(|a, b| {
+        let pa = a.get("filePath").and_then(|v| v.as_str()).unwrap_or("");
+        let pb = b.get("filePath").and_then(|v| v.as_str()).unwrap_or("");
+        pa.cmp(pb)
+    });
     mods
+}
+
+/// Kenshi identifies a mod by its .mod filename, so two folders that ship the
+/// same filename (a local copy plus its Workshop subscription, or two Workshop
+/// items) can never both be loaded: `mods.cfg` and the Mods/ links are keyed by
+/// that name. Keep the first copy (local is scanned before Workshop) and record
+/// the shadowed paths on the entry so the renderer can warn about it.
+fn dedupe_mods(mods: Vec<Value>) -> Vec<Value> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut kept: Vec<Value> = Vec::with_capacity(mods.len());
+    let mut duplicates: std::collections::HashMap<usize, Vec<String>> =
+        std::collections::HashMap::new();
+
+    for mod_value in mods {
+        let filename = mod_value
+            .get("filename")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let path = mod_value
+            .get("filePath")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        if let Some(&index) = seen.get(&filename) {
+            log::warn!(
+                "duplicate .mod filename {filename}: ignoring {path} (keeping {})",
+                kept[index]
+                    .get("filePath")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+            );
+            duplicates.entry(index).or_default().push(path);
+            continue;
+        }
+        seen.insert(filename, kept.len());
+        kept.push(mod_value);
+    }
+
+    for (index, paths) in duplicates {
+        if let Some(object) = kept.get_mut(index).and_then(|v| v.as_object_mut()) {
+            object.insert("duplicates".into(), json!(paths));
+        }
+    }
+    kept
 }
 
 /// Discovery parses every mod header and walks both mod folders, so it runs on
@@ -251,5 +304,8 @@ fn discover_mods_blocking(config: Value) -> Value {
         Vec::new()
     };
 
-    json!([local, steam].concat())
+    // Local copies win: they live in Mods/ and are what the game actually loads.
+    let mut all = local;
+    all.extend(steam);
+    json!(dedupe_mods(all))
 }

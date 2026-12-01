@@ -237,6 +237,7 @@ async function loadMods() {
   try {
     mods = await window.api.discoverMods(config);
     applyCategoriesToMods();
+    sanitizeModOrders();
 
     // The mod set may have changed on disk — drop cached conflict results so the
     // next scan reflects reality (asset files can change without the .mod changing).
@@ -283,6 +284,15 @@ async function loadMods() {
     modCount.textContent = t('modCount', { total: mods.length, active: activeCount });
 
     updateDepStatus();
+
+    // Discovery merges mods that share a .mod filename; say so instead of
+    // letting a subscribed Workshop item vanish from the list without a word.
+    const duplicates = mods.filter((m) => Array.isArray(m.duplicates) && m.duplicates.length > 0);
+    if (duplicates.length > 0) {
+      setStatus(t('status.duplicateMods', {
+        names: duplicates.map((m) => m.filename).join(', '),
+      }), 'error');
+    }
   } catch (err) {
     setStatus(t('status.loadError', { error: err.message }), 'error');
   } finally {
@@ -297,6 +307,33 @@ function applyCategoriesToMods() {
       mod.category = catId;
     } else {
       mod.category = UNCATEGORIZED;
+    }
+  }
+}
+
+// A filename can only live in one column: it is the key used by mods.cfg, the
+// per-mod category map and every order list. Older configs may still list the
+// same file under several categories (for example after two Workshop items
+// shipping the same .mod were discovered); keep the occurrence that matches the
+// mod's current category and drop the rest.
+function sanitizeModOrders() {
+  const categoryOf = new Map(mods.map((m) => [m.filename, m.category]));
+  const owners = new Map();
+  for (const [catId, list] of Object.entries(modOrders)) {
+    for (const filename of list) {
+      if (!categoryOf.has(filename)) continue; // mod not installed right now
+      if (!owners.has(filename)) owners.set(filename, []);
+      owners.get(filename).push(catId);
+    }
+  }
+  for (const [filename, catIds] of owners) {
+    if (catIds.length < 2) continue;
+    const preferred = categoryOf.get(filename);
+    const keep = catIds.includes(preferred) ? preferred : catIds[0];
+    for (const catId of catIds) {
+      if (catId !== keep) {
+        modOrders[catId] = modOrders[catId].filter((f) => f !== filename);
+      }
     }
   }
 }
@@ -1963,6 +2000,8 @@ const CATEGORY_LABEL_KEYS = {
   'overhauls & world changes': 'category.overhauls',
   'patches': 'category.patches',
   'economy': 'category.economy',
+  'translations': 'category.translations',
+  'uncategorized': 'category.uncategorized',
 };
 
 function categoryLabel(cat) {
