@@ -43,6 +43,10 @@
       gamePath: data.gamePath,
       activeModFilenames: data.activeModFilenames,
     }),
+    listLoadOrderBackups: (gamePath) => invoke('list_load_order_backups', { gamePath }),
+    restoreLoadOrderBackup: (data) => invoke('restore_load_order_backup', {
+      gamePath: data.gamePath, name: data.name,
+    }),
     getPacks: () => invoke('get_packs'),
     savePack: (pack) => invoke('save_pack', { pack }),
     deletePack: (packName) => invoke('delete_pack', { packName }),

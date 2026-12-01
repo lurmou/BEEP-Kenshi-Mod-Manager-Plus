@@ -48,6 +48,8 @@ fn main() {
             commands::get_config,
             commands::save_config,
             commands::save_load_order,
+            commands::list_load_order_backups,
+            commands::restore_load_order_backup,
             commands::get_packs,
             commands::save_pack,
             commands::delete_pack,

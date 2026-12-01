@@ -46,7 +46,9 @@ function isDepInstalled(dep, activeOnly = true) {
 
 function findDepMod(dep) {
   const depLower = dep.toLowerCase();
-  return mods.find((m) => m.filename.toLowerCase().includes(depLower));
+  const matches = mods.filter((m) => m.filename.toLowerCase().includes(depLower));
+  // Prefer the copy that is actually enabled/loaded when a filename is duplicated.
+  return matches.find(isActiveSlot) || matches.find((m) => !m.shadowed) || matches[0];
 }
 
 // ===== Modal Prompt (replaces window.prompt) =====
@@ -663,7 +665,11 @@ saveBtn.addEventListener('click', async () => {
     activeModFilenames: ordered,
   });
   if (result.success) {
-    setStatus(t('status.saved'), 'success');
+    if (result.backupError) {
+      setStatus(t('status.backupFailed', { error: result.backupError }), 'error');
+    } else {
+      setStatus(t('status.saved'), 'success');
+    }
   } else {
     setStatus(t('status.saveError', { error: result.error }), 'error');
   }
@@ -682,6 +688,9 @@ playBtn.addEventListener('click', async () => {
   if (!saveResult.success) {
     setStatus(t('status.saveError', { error: saveResult.error }), 'error');
     return;
+  }
+  if (saveResult.backupError) {
+    showToast(t('status.backupFailed', { error: saveResult.backupError }), 'error');
   }
 
   const launchResult = await window.api.launchGame(config.gamePath);
@@ -715,7 +724,7 @@ document.getElementById('mods-folder-btn').addEventListener('click', async () =>
 });
 
 // Link All — create symlinks for all Steam mods
-document.getElementById('link-all-btn').addEventListener('click', async () => {
+async function linkAllSteamMods() {
   const steamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
   if (steamMods.length === 0) {
     setStatus(t('status.allLinked'), 'success');
@@ -744,7 +753,8 @@ document.getElementById('link-all-btn').addEventListener('click', async () => {
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
-});
+}
+document.getElementById('link-all-btn').addEventListener('click', linkAllSteamMods);
 
 // Unlink All — remove all symlinks from game Mods folder
 document.getElementById('unlink-all-btn').addEventListener('click', async () => {
@@ -2312,6 +2322,7 @@ function renderColumns() {
 
   updateDetailPanel();
   updateDepStatus();
+  updateHealthBadge();
 }
 
 // ===== Category drag-reorder =====
@@ -2639,9 +2650,19 @@ function createModCard(mod, catColor, globalOrder) {
     if (mod.shadowed) {
       duplicateBadge.textContent = t('duplicate.shadowed');
       duplicateBadge.title = t('duplicate.shadowedTooltip', { path: mod.primaryPath || '' });
+      duplicateBadge.setAttribute('role', 'button');
+      duplicateBadge.setAttribute('aria-label', duplicateBadge.title);
+      duplicateBadge.tabIndex = 0;
       duplicateBadge.addEventListener('click', (e) => {
         e.stopPropagation();
         useDuplicateCopy(mod);
+      });
+      duplicateBadge.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          useDuplicateCopy(mod);
+        }
       });
     } else {
       duplicateBadge.textContent = t('duplicate.primary', { count: mod.duplicateCount || 2 });
@@ -2907,6 +2928,404 @@ async function useDuplicateCopy(mod) {
     setStatus(t('status.duplicateSwitchError', { error: err.message }), 'error');
   }
 }
+
+// ===== Health check =====
+
+const healthModal = document.getElementById('health-modal');
+const healthBody = document.getElementById('health-body');
+const healthBtn = document.getElementById('health-btn');
+const healthBadge = document.getElementById('health-badge');
+
+function collectMissingDeps() {
+  const entries = [];
+  for (const mod of mods) {
+    if (!isActiveSlot(mod)) continue;
+    const seen = new Set();
+    for (const dep of (mod.dependencies || []).concat(mod.references || [])) {
+      if (!dep || seen.has(dep)) continue;
+      seen.add(dep);
+      const depMod = findDepMod(dep);
+      if (!depMod) entries.push({ mod, dep, depMod: null, reason: 'missing' });
+      else if (!isActiveSlot(depMod)) entries.push({ mod, dep, depMod, reason: 'inactive' });
+    }
+  }
+  return entries;
+}
+
+function computeHealth() {
+  const groups = new Map();
+  for (const mod of mods) {
+    if (!mod.duplicateGroup) continue;
+    if (!groups.has(mod.duplicateGroup)) {
+      groups.set(mod.duplicateGroup, { filename: mod.filename, primary: null, shadowed: [] });
+    }
+    const group = groups.get(mod.duplicateGroup);
+    if (mod.shadowed) group.shadowed.push(mod);
+    else group.primary = mod;
+  }
+  return {
+    duplicates: [...groups.values()],
+    missingDeps: collectMissingDeps(),
+    unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename)),
+    parseErrors: mods.filter((m) => m.parseError),
+    conflicts: conflictData
+      ? {
+        total: conflictData.totalConflicts || 0,
+        mods: Object.keys(conflictData.modConflicts || {}).length,
+      }
+      : null,
+  };
+}
+
+function updateHealthBadge() {
+  if (!healthBtn || !healthBadge) return;
+  const health = computeHealth();
+  const duplicateCopies = health.duplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
+  // Unlinked Workshop mods are one action ("link all"), and only an issue when
+  // the user actually relies on links (Kenshi's Steam build may load directly).
+  const unlinkedIssue = health.unlinked.length > 0 && linkedMods.size > 0 ? 1 : 0;
+  const count = duplicateCopies + health.missingDeps.length
+    + unlinkedIssue + health.parseErrors.length;
+  healthBadge.textContent = count > 99 ? '99+' : String(count);
+  healthBadge.classList.toggle('hidden', count === 0);
+  healthBtn.classList.toggle('has-issues', count > 0);
+  healthBtn.classList.toggle('has-errors', health.parseErrors.length > 0);
+  const title = count > 0 ? t('health.tooltipCount', { count }) : t('health.tooltip');
+  healthBtn.title = title;
+  healthBtn.setAttribute('aria-label', title);
+}
+
+function healthSection(title, items, buildRow, totalCount) {
+  if (items.length === 0) return;
+  const section = document.createElement('div');
+  section.className = 'health-section';
+  const heading = document.createElement('div');
+  heading.className = 'health-section-title';
+  heading.textContent = `${title} (${totalCount != null ? totalCount : items.length})`;
+  section.appendChild(heading);
+  for (const item of items) section.appendChild(buildRow(item));
+  healthBody.appendChild(section);
+}
+
+function healthRow({ label, detail, actionLabel, onAction, onLocate }) {
+  const row = document.createElement('div');
+  row.className = 'health-row';
+  if (onLocate) {
+    row.classList.add('health-row-clickable');
+    row.tabIndex = 0;
+    row.addEventListener('click', onLocate);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onLocate();
+      }
+    });
+  }
+  const main = document.createElement('div');
+  main.className = 'health-row-main';
+  const labelEl = document.createElement('div');
+  labelEl.className = 'health-row-label';
+  labelEl.textContent = label;
+  main.appendChild(labelEl);
+  if (detail) {
+    const detailEl = document.createElement('div');
+    detailEl.className = 'health-row-sub';
+    detailEl.textContent = detail;
+    main.appendChild(detailEl);
+  }
+  row.appendChild(main);
+  if (actionLabel && onAction) {
+    const button = document.createElement('button');
+    button.className = 'btn btn-small health-action';
+    button.textContent = actionLabel;
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onAction();
+    });
+    row.appendChild(button);
+  }
+  return row;
+}
+
+function renderHealthModal() {
+  if (!healthBody) return;
+  healthBody.innerHTML = '';
+  const health = computeHealth();
+  const duplicateCopies = health.duplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
+  const unlinkedIssue = health.unlinked.length > 0 && linkedMods.size > 0 ? 1 : 0;
+  const actionable = duplicateCopies + health.missingDeps.length
+    + unlinkedIssue + health.parseErrors.length;
+
+  if (actionable === 0 && health.unlinked.length === 0) {
+    const good = document.createElement('div');
+    good.className = 'health-empty';
+    good.textContent = t('health.allGood');
+    healthBody.appendChild(good);
+  }
+
+  const shadowedCopies = [];
+  for (const group of health.duplicates) {
+    for (const copy of group.shadowed) shadowedCopies.push({ group, copy });
+  }
+  healthSection(t('health.duplicates'), shadowedCopies, ({ group, copy }) => {
+    const row = document.createElement('div');
+    row.className = 'health-row';
+    const main = document.createElement('div');
+    main.className = 'health-row-main';
+    const label = document.createElement('div');
+    label.className = 'health-row-label';
+    label.textContent = group.filename;
+    const current = document.createElement('div');
+    current.className = 'health-row-sub';
+    current.textContent = t('health.currentCopy', {
+      path: group.primary ? group.primary.filePath : '',
+    });
+    const shadowed = document.createElement('div');
+    shadowed.className = 'health-row-sub';
+    shadowed.textContent = t('health.shadowedCopy', { path: copy.filePath });
+    main.append(label, current, shadowed);
+    row.appendChild(main);
+
+    const button = document.createElement('button');
+    button.className = 'btn btn-small health-action';
+    button.textContent = t('health.switchTo');
+    button.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      button.disabled = true;
+      await useDuplicateCopy(copy);
+      updateHealthBadge();
+      renderHealthModal();
+    });
+    row.appendChild(button);
+    return row;
+  });
+
+  healthSection(t('health.missingDeps'), health.missingDeps, (entry) => healthRow({
+    label: `${entry.mod.displayName} → ${entry.dep}`,
+    detail: entry.reason === 'missing' ? t('health.depMissing') : t('health.depInactive'),
+    actionLabel: entry.reason === 'inactive' ? t('health.enableDep') : null,
+    onAction: entry.reason === 'inactive'
+      ? () => {
+        pushUndo();
+        const depLower = entry.dep.toLowerCase();
+        for (const mod of mods) {
+          if (mod.filename.toLowerCase().includes(depLower)) setModActive(mod.filename, true);
+        }
+        syncModCategories();
+        persistConfig();
+        renderColumns();
+        updateHealthBadge();
+        renderHealthModal();
+      }
+      : null,
+    onLocate: () => locateFromHealth(entry.mod.filename),
+  }));
+
+  const unlinkedShown = health.unlinked.slice(0, 20);
+  healthSection(t('health.unlinked'), unlinkedShown, (mod) => healthRow({
+    label: mod.displayName,
+    detail: mod.filePath,
+    onLocate: () => locateFromHealth(mod.filename),
+  }), health.unlinked.length);
+  if (health.unlinked.length > 0) {
+    const lastSection = healthBody.lastElementChild;
+    if (lastSection) {
+      const hint = document.createElement('div');
+      hint.className = 'health-row health-row-more';
+      hint.textContent = t('health.unlinkedHint');
+      lastSection.insertBefore(hint, lastSection.children[1] || null);
+    }
+    if (health.unlinked.length > unlinkedShown.length && lastSection) {
+      const more = document.createElement('div');
+      more.className = 'health-row health-row-more';
+      more.textContent = t('health.more', { count: health.unlinked.length - unlinkedShown.length });
+      lastSection.appendChild(more);
+    }
+    const row = document.createElement('div');
+    row.className = 'health-row';
+    const button = document.createElement('button');
+    button.className = 'btn btn-small health-action';
+    button.textContent = t('health.linkAll');
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      await linkAllSteamMods();
+      updateHealthBadge();
+      renderHealthModal();
+    });
+    row.appendChild(button);
+    if (lastSection && lastSection.classList.contains('health-section')) {
+      lastSection.appendChild(row);
+    }
+  }
+
+  healthSection(t('health.parseErrors'), health.parseErrors, (mod) => healthRow({
+    label: mod.filename,
+    detail: mod.filePath,
+    onLocate: () => locateFromHealth(mod.filename),
+  }));
+
+  const conflictSection = document.createElement('div');
+  conflictSection.className = 'health-section';
+  const conflictTitle = document.createElement('div');
+  conflictTitle.className = 'health-section-title';
+  conflictTitle.textContent = t('health.conflicts');
+  conflictSection.appendChild(conflictTitle);
+  conflictSection.appendChild(healthRow({
+    label: health.conflicts
+      ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
+      : t('health.notScanned'),
+    actionLabel: health.conflicts ? t('health.viewConflicts') : t('health.scanConflicts'),
+    onAction: health.conflicts
+      ? () => {
+        closeHealthModal();
+        switchTab(tabConflicts);
+        renderConflictsTab();
+      }
+      : () => {
+        closeHealthModal();
+        runConflictCheck();
+      },
+  }));
+  healthBody.appendChild(conflictSection);
+}
+
+function locateFromHealth(filename) {
+  closeHealthModal();
+  const target = mods.find((m) => m.filename === filename && !m.shadowed)
+    || mods.find((m) => m.filename === filename);
+  if (!target) return;
+  selectedMod = target;
+  selectedMods = new Set([target.filename]);
+  lastClickedMod = target;
+  renderColumns();
+  switchTab(tabDetails);
+  requestAnimationFrame(() => {
+    const cards = [...document.querySelectorAll('.mod-card')]
+      .filter((card) => card.dataset.filename === filename);
+    const card = cards.find((c) => !c.classList.contains('mod-shadowed')) || cards[0];
+    if (card) card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
+}
+
+function openHealthModal() {
+  updateHealthBadge();
+  renderHealthModal();
+  healthModal.classList.remove('hidden');
+  document.getElementById('health-close-btn')?.focus();
+}
+
+function closeHealthModal() {
+  healthModal.classList.add('hidden');
+}
+
+healthBtn.addEventListener('click', openHealthModal);
+document.getElementById('health-close-btn').addEventListener('click', closeHealthModal);
+document.getElementById('health-refresh-btn').addEventListener('click', () => {
+  updateHealthBadge();
+  renderHealthModal();
+});
+healthModal.addEventListener('click', (e) => {
+  if (e.target === healthModal) closeHealthModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!healthModal.classList.contains('hidden')) closeHealthModal();
+  if (!restoreModal.classList.contains('hidden')) closeRestoreModal();
+});
+
+// ===== Restore load order =====
+
+const restoreModal = document.getElementById('restore-modal');
+const restoreList = document.getElementById('restore-list');
+
+function formatBackupTime(ms) {
+  if (!ms) return '';
+  return new Date(ms).toLocaleString();
+}
+
+async function openRestoreModal() {
+  restoreModal.classList.remove('hidden');
+  restoreList.textContent = '';
+  const loading = document.createElement('div');
+  loading.className = 'health-empty';
+  loading.textContent = t('restore.loading');
+  restoreList.appendChild(loading);
+  try {
+    const result = await window.api.listLoadOrderBackups(config.gamePath);
+    renderRestoreList(result.backups || []);
+  } catch (err) {
+    restoreList.textContent = '';
+    const error = document.createElement('div');
+    error.className = 'health-empty';
+    error.textContent = t('status.restoreError', { error: err.message });
+    restoreList.appendChild(error);
+  }
+}
+
+function renderRestoreList(backups) {
+  restoreList.textContent = '';
+  if (backups.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'health-empty';
+    empty.textContent = t('restore.empty');
+    restoreList.appendChild(empty);
+    return;
+  }
+  for (const backup of backups) {
+    const row = document.createElement('div');
+    row.className = 'health-row';
+    const main = document.createElement('div');
+    main.className = 'health-row-main';
+    const label = document.createElement('div');
+    label.className = 'health-row-label';
+    label.textContent = backup.name === 'mods.cfg.backup'
+      ? t('restore.legacy')
+      : formatBackupTime(backup.modifiedMs);
+    const sub = document.createElement('div');
+    sub.className = 'health-row-sub';
+    sub.textContent = `${backup.name} · ${Math.max(1, Math.round(backup.size / 1024))} KB`;
+    main.append(label, sub);
+    row.appendChild(main);
+
+    const button = document.createElement('button');
+    button.className = 'btn btn-small health-action';
+    button.textContent = t('restore.restore');
+    button.addEventListener('click', async () => {
+      const confirmed = await showConfirmModal(t('restore.confirm'), true);
+      if (!confirmed) return;
+      button.disabled = true;
+      try {
+        const result = await window.api.restoreLoadOrderBackup({
+          gamePath: config.gamePath,
+          name: backup.name,
+        });
+        if (!result.success) {
+          setStatus(t('status.restoreError', { error: result.error || '' }), 'error');
+          button.disabled = false;
+          return;
+        }
+        closeRestoreModal();
+        await loadMods();
+        setStatus(t('status.loadOrderRestored'), 'success');
+      } catch (err) {
+        setStatus(t('status.restoreError', { error: err.message }), 'error');
+        button.disabled = false;
+      }
+    });
+    row.appendChild(button);
+    restoreList.appendChild(row);
+  }
+}
+
+function closeRestoreModal() {
+  restoreModal.classList.add('hidden');
+}
+
+document.getElementById('restore-backup-btn').addEventListener('click', openRestoreModal);
+document.getElementById('restore-cancel-btn').addEventListener('click', closeRestoreModal);
+restoreModal.addEventListener('click', (e) => {
+  if (e.target === restoreModal) closeRestoreModal();
+});
 
 // ===== Drag Move =====
 

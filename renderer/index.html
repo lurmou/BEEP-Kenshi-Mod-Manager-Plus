@@ -94,6 +94,12 @@
       </div>
       <div class="toolbar-right">
         <div class="btn-group">
+          <button id="health-btn" class="btn health-btn" data-i18n-title="health.tooltip" title="Check the health of your mod list">
+            <span data-i18n="health.title">Health</span>
+            <span id="health-badge" class="health-badge hidden"></span>
+          </button>
+        </div>
+        <div class="btn-group">
           <button id="generate-conflicts-btn" class="btn" data-i18n="toolbar.checkConflicts">Check Conflicts</button>
         </div>
         <div class="btn-group">
@@ -118,6 +124,7 @@
           <div class="dropdown-sep"></div>
           <button id="export-list-btn" class="dropdown-item" data-i18n="toolbar.exportList">Export List</button>
           <button id="import-list-btn" class="dropdown-item" data-i18n="toolbar.importList">Import List</button>
+          <button id="restore-backup-btn" class="dropdown-item" data-i18n="toolbar.restoreBackup">Restore Load Order…</button>
           <div class="dropdown-sep"></div>
           <button id="fcs-btn" class="dropdown-item" data-i18n="toolbar.fcs">FCS</button>
           <button id="mods-folder-btn" class="dropdown-item" data-i18n="toolbar.modsFolder">Mods Folder</button>
@@ -677,6 +684,29 @@ Test.mod</pre>
       <div class="modal-buttons">
         <button id="settings-reset-btn" class="btn" data-i18n="settings.reset">Reset to defaults</button>
         <button id="settings-close-btn" class="btn btn-primary" data-i18n="settings.close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Restore Load Order Modal -->
+  <div id="restore-modal" class="modal-overlay hidden">
+    <div class="modal-box restore-modal">
+      <div class="modal-title" data-i18n="restore.title">Restore Load Order</div>
+      <div id="restore-list" class="restore-list"></div>
+      <div class="modal-buttons">
+        <button id="restore-cancel-btn" class="btn" data-i18n="modal.cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Health Check Modal -->
+  <div id="health-modal" class="modal-overlay hidden">
+    <div class="modal-box health-modal">
+      <div class="modal-title" data-i18n="health.title">Health Check</div>
+      <div id="health-body" class="health-body"></div>
+      <div class="modal-buttons">
+        <button id="health-refresh-btn" class="btn" data-i18n="health.recheck">Re-check</button>
+        <button id="health-close-btn" class="btn btn-primary" data-i18n="health.close">Close</button>
       </div>
     </div>
   </div>

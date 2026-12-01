@@ -328,6 +328,153 @@ body::after {
   font-size: 13px;
 }
 
+/* Health check button + modal */
+.health-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.health-badge {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #6b4a1e;
+  color: #f0c070;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 15px;
+}
+
+.health-badge.hidden {
+  display: none;
+}
+
+.health-btn.has-issues {
+  border-color: #8a6428;
+}
+
+.health-btn.has-errors {
+  border-color: #8a3a3a;
+  color: #e08a7a;
+}
+
+.health-modal {
+  width: min(640px, 90vw);
+}
+
+.health-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 55vh;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.health-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.health-section-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8a8a94;
+}
+
+.health-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+}
+
+.health-row-clickable {
+  cursor: pointer;
+}
+
+.health-row-clickable:hover,
+.health-row-clickable:focus-visible {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: #33333c;
+  outline: none;
+}
+
+.health-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.health-row-label {
+  font-size: 12px;
+  color: #d6d6dc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-row-sub {
+  font-size: 11px;
+  color: #8a8a94;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-row-more {
+  color: #8a8a94;
+  font-size: 11px;
+}
+
+.health-action {
+  flex-shrink: 0;
+}
+
+.health-empty {
+  color: #8a8a94;
+  font-size: 13px;
+  padding: 16px 4px;
+}
+
+.restore-modal {
+  width: min(520px, 90vw);
+}
+
+.restore-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50vh;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+body.kenshi-theme .health-section-title,
+body.kenshi-theme .health-row-sub {
+  color: #a08c6c;
+}
+
+body.kenshi-theme .health-row-label {
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .health-row-clickable:hover,
+body.kenshi-theme .health-row-clickable:focus-visible {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: #6a5a45;
+}
+
+body.kenshi-theme .health-badge {
+  background: #6a4a24;
+  color: #f0c070;
+}
+
 .columns-wrapper {
   display: flex;
   flex-direction: column;

@@ -217,6 +217,7 @@ fn scan_folder(folder: &Path, active: &[String], source: &str) -> Vec<Value> {
             "source": source,
             "active": order_index.is_some(),
             "order": order_index.map(|i| i as i64).unwrap_or(-1),
+            "parseError": metadata.is_none(),
         }));
     }
     // read_dir order is filesystem-specific; sort so duplicate resolution and

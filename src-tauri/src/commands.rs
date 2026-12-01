@@ -6,7 +6,8 @@
 use crate::state;
 use serde_json::{json, Value};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[tauri::command]
 pub fn platform() -> &'static str {
@@ -109,7 +110,9 @@ pub fn save_mod_database(app: tauri::AppHandle, data: Value) -> Result<String, S
 }
 
 /// Port of lib/load-order.js. Writes mods.cfg with CRLF line endings and keeps
-/// a one-generation backup, matching what the Electron build produced.
+/// the previous version: the legacy one-generation `mods.cfg.backup` plus up to
+/// ten timestamped copies. Every write is preceded by the backup, so a failed
+/// write never loses the old load order.
 #[tauri::command]
 pub fn save_load_order(game_path: String, active_mod_filenames: Vec<String>) -> Value {
     let data_dir = PathBuf::from(&game_path).join("data");
@@ -120,17 +123,274 @@ pub fn save_load_order(game_path: String, active_mod_filenames: Vec<String>) -> 
         });
     }
 
+    let content = active_mod_filenames.join("\r\n");
     let cfg = data_dir.join("mods.cfg");
-    let backup = data_dir.join("mods.cfg.backup");
-    if cfg.exists() {
-        if let Err(e) = fs::copy(&cfg, &backup) {
-            return json!({ "success": false, "error": e.to_string() });
+    let backup = backup_current(&cfg, Some(content.as_bytes()));
+    match write_atomic(&cfg, content.as_bytes()) {
+        Ok(_) => match backup {
+            Ok(_) => json!({ "success": true }),
+            Err(error) => json!({ "success": true, "backupError": error }),
+        },
+        Err(e) => json!({ "success": false, "error": e.to_string() }),
+    }
+}
+
+/// Legacy one-generation backup name, still written so older builds and
+/// external tools keep finding it.
+const LEGACY_BACKUP: &str = "mods.cfg.backup";
+const BACKUP_PREFIX: &str = "mods.cfg.bak-";
+const BACKUP_LIMIT: usize = 10;
+
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+/// Write through a temp file and rename, so a failed write never leaves a
+/// truncated mods.cfg behind.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("mods.cfg");
+    let tmp = path.with_file_name(format!("{name}.tmp"));
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path)
+}
+
+fn backup_millis(name: &str) -> Option<u128> {
+    name.strip_prefix(BACKUP_PREFIX)?.parse::<u128>().ok()
+}
+
+fn is_allowed_backup(name: &str) -> bool {
+    name == LEGACY_BACKUP || backup_millis(name).is_some()
+}
+
+/// Copy the existing mods.cfg aside unless the new content is identical (so
+/// repeated saves do not rotate away useful history). Returns whether a backup
+/// was written; a missing mods.cfg is not an error.
+fn backup_current(cfg: &Path, new_bytes: Option<&[u8]>) -> Result<bool, String> {
+    let existing = match fs::read(cfg) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(new_bytes) = new_bytes {
+        if existing == new_bytes {
+            return Ok(false);
         }
     }
 
-    let content = active_mod_filenames.join("\r\n");
-    match fs::write(&cfg, content) {
+    let dir = cfg.parent().ok_or_else(|| "mods.cfg has no parent".to_string())?;
+    fs::copy(cfg, dir.join(LEGACY_BACKUP)).map_err(|e| e.to_string())?;
+
+    let mut stamp = now_millis();
+    let mut destination = dir.join(format!("{BACKUP_PREFIX}{stamp}"));
+    while destination.exists() {
+        stamp += 1;
+        destination = dir.join(format!("{BACKUP_PREFIX}{stamp}"));
+    }
+    fs::copy(cfg, &destination).map_err(|e| e.to_string())?;
+    prune_backups(dir);
+    Ok(true)
+}
+
+fn prune_backups(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut stamps: Vec<u128> = entries
+        .flatten()
+        .filter_map(|entry| backup_millis(&entry.file_name().to_string_lossy()))
+        .collect();
+    if stamps.len() <= BACKUP_LIMIT {
+        return;
+    }
+    stamps.sort_unstable();
+    let remove = stamps.len() - BACKUP_LIMIT;
+    for stamp in stamps.into_iter().take(remove) {
+        let _ = fs::remove_file(dir.join(format!("{BACKUP_PREFIX}{stamp}")));
+    }
+}
+
+#[tauri::command]
+pub fn list_load_order_backups(game_path: String) -> Value {
+    let data_dir = PathBuf::from(&game_path).join("data");
+    let mut backups = Vec::new();
+    if let Ok(entries) = fs::read_dir(&data_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !is_allowed_backup(&name) {
+                continue;
+            }
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(_) => continue,
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let modified_ms = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            backups.push(json!({
+                "name": name,
+                "modifiedMs": modified_ms,
+                "size": metadata.len(),
+            }));
+        }
+    }
+    backups.sort_by(|a, b| {
+        b.get("modifiedMs")
+            .and_then(|v| v.as_u64())
+            .cmp(&a.get("modifiedMs").and_then(|v| v.as_u64()))
+    });
+    json!({ "backups": backups })
+}
+
+#[tauri::command]
+pub fn restore_load_order_backup(game_path: String, name: String) -> Value {
+    if !is_allowed_backup(&name) {
+        return json!({ "success": false, "error": "invalid backup name" });
+    }
+    let data_dir = PathBuf::from(&game_path).join("data");
+    let source = data_dir.join(&name);
+    let bytes = match fs::read(&source) {
+        Ok(bytes) => bytes,
+        Err(e) => return json!({ "success": false, "error": e.to_string() }),
+    };
+
+    let cfg = data_dir.join("mods.cfg");
+    // Keep the current file recoverable as well: restoring is undoable.
+    if let Err(e) = backup_current(&cfg, Some(&bytes)) {
+        return json!({ "success": false, "error": e });
+    }
+    match write_atomic(&cfg, &bytes) {
         Ok(_) => json!({ "success": true }),
         Err(e) => json!({ "success": false, "error": e.to_string() }),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn temp_data_dir(tag: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "beep-load-order-test-{tag}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn backups(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| backup_millis(name).is_some())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn first_write_has_nothing_to_back_up() {
+        let dir = temp_data_dir("first");
+        write_load_order_for_test(&dir, "A.mod");
+        assert!(backups(&dir).is_empty());
+        assert_eq!(fs::read_to_string(dir.join("mods.cfg")).unwrap(), "A.mod");
+    }
+
+    #[test]
+    fn identical_saves_do_not_rotate_backups() {
+        let dir = temp_data_dir("identical");
+        write_load_order_for_test(&dir, "A.mod");
+        write_load_order_for_test(&dir, "B.mod");
+        assert_eq!(backups(&dir).len(), 1);
+        write_load_order_for_test(&dir, "B.mod");
+        assert_eq!(backups(&dir).len(), 1);
+        assert_eq!(
+            fs::read_to_string(dir.join(LEGACY_BACKUP)).unwrap(),
+            "A.mod"
+        );
+    }
+
+    #[test]
+    fn backups_rotate_and_keep_the_newest_ten() {
+        let dir = temp_data_dir("rotate");
+        for i in 0..15 {
+            write_load_order_for_test(&dir, &format!("mod-{i}.mod"));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let names = backups(&dir);
+        assert_eq!(names.len(), BACKUP_LIMIT);
+        // The newest backup holds the content that was replaced last.
+        let newest = fs::read_to_string(dir.join(&names[names.len() - 1])).unwrap();
+        assert_eq!(newest, "mod-13.mod");
+    }
+
+    #[test]
+    fn restore_returns_the_old_bytes_and_backs_up_current() {
+        let dir = temp_data_dir("restore");
+        write_load_order_for_test(&dir, "A.mod");
+        write_load_order_for_test(&dir, "B.mod\r\nC.mod");
+        let names = backups(&dir);
+        assert_eq!(names.len(), 1);
+        let restore = restore_for_test(&dir, &names[0]);
+        assert!(restore);
+        assert_eq!(fs::read_to_string(dir.join("mods.cfg")).unwrap(), "A.mod");
+        assert_eq!(
+            fs::read_to_string(dir.join(LEGACY_BACKUP)).unwrap(),
+            "B.mod\r\nC.mod"
+        );
+    }
+
+    #[test]
+    fn restore_rejects_paths_and_unknown_names() {
+        let dir = temp_data_dir("reject");
+        write_load_order_for_test(&dir, "A.mod");
+        for name in ["../mods.cfg", "mods.cfg", "mods.cfg.bak-abc", "other.backup"] {
+            assert!(!restore_for_test(&dir, name), "{name} should be rejected");
+        }
+    }
+
+    #[test]
+    fn write_atomic_replaces_an_existing_file() {
+        let dir = temp_data_dir("atomic");
+        let path = dir.join("mods.cfg");
+        fs::write(&path, "old").unwrap();
+        write_atomic(&path, b"new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert!(!dir.join("mods.cfg.tmp").exists());
+    }
+
+    fn write_load_order_for_test(dir: &Path, content: &str) -> bool {
+        let cfg = dir.join("mods.cfg");
+        let backup = backup_current(&cfg, Some(content.as_bytes())).unwrap();
+        fs::write(&cfg, content).unwrap();
+        backup
+    }
+
+    fn restore_for_test(dir: &Path, name: &str) -> bool {
+        if !is_allowed_backup(name) {
+            return false;
+        }
+        let source = dir.join(name);
+        let Ok(bytes) = fs::read(&source) else {
+            return false;
+        };
+        let cfg = dir.join("mods.cfg");
+        backup_current(&cfg, Some(&bytes)).unwrap();
+        fs::write(&cfg, bytes).unwrap();
+        true
     }
 }
