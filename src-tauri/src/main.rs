@@ -67,6 +67,7 @@ fn main() {
             commands_links::check_mod_links,
             commands_links::create_mod_links,
             commands_links::remove_mod_links,
+            commands_links::set_duplicate_primary,
             commands_webview::open_embedded_panel,
             commands_webview::set_embedded_bounds,
             commands_webview::show_embedded_panel,

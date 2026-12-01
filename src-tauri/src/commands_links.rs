@@ -17,6 +17,26 @@ fn link_name(mod_filename: &str) -> String {
         .into_owned()
 }
 
+/// Remove a directory symlink. `remove_file` handles file links; Windows needs
+/// `remove_dir` for links that point at a directory, so try both.
+fn remove_link(link: &Path) -> std::io::Result<()> {
+    match fs::remove_file(link) {
+        Ok(()) => Ok(()),
+        Err(first) => fs::remove_dir(link).or(Err(first)),
+    }
+}
+
+fn create_dir_link(target: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(target, link)
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(target, link)
+    }
+}
+
 #[command]
 pub fn check_mod_links(game_path: String, steam_mods: Vec<Value>) -> Value {
     let mods_dir = Path::new(&game_path).join("Mods");
@@ -71,10 +91,7 @@ pub fn create_mod_links(game_path: String, mods: Vec<Value>) -> Value {
             continue;
         }
 
-        #[cfg(windows)]
-        let result = std::os::windows::fs::symlink_dir(&target, &link);
-        #[cfg(not(windows))]
-        let result = std::os::unix::fs::symlink(&target, &link);
+        let result = create_dir_link(&target, &link);
 
         match result {
             Ok(_) => created.push(filename.to_string()),
@@ -109,7 +126,7 @@ pub fn remove_mod_links(game_path: String, mods: Vec<Value>) -> Value {
             .unwrap_or("");
         let link = mods_dir.join(link_name(filename));
         match fs::symlink_metadata(&link) {
-            Ok(meta) if meta.file_type().is_symlink() => match fs::remove_file(&link) {
+            Ok(meta) if meta.file_type().is_symlink() => match remove_link(&link) {
                 Ok(_) => removed.push(filename.to_string()),
                 Err(e) => errors.push(json!({ "filename": filename, "error": e.to_string() })),
             },
@@ -121,4 +138,59 @@ pub fn remove_mod_links(game_path: String, mods: Vec<Value>) -> Value {
         }
     }
     json!({ "removed": removed, "skipped": skipped, "errors": errors })
+}
+
+/// Point `Mods/<name>` at the chosen copy of a mod whose .mod filename exists
+/// in more than one folder. A physical folder always wins (it is what the game
+/// reads), so only symlinks are repointed. Creating or replacing a link on
+/// Windows needs elevation, which is reported as `needsAdmin`.
+#[command]
+pub fn set_duplicate_primary(game_path: String, filename: String, file_path: String) -> Value {
+    let mods_dir = Path::new(&game_path).join("Mods");
+    let target = Path::new(&file_path)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from(&file_path));
+    if !target.is_dir() {
+        return json!({ "ok": false, "error": "mod folder not found" });
+    }
+
+    let link = mods_dir.join(link_name(&filename));
+    let mut relinked = false;
+    let mut previous_target = None;
+    if let Ok(meta) = fs::symlink_metadata(&link) {
+        if !meta.file_type().is_symlink() {
+            // A real directory with this name lives in Mods/ — the game loads it
+            // regardless of any link, so switching would silently do nothing.
+            return json!({ "ok": false, "localCopy": true });
+        }
+        previous_target = fs::read_link(&link).ok();
+        if let Err(e) = remove_link(&link) {
+            #[cfg(windows)]
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                return json!({ "ok": false, "needsAdmin": true, "error": e.to_string() });
+            }
+            return json!({ "ok": false, "error": e.to_string() });
+        }
+        relinked = true;
+    }
+
+    if let Err(e) = fs::create_dir_all(&mods_dir) {
+        return json!({ "ok": false, "error": e.to_string() });
+    }
+
+    match create_dir_link(&target, &link) {
+        Ok(_) => json!({ "ok": true, "relinked": relinked }),
+        Err(e) => {
+            // Leave the game as it was if the switch cannot be completed.
+            if let Some(previous) = previous_target {
+                let _ = create_dir_link(&previous, &link);
+            }
+            #[cfg(windows)]
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                return json!({ "ok": false, "needsAdmin": true, "error": e.to_string() });
+            }
+            json!({ "ok": false, "error": e.to_string() })
+        }
+    }
 }

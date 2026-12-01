@@ -1722,6 +1722,44 @@ body.kenshi-theme .drag-ghost-more {
   font-weight: 600;
 }
 
+/* Two folders ship the same .mod filename: one copy loads, the rest are listed
+   but dimmed, with a badge that promotes them when clicked. */
+.mod-card.mod-shadowed {
+  opacity: 0.55;
+}
+
+.duplicate-badge {
+  background: #4a3b22;
+  color: #d6a84a;
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  margin-left: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.duplicate-badge.shadowed {
+  background: #553030;
+  color: #e08a7a;
+  cursor: pointer;
+}
+
+.duplicate-badge.shadowed:hover {
+  background: #6a3a3a;
+  color: #ffb3a3;
+}
+
+body.kenshi-theme .duplicate-badge {
+  background: #5a4a30;
+  color: #e0c080;
+}
+
+body.kenshi-theme .duplicate-badge.shadowed {
+  background: #604838;
+  color: #ee8a70;
+}
+
 /* Overview list shown in the Conflicts tab before a mod is selected. */
 .conflict-overview-row {
   display: flex;

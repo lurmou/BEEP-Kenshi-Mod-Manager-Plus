@@ -26,6 +26,10 @@ let uiScale = 1;
 let columnWidth = 175;
 let justMovedMods = new Set();
 let linkedMods = new Set(); // steam mods with active symlinks in game folder
+// filename (lowercase) -> filePath the user chose when several folders ship the
+// same .mod filename. Sent to discovery so the chosen copy is the shadowing
+// winner across restarts.
+let duplicatePrimary = {};
 
 const UNCATEGORIZED = 'uncategorized';
 
@@ -275,22 +279,28 @@ async function loadMods() {
     }
 
     // Keep the current selection across a refresh when the mod still exists.
+    // Prefer the loaded copy when the filename is duplicated.
     selectedMod = previousSelection
-      ? mods.find((m) => m.filename === previousSelection) || null
+      ? (mods.find((m) => m.filename === previousSelection && !m.shadowed)
+        || mods.find((m) => m.filename === previousSelection)
+        || null)
       : null;
     selectedMods = new Set(previousMulti.filter((fn) => mods.some((m) => m.filename === fn)));
     renderColumns();
-    const activeCount = mods.filter((m) => m.active).length;
-    modCount.textContent = t('modCount', { total: mods.length, active: activeCount });
+    const activeCount = activePrimaryMods().length;
+    modCount.textContent = t('modCount', { total: uniqueModCount(), active: activeCount });
 
     updateDepStatus();
 
-    // Discovery merges mods that share a .mod filename; say so instead of
-    // letting a subscribed Workshop item vanish from the list without a word.
-    const duplicates = mods.filter((m) => Array.isArray(m.duplicates) && m.duplicates.length > 0);
-    if (duplicates.length > 0) {
+    // Two folders can ship the same .mod filename; both stay visible so the
+    // user can pick the copy that gets loaded, but only one is ever enabled.
+    const duplicateGroups = new Map();
+    for (const mod of mods) {
+      if (mod.duplicateGroup) duplicateGroups.set(mod.duplicateGroup, mod.filename);
+    }
+    if (duplicateGroups.size > 0) {
       setStatus(t('status.duplicateMods', {
-        names: duplicates.map((m) => m.filename).join(', '),
+        names: [...duplicateGroups.values()].join(', '),
       }), 'error');
     }
   } catch (err) {
@@ -317,6 +327,12 @@ function applyCategoriesToMods() {
 // shipping the same .mod were discovered); keep the occurrence that matches the
 // mod's current category and drop the rest.
 function sanitizeModOrders() {
+  // One entry per list, even when two copies of a mod are shown side by side.
+  for (const [catId, list] of Object.entries(modOrders)) {
+    const unique = [...new Set(list)];
+    if (unique.length !== list.length) modOrders[catId] = unique;
+  }
+
   const categoryOf = new Map(mods.map((m) => [m.filename, m.category]));
   const owners = new Map();
   for (const [catId, list] of Object.entries(modOrders)) {
@@ -335,6 +351,41 @@ function sanitizeModOrders() {
         modOrders[catId] = modOrders[catId].filter((f) => f !== filename);
       }
     }
+  }
+}
+
+// Duplicate copies share a filename, so they share one load-order slot and one
+// category. Keep every copy in the same column as the persisted mapping.
+function syncDuplicateCategories() {
+  for (const mod of mods) {
+    if (!mod.duplicateGroup) continue;
+    const catId = modCategories[mod.filename];
+    mod.category = catId && (catId === UNCATEGORIZED || categories.find((c) => c.id === catId))
+      ? catId
+      : UNCATEGORIZED;
+  }
+}
+
+// Only the non-shadowed copy of a duplicated filename is actually loaded;
+// shadowed copies are listed for transparency but never count as enabled.
+function isActiveSlot(mod) {
+  return !!mod.active && !mod.shadowed;
+}
+
+function activePrimaryMods() {
+  return mods.filter(isActiveSlot);
+}
+
+// Duplicate copies are separate cards but one mod slot.
+function uniqueModCount() {
+  return new Set(mods.map((m) => m.filename)).size;
+}
+
+// Enabled state belongs to the filename (mods.cfg), so every copy of a
+// duplicated mod flips together.
+function setModActive(filename, active) {
+  for (const mod of mods) {
+    if (mod.filename === filename) mod.active = active;
   }
 }
 
@@ -665,7 +716,7 @@ document.getElementById('mods-folder-btn').addEventListener('click', async () =>
 
 // Link All — create symlinks for all Steam mods
 document.getElementById('link-all-btn').addEventListener('click', async () => {
-  const steamMods = mods.filter(m => m.source === 'steam' && !linkedMods.has(m.filename));
+  const steamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
   if (steamMods.length === 0) {
     setStatus(t('status.allLinked'), 'success');
     return;
@@ -697,7 +748,7 @@ document.getElementById('link-all-btn').addEventListener('click', async () => {
 
 // Unlink All — remove all symlinks from game Mods folder
 document.getElementById('unlink-all-btn').addEventListener('click', async () => {
-  const linkedSteamMods = mods.filter(m => m.source === 'steam' && linkedMods.has(m.filename));
+  const linkedSteamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && linkedMods.has(m.filename));
   if (linkedSteamMods.length === 0) {
     setStatus(t('status.noLinks'), 'success');
     return;
@@ -760,7 +811,12 @@ async function runConflictCheck() {
   }
 
   const ordered = computeLoadOrder();
-  const modByFilename = new Map(mods.map((m) => [m.filename, m]));
+  // A duplicated filename has two folders: scan the copy that is actually loaded.
+  const modByFilename = new Map();
+  for (const mod of mods) {
+    const existing = modByFilename.get(mod.filename);
+    if (!existing || existing.shadowed) modByFilename.set(mod.filename, mod);
+  }
   const activeMods = ordered.map((filename) => {
     const mod = modByFilename.get(filename);
     return mod ? { filename: mod.filename, filePath: mod.filePath } : null;
@@ -909,7 +965,7 @@ importListBtn.addEventListener('click', async () => {
         const mod = mods.find((m) => m.filename === filename);
         if (!mod) continue;
         mod.category = catId;
-        mod.active = active;
+        setModActive(mod.filename, active);
         if (catId !== UNCATEGORIZED) modCategories[mod.filename] = catId;
         else delete modCategories[mod.filename];
         modOrders[catId].push(mod.filename);
@@ -1948,7 +2004,7 @@ function updateDepStatus() {
   let depProblems = 0;
   const problemMods = new Set();
   for (const mod of mods) {
-    if (!mod.active) continue;
+    if (!isActiveSlot(mod)) continue;
     const deps = (mod.dependencies || []).concat(mod.references || []);
     for (const dep of deps) {
       const depMod = findDepMod(dep);
@@ -1969,6 +2025,7 @@ function updateDepStatus() {
 
 function computeLoadOrder() {
   const result = [];
+  const seen = new Set();
   const sorted = [...categories].sort((a, b) => a.order - b.order);
   // Add uncategorized at end
   sorted.push({ id: UNCATEGORIZED });
@@ -1976,7 +2033,11 @@ function computeLoadOrder() {
   for (const cat of sorted) {
     const catMods = getModsForCategory(cat.id);
     for (const mod of catMods) {
-      if (mod.active) result.push(mod.filename);
+      // mods.cfg stores filenames, so a duplicated name is written once.
+      if (isActiveSlot(mod) && !seen.has(mod.filename)) {
+        seen.add(mod.filename);
+        result.push(mod.filename);
+      }
     }
   }
   return result;
@@ -2020,7 +2081,12 @@ function getModsForCategory(catId) {
     const ai = orderList.indexOf(a.filename);
     const bi = orderList.indexOf(b.filename);
     // Mods in the order list come first, in that order
-    if (ai >= 0 && bi >= 0) return ai - bi;
+    if (ai >= 0 && bi >= 0) {
+      if (ai !== bi) return ai - bi;
+      // Two copies of one filename share a slot: show the loaded one first.
+      if (!!a.shadowed !== !!b.shadowed) return a.shadowed ? 1 : -1;
+      return 0;
+    }
     if (ai >= 0) return -1;
     if (bi >= 0) return 1;
     return a.displayName.localeCompare(b.displayName);
@@ -2063,6 +2129,7 @@ async function persistConfig() {
   config.modCategories = modCategories;
   config.modOrders = modOrders;
   config.modNotes = modNotes;
+  config.duplicatePrimary = duplicatePrimary;
   config.uncategorizedPinned = uncategorizedPinned;
   config.kenshiTheme = document.body.classList.contains('kenshi-theme');
   config.tutorialDismissed = tutorialDismissed;
@@ -2137,13 +2204,16 @@ function syncModCategories() {
   sorted.push({ id: UNCATEGORIZED });
   for (const cat of sorted) {
     const catMods = getModsForCategory(cat.id);
-    modOrders[cat.id] = catMods.map((m) => m.filename);
+    // Duplicate copies share a filename; the order list holds one slot.
+    modOrders[cat.id] = [...new Set(catMods.map((m) => m.filename))];
   }
 }
 
 // ===== Rendering =====
 
 function renderColumns() {
+  // Two copies of one filename must never land in different columns.
+  syncDuplicateCategories();
   // Preserve scroll position across re-renders
   const savedScrollTop = columnsContainer.scrollTop;
   const savedScrollLeft = columnsContainer.scrollLeft;
@@ -2167,7 +2237,7 @@ function renderColumns() {
   for (const cat of allCats) {
     const catMods = getModsForCategory(cat.id);
     for (const mod of catMods) {
-      if (mod.active) {
+      if (isActiveSlot(mod)) {
         globalOrder[mod.filename] = orderNum++;
       }
     }
@@ -2280,7 +2350,7 @@ function createColumn(catId, name, color, globalOrder) {
   header.style.borderTopColor = color;
 
   const catMods = getModsForCategory(catId);
-  const activeInCat = catMods.filter((m) => m.active);
+  const activeInCat = catMods.filter(isActiveSlot);
 
   const headerName = document.createElement('span');
   headerName.className = 'column-header-name';
@@ -2306,7 +2376,8 @@ function createColumn(catId, name, color, globalOrder) {
 
   const headerCount = document.createElement('span');
   headerCount.className = 'column-header-count';
-  const modCountText = `${catMods.length}`;
+  // Duplicate copies share a filename, so count mod slots, not cards.
+  const modCountText = `${new Set(catMods.map((m) => m.filename)).size}`;
   if (activeInCat.length > 0) {
     const first = globalOrder[activeInCat[0].filename];
     const last = globalOrder[activeInCat[activeInCat.length - 1].filename];
@@ -2514,12 +2585,14 @@ function createModCard(mod, catColor, globalOrder) {
     card.addEventListener('animationend', () => card.classList.remove('mod-placed'), { once: true });
   }
   card.dataset.filename = mod.filename;
+  if (mod.shadowed) card.classList.add('mod-shadowed');
 
   // Load order number (replaces drag handle)
   const handle = document.createElement('span');
   handle.className = 'card-handle';
   const num = globalOrder[mod.filename];
-  handle.textContent = num != null ? num : '';
+  handle.textContent = mod.shadowed ? '\u2014' : (num != null ? num : '');
+  if (mod.shadowed) handle.title = t('duplicate.shadowedHandle');
 
   // Checkbox
   const cbWrap = document.createElement('span');
@@ -2527,6 +2600,8 @@ function createModCard(mod, catColor, globalOrder) {
   const cb = document.createElement('input');
   cb.type = 'checkbox';
   cb.checked = mod.active;
+  cb.disabled = !!mod.shadowed;
+  if (mod.shadowed) cb.title = t('duplicate.shadowedCheckbox');
   cb.addEventListener('change', (e) => {
     e.stopPropagation();
     toggleModActive(mod);
@@ -2549,15 +2624,36 @@ function createModCard(mod, catColor, globalOrder) {
 
   // Link badge for symlinked Steam mods
   let linkBadge = null;
-  if (mod.source === 'steam' && linkedMods.has(mod.filename)) {
+  if (mod.source === 'steam' && !mod.shadowed && linkedMods.has(mod.filename)) {
     linkBadge = document.createElement('span');
     linkBadge.className = 'link-badge';
     linkBadge.textContent = '\uD83D\uDD17';
     linkBadge.title = t('symlinks.linked');
   }
 
+  // Duplicate-copy marker: one copy is loaded, the other can be promoted.
+  let duplicateBadge = null;
+  if (mod.duplicateGroup) {
+    duplicateBadge = document.createElement('span');
+    duplicateBadge.className = 'duplicate-badge' + (mod.shadowed ? ' shadowed' : '');
+    if (mod.shadowed) {
+      duplicateBadge.textContent = t('duplicate.shadowed');
+      duplicateBadge.title = t('duplicate.shadowedTooltip', { path: mod.primaryPath || '' });
+      duplicateBadge.addEventListener('click', (e) => {
+        e.stopPropagation();
+        useDuplicateCopy(mod);
+      });
+    } else {
+      duplicateBadge.textContent = t('duplicate.primary', { count: mod.duplicateCount || 2 });
+      duplicateBadge.title = t('duplicate.primaryTooltip', {
+        paths: (mod.duplicates || []).join('\n'),
+      });
+    }
+  }
+
   // Conflict indicator + highlight
   const cardItems = [handle, cbWrap, name];
+  if (duplicateBadge) cardItems.push(duplicateBadge);
   if (conflictData && conflictData.modConflicts[mod.filename]) {
     const count = conflictData.modConflicts[mod.filename].length;
     const badge = document.createElement('span');
@@ -2596,7 +2692,7 @@ function createModCard(mod, catColor, globalOrder) {
   }
 
   // Dependency warnings — all problems highlighted in red
-  if (mod.active) {
+  if (isActiveSlot(mod)) {
     const modDeps = (mod.dependencies || []).concat(mod.references || []);
     if (modDeps.length > 0) {
       const problems = [];
@@ -2780,11 +2876,46 @@ function createModCard(mod, catColor, globalOrder) {
   return card;
 }
 
+// Promote another copy of a duplicated .mod filename: remember the choice, then
+// repoint (or create) Mods/<name> at that folder so the game loads it. A local
+// folder with that name cannot be overridden — the command reports localCopy.
+async function useDuplicateCopy(mod) {
+  if (!mod.shadowed) return;
+  duplicatePrimary[mod.filename.toLowerCase()] = mod.filePath;
+  persistConfig();
+  try {
+    const result = await window.api.setDuplicatePrimary({
+      gamePath: config.gamePath,
+      filename: mod.filename,
+      filePath: mod.filePath,
+    });
+    if (result.needsAdmin) {
+      setStatus(t('status.linksNeedAdmin'), 'error');
+      const restart = confirm(t('confirm.adminRelaunch'));
+      if (restart) window.api.relaunchAsAdmin();
+      return;
+    }
+    if (!result.ok) {
+      setStatus(result.localCopy
+        ? t('status.duplicateLocalCopy')
+        : t('status.duplicateSwitchError', { error: result.error || '' }), 'error');
+      return;
+    }
+    await loadMods();
+    setStatus(t('status.duplicateSwitched', { name: mod.displayName }), 'success');
+  } catch (err) {
+    setStatus(t('status.duplicateSwitchError', { error: err.message }), 'error');
+  }
+}
+
 // ===== Drag Move =====
 
 function moveMod(mod, targetCatId, beforeFilename, skipRender) {
   if (!skipRender) pushUndo();
-  mod.category = targetCatId;
+  // Duplicate copies share a filename and therefore a column.
+  for (const m of mods) {
+    if (m.filename === mod.filename) m.category = targetCatId;
+  }
   modCategories[mod.filename] = targetCatId === UNCATEGORIZED ? undefined : targetCatId;
   if (targetCatId === UNCATEGORIZED) delete modCategories[mod.filename];
 
@@ -2820,7 +2951,7 @@ function moveMod(mod, targetCatId, beforeFilename, skipRender) {
 
 function toggleModActive(mod) {
   pushUndo();
-  mod.active = !mod.active;
+  setModActive(mod.filename, !mod.active);
   syncModCategories();
   persistConfig();
   renderColumns();
@@ -2870,7 +3001,7 @@ document.getElementById('mod-context-create-links').addEventListener('click', as
   const bulkMods = selectedMods.size > 1
     ? mods.filter(m => selectedMods.has(m.filename))
     : (modContextTarget ? [modContextTarget] : []);
-  const steamMods = bulkMods.filter(m => m.source === 'steam' && !linkedMods.has(m.filename));
+  const steamMods = bulkMods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
   hideContextMenu();
   if (steamMods.length === 0) return;
 
@@ -2902,7 +3033,7 @@ document.getElementById('mod-context-remove-links').addEventListener('click', as
   const bulkMods = selectedMods.size > 1
     ? mods.filter(m => selectedMods.has(m.filename))
     : (modContextTarget ? [modContextTarget] : []);
-  const steamMods = bulkMods.filter(m => m.source === 'steam' && linkedMods.has(m.filename));
+  const steamMods = bulkMods.filter(m => m.source === 'steam' && !m.shadowed && linkedMods.has(m.filename));
   hideContextMenu();
   if (steamMods.length === 0) return;
 
@@ -2987,7 +3118,7 @@ function showModContextMenu(x, y, mod) {
   const linkSep = document.getElementById('mod-context-link-separator');
   const createLinksItem = document.getElementById('mod-context-create-links');
   const removeLinksItem = document.getElementById('mod-context-remove-links');
-  const steamInSelection = bulkMods.filter(m => m.source === 'steam');
+  const steamInSelection = bulkMods.filter(m => m.source === 'steam' && !m.shadowed);
   const unlinkedSteam = steamInSelection.filter(m => !linkedMods.has(m.filename));
   const linkedSteam = steamInSelection.filter(m => linkedMods.has(m.filename));
 
@@ -3359,7 +3490,7 @@ savePackBtn.addEventListener('click', async () => {
     categories: JSON.parse(JSON.stringify(categories)),
     modCategories: { ...modCategories },
     modOrders: JSON.parse(JSON.stringify(modOrders)),
-    activeMods: mods.filter((m) => m.active).map((m) => m.filename),
+    activeMods: activePrimaryMods().map((m) => m.filename),
   };
 
   await window.api.savePack(pack);
@@ -3441,8 +3572,8 @@ async function applyPack(pack) {
   await persistConfig();
   renderColumns();
 
-  const activeCount = mods.filter((m) => m.active).length;
-  modCount.textContent = `${mods.length} mods, ${activeCount} active`;
+  const activeCount = activePrimaryMods().length;
+  modCount.textContent = `${uniqueModCount()} mods, ${activeCount} active`;
   setStatus(t('status.packLoaded', { name: pack.name }), 'success');
 }
 
@@ -3482,7 +3613,7 @@ function showExportChoiceModal() {
     const cancelBtn = document.getElementById('ai-export-cancel');
     const warning = document.getElementById('ai-export-warning');
 
-    const activeMods = mods.filter((m) => m.active);
+    const activeMods = activePrimaryMods();
     const uncatCount = activeMods.filter((m) => m.category === UNCATEGORIZED).length;
     const sortedCount = activeMods.length - uncatCount;
     const modsToSort = uncatCount > 0 ? uncatCount : activeMods.length;
@@ -3610,7 +3741,7 @@ function buildCurrentSortSection(sortedCats) {
 }
 
 aiExportBtn.addEventListener('click', async () => {
-  const activeMods = mods.filter((m) => m.active);
+  const activeMods = activePrimaryMods();
   if (activeMods.length === 0) {
     setStatus(t('status.noModsExport'), 'error');
     return;
@@ -3793,8 +3924,8 @@ aiImportBtn.addEventListener('click', () => {
     cleanup();
     const result = applyAiAssignments(parsed);
 
-    const activeCount = mods.filter((m) => m.active).length;
-    modCount.textContent = t('modCount', { total: mods.length, active: activeCount });
+    const activeCount = activePrimaryMods().length;
+    modCount.textContent = t('modCount', { total: uniqueModCount(), active: activeCount });
 
     const problems = result.missing.length + result.unknownCategories.length;
     if (problems === 0) {
@@ -3942,7 +4073,7 @@ function applyAiAssignments(parsed) {
       if (!mod) continue;
 
       mod.category = catId;
-      mod.active = true;
+      setModActive(filename, true);
       if (catId !== UNCATEGORIZED) modCategories[filename] = catId;
       else delete modCategories[filename];
       matched += 1;
@@ -4572,6 +4703,7 @@ async function init() {
     modCategories = config.modCategories || {};
     modOrders = config.modOrders || {};
     modNotes = config.modNotes || {};
+    duplicatePrimary = config.duplicatePrimary || {};
     if (typeof config.mapZoomSpeed === 'number') mapZoomSpeed = config.mapZoomSpeed;
     if (typeof config.uiScale === 'number') uiScale = config.uiScale;
     if (typeof config.columnWidth === 'number') columnWidth = config.columnWidth;

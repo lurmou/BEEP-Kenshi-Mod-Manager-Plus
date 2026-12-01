@@ -68,6 +68,9 @@
     removeModLinks: (data) => invoke('remove_mod_links', {
       gamePath: data.gamePath, mods: data.mods,
     }),
+    setDuplicatePrimary: (data) => invoke('set_duplicate_primary', {
+      gamePath: data.gamePath, filename: data.filename, filePath: data.filePath,
+    }),
 
     detectSteam: () => invoke('detect_steam'),
     fetchWorkshopDetails: (workshopIds) => invoke('fetch_workshop_details', { workshopIds }),

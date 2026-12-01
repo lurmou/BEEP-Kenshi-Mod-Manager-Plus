@@ -231,48 +231,135 @@ fn scan_folder(folder: &Path, active: &[String], source: &str) -> Vec<Value> {
 
 /// Kenshi identifies a mod by its .mod filename, so two folders that ship the
 /// same filename (a local copy plus its Workshop subscription, or two Workshop
-/// items) can never both be loaded: `mods.cfg` and the Mods/ links are keyed by
-/// that name. Keep the first copy (local is scanned before Workshop) and record
-/// the shadowed paths on the entry so the renderer can warn about it.
-fn dedupe_mods(mods: Vec<Value>) -> Vec<Value> {
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut kept: Vec<Value> = Vec::with_capacity(mods.len());
-    let mut duplicates: std::collections::HashMap<usize, Vec<String>> =
+/// items) occupy the same load-order slot: only one can be loaded at a time.
+///
+/// Both stay in the list so the user can see the conflict and pick a winner.
+/// Exactly one entry per filename is the primary (`shadowed: false`); the rest
+/// are marked `shadowed` and never enabled. The primary is chosen by, in order:
+/// a physical copy in Mods/ (always loaded), the current Mods/<name> symlink,
+/// the user's saved choice (`duplicatePrimary` in the config), then path order.
+fn mark_duplicates(
+    mods: &mut [Value],
+    preferred: &std::collections::HashMap<String, String>,
+    mods_dir: &Path,
+) {
+    let mut groups: std::collections::HashMap<String, Vec<usize>> =
         std::collections::HashMap::new();
-
-    for mod_value in mods {
+    for (index, mod_value) in mods.iter().enumerate() {
         let filename = mod_value
             .get("filename")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let path = mod_value
+        groups.entry(filename).or_default().push(index);
+    }
+
+    for (filename, indices) in groups {
+        if indices.len() < 2 {
+            continue;
+        }
+        let display_filename = mods[indices[0]]
+            .get("filename")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&filename)
+            .to_string();
+        let primary = choose_primary(
+            &indices,
+            mods,
+            preferred.get(&filename),
+            mods_dir,
+            &display_filename,
+        );
+        let primary_path = mods[primary]
             .get("filePath")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-
-        if let Some(&index) = seen.get(&filename) {
-            log::warn!(
-                "duplicate .mod filename {filename}: ignoring {path} (keeping {})",
-                kept[index]
+        let shadowed_paths: Vec<String> = indices
+            .iter()
+            .filter(|&&i| i != primary)
+            .map(|&i| {
+                mods[i]
                     .get("filePath")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
-            );
-            duplicates.entry(index).or_default().push(path);
-            continue;
+                    .to_string()
+            })
+            .collect();
+
+        log::info!(
+            "duplicate .mod filename {filename}: loading {primary_path}, shadowing {}",
+            shadowed_paths.join(", ")
+        );
+
+        for &index in &indices {
+            if let Some(object) = mods[index].as_object_mut() {
+                object.insert("duplicateGroup".into(), json!(filename));
+                object.insert("duplicateCount".into(), json!(indices.len()));
+                if index == primary {
+                    object.insert("shadowed".into(), json!(false));
+                    object.insert("duplicates".into(), json!(shadowed_paths));
+                } else {
+                    object.insert("shadowed".into(), json!(true));
+                    object.insert("primaryPath".into(), json!(primary_path));
+                }
+            }
         }
-        seen.insert(filename, kept.len());
-        kept.push(mod_value);
+    }
+}
+
+fn choose_primary(
+    indices: &[usize],
+    mods: &[Value],
+    preferred: Option<&String>,
+    mods_dir: &Path,
+    filename: &str,
+) -> usize {
+    // A real folder in Mods/ cannot be overridden by a link; the game reads it.
+    if let Some(&index) = indices.iter().find(|&&i| {
+        mods[i].get("source").and_then(|v| v.as_str()) == Some("local")
+    }) {
+        return index;
     }
 
-    for (index, paths) in duplicates {
-        if let Some(object) = kept.get_mut(index).and_then(|v| v.as_object_mut()) {
-            object.insert("duplicates".into(), json!(paths));
+    // The existing Mods/<name> symlink decides, when there is one.
+    if let Some(target) = link_target(mods_dir, filename) {
+        if let Some(&index) = indices.iter().find(|&&i| mod_parent(mods, i).as_ref() == Some(&target))
+        {
+            return index;
         }
     }
-    kept
+
+    // Otherwise the user's explicit choice, then discovery order (path-sorted).
+    if let Some(preferred_path) = preferred {
+        if let Some(&index) = indices.iter().find(|&&i| {
+            mods[i]
+                .get("filePath")
+                .and_then(|v| v.as_str())
+                .map_or(false, |p| p.eq_ignore_ascii_case(preferred_path))
+        }) {
+            return index;
+        }
+    }
+
+    indices[0]
+}
+
+fn mod_parent(mods: &[Value], index: usize) -> Option<PathBuf> {
+    let path = mods[index].get("filePath").and_then(|v| v.as_str())?;
+    let parent = Path::new(path).parent()?;
+    Some(fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()))
+}
+
+fn link_target(mods_dir: &Path, filename: &str) -> Option<PathBuf> {
+    let stem = Path::new(filename).file_stem()?;
+    let link = mods_dir.join(stem);
+    let meta = fs::symlink_metadata(&link).ok()?;
+    if !meta.file_type().is_symlink() {
+        return None;
+    }
+    let target = fs::read_link(&link).ok()?;
+    Some(fs::canonicalize(&target).unwrap_or(target))
 }
 
 /// Discovery parses every mod header and walks both mod folders, so it runs on
@@ -304,8 +391,17 @@ fn discover_mods_blocking(config: Value) -> Value {
         Vec::new()
     };
 
-    // Local copies win: they live in Mods/ and are what the game actually loads.
+    let mut preferred = std::collections::HashMap::new();
+    if let Some(map) = config.get("duplicatePrimary").and_then(|v| v.as_object()) {
+        for (filename, path) in map {
+            if let Some(path) = path.as_str() {
+                preferred.insert(filename.to_ascii_lowercase(), path.to_string());
+            }
+        }
+    }
+
     let mut all = local;
     all.extend(steam);
-    json!(dedupe_mods(all))
+    mark_duplicates(&mut all, &preferred, &game.join("Mods"));
+    json!(all)
 }
