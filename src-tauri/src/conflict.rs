@@ -5,8 +5,10 @@
 //! utility-process worker.
 
 use crate::binary_parser::{parse_fcs_def, parse_level_data, parse_mod_data, Touch};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +21,34 @@ static SCAN_CANCELLED: AtomicBool = AtomicBool::new(false);
 
 fn cancelled() -> bool {
     SCAN_CANCELLED.load(Ordering::Relaxed)
+}
+
+/// FNV-1a over string parts. Used to deduplicate touches without allocating a
+/// formatted key; a matching key string is only built once per unique touch.
+fn hash_parts(parts: &[&[u8]]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        for byte in *part {
+            hash ^= *byte as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn touch_key_hash(kind: &str, name: &str, key: &str) -> u64 {
+    hash_parts(&[kind.as_bytes(), name.as_bytes(), key.as_bytes()])
+}
+
+fn level_touch_key_hash(prefix: &str, kind: &str, name: &str, key: &str) -> u64 {
+    hash_parts(&[
+        prefix.as_bytes(),
+        kind.as_bytes(),
+        name.as_bytes(),
+        key.as_bytes(),
+    ])
 }
 
 // ---------------------------------------------------------------------------
@@ -192,14 +222,14 @@ fn disk_cache_set(app: &tauri::AppHandle, key: &str, data: &Value) {
 /// process, which made conflict lists reorder on every scan.
 struct OrderedMap<V> {
     keys: Vec<String>,
-    values: HashMap<String, V>,
+    values: FxHashMap<String, V>,
 }
 
 impl<V> Default for OrderedMap<V> {
     fn default() -> Self {
         Self {
             keys: Vec::new(),
-            values: HashMap::new(),
+            values: FxHashMap::default(),
         }
     }
 }
@@ -237,42 +267,36 @@ impl<V> OrderedMap<V> {
 /// Recursively collect asset files (relative, forward slashes), skipping .mod,
 /// .img and dotfiles.
 fn walk_dir(dir: &Path) -> Vec<String> {
-    let mut results = Vec::new();
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return results,
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
-            continue;
-        }
-        // Directories only: symlinks are skipped like the Dirent checks in the
-        // JS build, which also keeps a linked folder from being walked twice.
-        let file_type = match entry.file_type() {
-            Ok(t) => t,
-            Err(_) => continue,
+    // Build relative paths from a prefix string instead of joining/stripping
+    // paths for every entry; this dominated the asset phase on large mod trees.
+    fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        let entries = match fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return,
         };
-        if file_type.is_dir() {
-            let path = entry.path();
-            for rel in walk_dir(&path) {
-                let rel2 = path
-                    .join(&rel)
-                    .strip_prefix(dir)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or(rel);
-                results.push(rel2);
-            }
-        } else if file_type.is_file() {
-            let lower = name.to_lowercase();
-            if lower.ends_with(".mod") || lower.ends_with(".img") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
                 continue;
             }
-            if let Ok(rel) = entry.path().strip_prefix(dir) {
-                results.push(rel.to_string_lossy().replace('\\', "/"));
+            let file_type = match entry.file_type() {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
+            if file_type.is_dir() {
+                collect(&entry.path(), &format!("{prefix}{name}/"), out);
+            } else if file_type.is_file() {
+                let lower = name.to_lowercase();
+                if lower.ends_with(".mod") || lower.ends_with(".img") {
+                    continue;
+                }
+                out.push(format!("{prefix}{name}"));
             }
         }
     }
+
+    let mut results = Vec::new();
+    collect(dir, "", &mut results);
     results
 }
 
@@ -331,7 +355,7 @@ pub fn detect_conflicts(
         .collect();
 
     // Load order position per filename (position + 1, matching the JS build).
-    let order_index: HashMap<String, usize> = active_mods
+    let order_index: FxHashMap<String, usize> = active_mods
         .iter()
         .enumerate()
         .filter_map(|(i, m)| {
@@ -343,10 +367,17 @@ pub fn detect_conflicts(
 
     let fcs_def = game_path.and_then(parse_fcs_def);
 
+    let touch_cache = app
+        .path()
+        .app_cache_dir()
+        .ok()
+        .map(|dir| dir.join("touches"));
+
     // Phase 1: parse all mods and collect what each touches.
+    let scan_started = Instant::now();
     // `hash_meta` keeps type/name/key once per hash; entries only carry the mod
     // index and the representative value.
-    let mut hash_meta: HashMap<String, (Arc<str>, Arc<str>, String)> = HashMap::new();
+    let mut hash_meta: FxHashMap<String, (Arc<str>, Arc<str>, String)> = FxHashMap::default();
     let mut hash_to_mods: OrderedMap<Vec<(usize, String)>> = OrderedMap::default();
     let mut parse_errors: Vec<String> = Vec::new();
 
@@ -354,7 +385,7 @@ pub fn detect_conflicts(
         if cancelled() {
             return None;
         }
-        let touches = parse_mod_data(Path::new(&file_paths[mi]));
+        let touches = parse_mod_data(Path::new(&file_paths[mi]), touch_cache.as_deref());
         let touches = match touches {
             Some(t) => t,
             None => {
@@ -364,12 +395,12 @@ pub fn detect_conflicts(
             }
         };
 
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: FxHashSet<u64> = FxHashSet::default();
         for t in &touches {
-            let hash = format!("{}|{}|{}", t.kind, t.name, t.key);
-            if !seen.insert(hash.clone()) {
+            if !seen.insert(touch_key_hash(&t.kind, &t.name, &t.key)) {
                 continue; // dedupe within the same mod
             }
+            let hash = format!("{}|{}|{}", t.kind, t.name, t.key);
             hash_meta
                 .entry(hash.clone())
                 .or_insert_with(|| (t.kind.clone(), t.name.clone(), t.key.clone()));
@@ -381,6 +412,7 @@ pub fn detect_conflicts(
     }
 
     // Phase 2: find data conflicts (hashes touched by 2+ mods).
+    let mods_done = scan_started.elapsed().as_millis();
     let mut mod_conflicts: Map<String, Value> = Map::new();
     let mut total_conflicts = 0usize;
 
@@ -451,47 +483,81 @@ pub fn detect_conflicts(
     }
 
     // Phase 3: scan mod directories for asset files and zone/level data.
+    let data_done = scan_started.elapsed().as_millis();
+    // Walk and classify per mod in parallel, then merge in mod order so the
+    // conflict lists keep the same insertion order as the sequential version.
+    struct ModScan {
+        assets: Vec<(String, String)>,
+        levels: Vec<(PathBuf, String)>,
+        zones: Vec<(i32, i32, PathBuf)>,
+    }
+
+    let mod_dirs: Vec<Option<PathBuf>> = file_paths
+        .iter()
+        .map(|path| Path::new(path).parent().map(|dir| dir.to_path_buf()))
+        .collect();
+
+    let scans: Vec<ModScan> = mod_dirs
+        .par_iter()
+        .map(|dir| {
+            let mut scan = ModScan {
+                assets: Vec::new(),
+                levels: Vec::new(),
+                zones: Vec::new(),
+            };
+            let Some(dir) = dir else {
+                return scan;
+            };
+            for rel_path in walk_dir(dir) {
+                let lower = rel_path.to_lowercase();
+                if lower.ends_with(".level") {
+                    // leveldata.level is a region INDEX, not edit data — skip it.
+                    if Path::new(&lower)
+                        .file_name()
+                        .map(|n| n == "leveldata.level")
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    scan.levels.push((dir.join(&rel_path), rel_path));
+                } else if lower.ends_with(".zone") {
+                    // zone.X.Y.zone — the sector is in the filename
+                    let base = Path::new(&lower)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("");
+                    let parts: Vec<&str> = base.split('.').collect();
+                    if parts.len() == 4 && parts[0] == "zone" {
+                        if let (Ok(zx), Ok(zy)) = (parts[1].parse::<i32>(), parts[2].parse::<i32>()) {
+                            scan.zones.push((zx, zy, dir.join(&rel_path)));
+                        }
+                    }
+                } else {
+                    scan.assets.push((lower, rel_path));
+                }
+            }
+            scan
+        })
+        .collect();
+
     let mut asset_to_mods: OrderedMap<Vec<(usize, String)>> = OrderedMap::default();
     let mut level_files: Vec<(usize, PathBuf, String)> = Vec::new(); // (modIndex, absPath, relPath)
     let mut zone_files: Vec<(usize, i32, i32, PathBuf)> = Vec::new(); // (modIndex, zx, zy, absPath)
 
-    for (mi, _mod_entry) in active_mods.iter().enumerate() {
+    for (mi, scan) in scans.into_iter().enumerate() {
         if cancelled() {
             return None;
         }
-        let mod_dir = match Path::new(&file_paths[mi]).parent() {
-            Some(p) => p.to_path_buf(),
-            None => continue,
-        };
-        for rel_path in walk_dir(&mod_dir) {
-            let lower = rel_path.to_lowercase();
-            if lower.ends_with(".level") {
-                // leveldata.level is a region INDEX, not edit data — skip it.
-                if Path::new(&lower)
-                    .file_name()
-                    .map(|n| n == "leveldata.level")
-                    .unwrap_or(false)
-                {
-                    continue;
-                }
-                level_files.push((mi, mod_dir.join(&rel_path), rel_path));
-            } else if lower.ends_with(".zone") {
-                // zone.X.Y.zone — the sector is in the filename
-                let base = Path::new(&lower)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("");
-                let parts: Vec<&str> = base.split('.').collect();
-                if parts.len() == 4 && parts[0] == "zone" {
-                    if let (Ok(zx), Ok(zy)) = (parts[1].parse::<i32>(), parts[2].parse::<i32>()) {
-                        zone_files.push((mi, zx, zy, mod_dir.join(&rel_path)));
-                    }
-                }
-            } else {
-                asset_to_mods
-                    .with_entry(&lower, Vec::new)
-                    .push((mi, rel_path));
-            }
+        for (lower, rel_path) in scan.assets {
+            asset_to_mods
+                .with_entry(&lower, Vec::new)
+                .push((mi, rel_path));
+        }
+        for (abs_path, rel_path) in scan.levels {
+            level_files.push((mi, abs_path, rel_path));
+        }
+        for (zx, zy, abs_path) in scan.zones {
+            zone_files.push((mi, zx, zy, abs_path));
         }
         emit_progress("assets", mi + 1, active_mods.len());
     }
@@ -536,6 +602,7 @@ pub fn detect_conflicts(
     }
 
     // Per-mod exterior sectors from zone.X.Y.zone filenames.
+    let assets_done = scan_started.elapsed().as_millis();
     let mut exterior_zones_by_mod: OrderedMap<OrderedMap<(i32, i32, PathBuf)>> =
         OrderedMap::default();
     let mut sector_to_mods: OrderedMap<Vec<String>> = OrderedMap::default();
@@ -552,14 +619,14 @@ pub fn detect_conflicts(
     }
 
     // Phase 4: deep-parse .level files for item-level conflicts.
-    let mut level_meta: HashMap<String, (Arc<str>, Arc<str>, String)> = HashMap::new();
+    let mut level_meta: FxHashMap<String, (Arc<str>, Arc<str>, String)> = FxHashMap::default();
     let mut level_hash_to_mods: OrderedMap<Vec<(usize, String, Option<Arc<Vec<(i32, i32)>>>)>> =
         OrderedMap::default();
     let mut per_mod_edits: OrderedMap<(BTreeMap<String, Value>, BTreeMap<String, Value>)> =
         OrderedMap::default();
 
     // Interior edits have no sector of their own — place them at the mod's edited sectors.
-    let mut mod_zones: HashMap<String, Vec<(i32, i32)>> = HashMap::new();
+    let mut mod_zones: FxHashMap<String, Vec<(i32, i32)>> = FxHashMap::default();
     for (mod_file, zone_map) in exterior_zones_by_mod.iter_in_order() {
         mod_zones.insert(
             mod_file.clone(),
@@ -574,7 +641,7 @@ pub fn detect_conflicts(
         if cancelled() {
             return None;
         }
-        let touches = parse_level_data(path);
+        let touches = parse_level_data(path, touch_cache.as_deref());
         if let Some(touches) = touches {
             let mod_filename = &filenames[*mi];
             let prefix = Path::new(rel_path)
@@ -596,15 +663,15 @@ pub fn detect_conflicts(
 
             let level_type: Arc<str> = Arc::from(format!("LEVEL:{}", prefix));
             let unnamed: Arc<str> = Arc::from("(unnamed)");
-            let mut seen: HashSet<String> = HashSet::new();
+            let mut seen: FxHashSet<u64> = FxHashSet::default();
             let mut interior_items: Vec<Value> = Vec::new();
             let mut interior_count: i64 = 0;
 
             for t in &touches {
-                let hash = format!("{}:{}|{}|{}", prefix, t.kind, t.name, t.key);
-                if !seen.insert(hash.clone()) {
+                if !seen.insert(level_touch_key_hash(&prefix, &t.kind, &t.name, &t.key)) {
                     continue;
                 }
+                let hash = format!("{}:{}|{}|{}", prefix, t.kind, t.name, t.key);
 
                 // Interior edits have no sector of their own, so the "All Edits"
                 // bucket is identical for every sector the mod edits. Collect it
@@ -713,6 +780,7 @@ pub fn detect_conflicts(
     }
 
     // Exterior placement: 2+ mods overriding the same sector is one conflict.
+    let levels_done = scan_started.elapsed().as_millis();
     for (key, mods) in sector_to_mods.iter_in_order() {
         if mods.len() < 2 {
             continue;
@@ -805,6 +873,11 @@ pub fn detect_conflicts(
             parse_errors.join(", ")
         );
     }
+
+    log::info!(
+        "conflict scan timings: mods={mods_done}ms data={data_done}ms assets={assets_done}ms levels={levels_done}ms total={}ms",
+        scan_started.elapsed().as_millis()
+    );
 
     let result = json!({
         "modConflicts": Value::Object(mod_conflicts),
@@ -931,7 +1004,7 @@ fn index_zone(touches: &[Touch]) -> ZoneIndex {
 fn index_base_paths(base_paths: &[PathBuf]) -> ZoneIndex {
     let mut v: ZoneIndex = BTreeMap::new();
     for p in base_paths {
-        if let Some(t) = parse_level_data(p) {
+        if let Some(t) = parse_level_data(p, None) {
             for (k, val) in index_zone(&t) {
                 v.entry(k).or_insert(val);
             }
@@ -1091,7 +1164,7 @@ fn moved_json(moved: &[(String, f64)]) -> Value {
 
 /// Port of zone-diff.js diffSector. Returns None where JS returned null.
 fn conflict_diff_sector(mod_zone_path: &Path, game_path: &str, zx: i32, zy: i32) -> Option<Value> {
-    let mod_touches = parse_level_data(mod_zone_path)?;
+    let mod_touches = parse_level_data(mod_zone_path, None)?;
     let base_paths = find_vanilla_zones(game_path, zx, zy);
     if base_paths.is_empty() {
         return Some(json!({ "baseline": false }));
@@ -1135,7 +1208,7 @@ fn conflict_diff_sector_conflict(
             .get(mod_name)
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let touches = match parse_level_data(Path::new(path)) {
+        let touches = match parse_level_data(Path::new(path), None) {
             Some(t) => t,
             None => continue,
         };

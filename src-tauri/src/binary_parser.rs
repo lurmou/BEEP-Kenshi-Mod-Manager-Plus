@@ -3,10 +3,12 @@
 //! Deep-parses Kenshi's binary .mod / .level files to extract every item+property
 //! key a file touches. Only WHAT is changed matters, plus representative values.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Instant, UNIX_EPOCH};
 
 /// One property an item touches. `kind` and `name` repeat for every property of
 /// the same item, so they are shared instead of copied per property.
@@ -152,6 +154,140 @@ fn read_mod_bytes(path: &Path) -> Option<Vec<u8>> {
         return None;
     }
     fs::read(path).ok()
+}
+
+// ---------------------------------------------------------------------------
+// Per-file parse cache.
+//
+// Touches are cached on disk keyed by (path, size, mtime, parser version). Only
+// files whose parse took at least CACHE_MIN_PARSE_MS are stored, so small mods
+// are still parsed directly instead of paying for disk I/O.
+// ---------------------------------------------------------------------------
+
+const PARSER_CACHE_VERSION: u32 = 1;
+const CACHE_MIN_PARSE_MS: u128 = 1;
+const CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+struct CachedTouch {
+    kind: String,
+    name: String,
+    key: String,
+    value: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TouchCacheFile {
+    version: u32,
+    path: String,
+    len: u64,
+    mtime_millis: u64,
+    touches: Vec<CachedTouch>,
+}
+
+fn file_signature(path: &Path) -> Option<(u64, u64, String)> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Some((meta.len(), mtime, path.to_string_lossy().into_owned()))
+}
+
+fn stable_hash(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn cache_file(cache_dir: &Path, path: &Path, len: u64, mtime: u64) -> PathBuf {
+    let key = format!(
+        "{}|{}|{}|{}",
+        path.to_string_lossy(),
+        len,
+        mtime,
+        PARSER_CACHE_VERSION
+    );
+    cache_dir.join(format!("{:016x}.bin", stable_hash(key.as_bytes())))
+}
+
+fn load_cached_touches(cache_dir: &Path, path: &Path) -> Option<Vec<Touch>> {
+    let (len, mtime, path_str) = file_signature(path)?;
+    let data = fs::read(cache_file(cache_dir, path, len, mtime)).ok()?;
+    let cache: TouchCacheFile = bincode::deserialize(&data).ok()?;
+    if cache.version != PARSER_CACHE_VERSION
+        || cache.path != path_str
+        || cache.len != len
+        || cache.mtime_millis != mtime
+    {
+        return None;
+    }
+    // Re-intern the repeated type/name strings so memory matches a fresh parse.
+    let mut kinds: HashMap<String, Arc<str>> = HashMap::new();
+    let mut names: HashMap<String, Arc<str>> = HashMap::new();
+    let mut touches = Vec::with_capacity(cache.touches.len());
+    for touch in cache.touches {
+        let kind = kinds
+            .entry(touch.kind)
+            .or_insert_with_key(|key| Arc::from(key.as_str()))
+            .clone();
+        let name = names
+            .entry(touch.name)
+            .or_insert_with_key(|key| Arc::from(key.as_str()))
+            .clone();
+        // Zone coordinates on Touch are not consumed by conflict detection;
+        // they are recomputed on a cache miss and omitted here.
+        touches.push(Touch {
+            kind,
+            name,
+            key: touch.key,
+            value: touch.value,
+            zones: None,
+        });
+    }
+    Some(touches)
+}
+
+fn store_cached_touches(cache_dir: &Path, path: &Path, touches: &[Touch]) {
+    let Some((len, mtime, path_str)) = file_signature(path) else {
+        return;
+    };
+    let payload = TouchCacheFile {
+        version: PARSER_CACHE_VERSION,
+        path: path_str,
+        len,
+        mtime_millis: mtime,
+        touches: touches
+            .iter()
+            .map(|touch| CachedTouch {
+                kind: touch.kind.to_string(),
+                name: touch.name.to_string(),
+                key: touch.key.clone(),
+                value: touch.value.clone(),
+            })
+            .collect(),
+    };
+    let Ok(bytes) = bincode::serialize(&payload) else {
+        return;
+    };
+    if bytes.len() as u64 > CACHE_MAX_BYTES {
+        return;
+    }
+    if fs::create_dir_all(cache_dir).is_err() {
+        return;
+    }
+    let file = cache_file(cache_dir, path, len, mtime);
+    let tmp = file.with_extension("bin.tmp");
+    if fs::write(&tmp, bytes).is_err() {
+        return;
+    }
+    let _ = fs::remove_file(&file);
+    let _ = fs::rename(&tmp, &file);
 }
 
 impl<'a> Cursor<'a> {
@@ -418,7 +554,13 @@ fn read_item_properties(
 }
 
 /// Port of parseModData. Returns the touches a .mod file makes, or None on failure.
-pub fn parse_mod_data(path: &Path) -> Option<Vec<Touch>> {
+pub fn parse_mod_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Touch>> {
+    if let Some(dir) = cache_dir {
+        if let Some(touches) = load_cached_touches(dir, path) {
+            return Some(touches);
+        }
+    }
+    let started = Instant::now();
     let buf = read_mod_bytes(path)?;
     if buf.len() < 12 {
         return None;
@@ -472,12 +614,23 @@ pub fn parse_mod_data(path: &Path) -> Option<Vec<Touch>> {
             return None;
         }
     }
+    if let Some(dir) = cache_dir {
+        if started.elapsed().as_millis() >= CACHE_MIN_PARSE_MS {
+            store_cached_touches(dir, path, &touches);
+        }
+    }
     Some(touches)
 }
 
 /// Port of parseLevelData. Level files use a simpler header and stamp zone
 /// coordinates on the touching item's properties.
-pub fn parse_level_data(path: &Path) -> Option<Vec<Touch>> {
+pub fn parse_level_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Touch>> {
+    if let Some(dir) = cache_dir {
+        if let Some(touches) = load_cached_touches(dir, path) {
+            return Some(touches);
+        }
+    }
+    let started = Instant::now();
     let buf = read_mod_bytes(path)?;
     if buf.len() < 12 {
         return None;
@@ -528,6 +681,11 @@ pub fn parse_level_data(path: &Path) -> Option<Vec<Touch>> {
                 MAX_TOUCHES
             );
             return None;
+        }
+    }
+    if let Some(dir) = cache_dir {
+        if started.elapsed().as_millis() >= CACHE_MIN_PARSE_MS {
+            store_cached_touches(dir, path, &touches);
         }
     }
     Some(touches)

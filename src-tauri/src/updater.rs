@@ -1,6 +1,7 @@
 //! Port of lib/updater.js: update check against custom manifests and GitHub
 //! Releases, plus the in-place Windows installer (staging + detached helper).
 
+use minisign_verify::{PublicKey, Signature};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -19,6 +20,10 @@ const GITHUB_REPO: &str = "lurmou/BEEP-Kenshi-Mod-Manager-Plus";
 const USER_AGENT: &str = "beep-kenshi-mod-manager-plus";
 // Static manifests are tried before GitHub. Add URLs here to self-host updates.
 const CUSTOM_SOURCES: &[&str] = &[];
+
+/// Minisign public key for update archives (generated with `tauri signer generate`).
+/// Releases must publish `<zip>.sig`; an unsigned update is refused.
+const UPDATE_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI1QUIxRUIyODM1RUFEMTEKUldRUnJWNkRzaDZySmVjSjNTTTkzUUt4ZWpzVjB2NzNvZGp3UkI1RFNLREJvZEs5Nms0ZFcwV04K";
 
 /// Last result returned by `check_for_update`: (downloadUrl, fromCustomSource).
 /// Used to decide whether a download URL came from a source we control, which
@@ -45,6 +50,41 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         hasher.update(&buffer[..read]);
     }
     Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Verify `<zip>.sig` against the embedded minisign public key.
+///
+/// Tauri's signer publishes both keys and signatures as base64 of the minisign
+/// text block: the public key file wraps a two-line block, the `.sig` file wraps
+/// a four-line signature block.
+fn verify_update_signature(archive: &Path, signature_b64: &str) -> Result<(), String> {
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::STANDARD;
+
+    let key_text = engine
+        .decode(UPDATE_PUBLIC_KEY.trim())
+        .map_err(|e| format!("invalid embedded update key: {e}"))?;
+    let key_text = String::from_utf8(key_text)
+        .map_err(|e| format!("invalid embedded update key: {e}"))?;
+    let key_line = key_text
+        .lines()
+        .nth(1)
+        .ok_or_else(|| "embedded update key is missing its key line".to_string())?;
+    let public_key =
+        PublicKey::from_base64(key_line).map_err(|e| format!("invalid embedded update key: {e}"))?;
+
+    let signature_text = engine
+        .decode(signature_b64.trim())
+        .map_err(|e| format!("invalid update signature encoding: {e}"))?;
+    let signature_text = String::from_utf8(signature_text)
+        .map_err(|e| format!("invalid update signature encoding: {e}"))?;
+    let signature =
+        Signature::decode(&signature_text).map_err(|e| format!("invalid update signature: {e}"))?;
+
+    let bytes = std::fs::read(archive).map_err(|e| e.to_string())?;
+    public_key
+        .verify(&bytes, &signature, false)
+        .map_err(|e| format!("update signature mismatch: {e}"))
 }
 
 fn build_client(app: &tauri::AppHandle, timeout: Duration) -> Result<reqwest::Client, String> {
@@ -326,6 +366,23 @@ pub async fn download_update(
         }
         None => {
             log::warn!("no .sha256 asset published for this update; skipping the integrity check");
+        }
+    }
+
+    // Authenticity: every release must ship `<zip>.sig`; unsigned archives are
+    // refused so a compromised mirror cannot push arbitrary code.
+    let signature_url = format!("{}.sig", download_url);
+    match fetch_text(&app, &signature_url).await {
+        Some(signature) => match verify_update_signature(&zip_path, &signature) {
+            Ok(()) => log::info!("update archive signature verified"),
+            Err(error) => {
+                log::warn!("update signature check failed: {error}");
+                return json!({ "success": false, "error": "The update failed its signature verification. Download it manually from the release page." });
+            }
+        },
+        None => {
+            log::warn!("update is not signed: {signature_url} is missing");
+            return json!({ "success": false, "error": "This update is not signed and was refused. Download it manually from the release page." });
         }
     }
 

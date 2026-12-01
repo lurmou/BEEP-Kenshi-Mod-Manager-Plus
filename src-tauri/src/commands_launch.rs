@@ -129,10 +129,12 @@ pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
         cmd.args(["-Command", &ps]).creation_flags(CREATE_NO_WINDOW);
         match cmd.spawn() {
             Ok(_) => {
-                // Give the UAC prompt time to appear, then exit so only the
-                // elevated instance remains (main.js quits after 500 ms).
+                // Exit promptly so the single-instance lock is released before
+                // the elevated copy starts (it is launched only after the user
+                // accepts UAC). Waiting 500 ms left a window where the elevated
+                // instance could be rejected as a "second instance".
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    std::thread::sleep(std::time::Duration::from_millis(100));
                     app.exit(0);
                 });
                 json!({ "success": true })

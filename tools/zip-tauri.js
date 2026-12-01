@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFileSync, execSync } = require('child_process');
 
 const pkg = require('../package.json');
 const root = path.join(__dirname, '..');
@@ -59,3 +59,25 @@ const digest = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).dige
 const checksumPath = `${zipPath}.sha256`;
 fs.writeFileSync(checksumPath, `${digest}  ${path.basename(zipPath)}\n`, 'utf8');
 console.log(`Wrote ${checksumPath}`);
+
+// Sign the archive for the in-app updater. The private key must not live in the
+// repository: pass its path with TAURI_SIGNING_PRIVATE_KEY_PATH (defaults to the
+// user profile). BEEP_ALLOW_UNSIGNED=1 is only for local test builds.
+const signingKey =
+  process.env.TAURI_SIGNING_PRIVATE_KEY_PATH ||
+  (process.env.USERPROFILE ? path.join(process.env.USERPROFILE, '.beep-kenshi-updater.key') : '');
+
+if (signingKey && fs.existsSync(signingKey)) {
+  const cli = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'tauri.cmd' : 'tauri');
+  // .cmd shims need a shell; keep the paths quoted for spaces in user profiles.
+  execSync(`"${cli}" signer sign -f "${signingKey}" "${zipPath}"`, { stdio: 'inherit' });
+  console.log(`Wrote ${zipPath}.sig`);
+} else if (process.env.BEEP_ALLOW_UNSIGNED === '1') {
+  console.warn('warning: publishing an unsigned update archive (BEEP_ALLOW_UNSIGNED=1)');
+} else {
+  console.error(
+    `Missing signing key at ${signingKey || '(not configured)'}. ` +
+      'Set TAURI_SIGNING_PRIVATE_KEY_PATH, or BEEP_ALLOW_UNSIGNED=1 for a local test build.',
+  );
+  process.exit(1);
+}

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use tauri::Manager;
+
 mod binary_parser;
 mod commands;
 mod commands_fs;
@@ -16,6 +18,15 @@ mod updater;
 
 fn main() {
     tauri::Builder::default()
+        // Must be the first plugin: a second launch should focus the existing
+        // window instead of starting another manager on the same mods.cfg.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
