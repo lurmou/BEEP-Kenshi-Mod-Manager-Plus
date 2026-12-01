@@ -134,6 +134,7 @@
 
         <div id="more-menu" class="dropdown hidden">
           <button id="map-btn" class="dropdown-item" data-i18n="toolbar.map">Map</button>
+          <button id="dependency-graph-btn" class="dropdown-item" data-i18n="toolbar.dependencyGraph">Dependency Graph</button>
           <div class="dropdown-sep"></div>
           <button id="export-list-btn" class="dropdown-item" data-i18n="toolbar.exportList">Export List</button>
           <button id="import-list-btn" class="dropdown-item" data-i18n="toolbar.importList">Import List</button>
@@ -697,6 +698,22 @@ Test.mod</pre>
       <div class="modal-buttons">
         <button id="settings-reset-btn" class="btn" data-i18n="settings.reset">Reset to defaults</button>
         <button id="settings-close-btn" class="btn btn-primary" data-i18n="settings.close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dependency Graph Modal -->
+  <div id="dependency-modal" class="modal-overlay hidden">
+    <div class="modal-box dependency-modal">
+      <div class="modal-title" data-i18n="deps.title">Dependency Graph</div>
+      <div id="dependency-summary" class="health-empty"></div>
+      <div class="health-row health-row-actions">
+        <button id="deps-enable-btn" class="btn btn-small" data-i18n="deps.enableAll">Enable all dependencies</button>
+        <button id="deps-repair-btn" class="btn btn-small" data-i18n="deps.repair">Fix load order</button>
+      </div>
+      <div id="dependency-body" class="dependency-body"></div>
+      <div class="modal-buttons">
+        <button id="dependency-close-btn" class="btn btn-primary" data-i18n="health.close">Close</button>
       </div>
     </div>
   </div>

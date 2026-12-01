@@ -499,6 +499,112 @@ body.kenshi-theme .profile-item.active {
   font-size: 11px;
 }
 
+.health-row-actions {
+  flex-wrap: wrap;
+}
+
+.workshop-update-badge {
+  background: #4a3b22;
+  color: #e0b060;
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  margin-left: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.workshop-update-badge:hover {
+  background: #5a4a2a;
+}
+
+.dependency-modal {
+  width: min(680px, 92vw);
+}
+
+.dependency-body {
+  max-height: 55vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.dep-group {
+  border: 1px solid #2c2c34;
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+
+.dep-mod {
+  background: none;
+  border: none;
+  color: #d8d8dc;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.dep-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0 3px 14px;
+  font-size: 12px;
+}
+
+.dep-icon {
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.dep-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dep-state {
+  font-size: 11px;
+  color: #8a8a94;
+}
+
+.dep-ok .dep-icon {
+  color: #5aa55a;
+}
+
+.dep-missing .dep-icon {
+  color: #e05a4a;
+}
+
+.dep-inactive .dep-icon {
+  color: #c8a040;
+}
+
+.dep-order .dep-icon {
+  color: #e08a4a;
+}
+
+body.kenshi-theme .dep-group {
+  border-color: #6a5a45;
+}
+
+body.kenshi-theme .dep-mod {
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .workshop-update-badge {
+  background: #5a4a30;
+  color: #e0c080;
+}
+
 .health-action {
   flex-shrink: 0;
 }

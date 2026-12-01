@@ -103,12 +103,18 @@ pub async fn fetch_workshop_details(
                 })
                 .unwrap_or_default();
             if let Some(id) = item.get("publishedfileid").and_then(|v| v.as_str()) {
+                let time_updated = item
+                    .get("time_updated")
+                    .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                    .unwrap_or(0);
                 result.insert(
                     id.to_string(),
                     json!({
                         "title": item.get("title").and_then(|v| v.as_str()).unwrap_or(""),
                         "description": item.get("description").and_then(|v| v.as_str()).unwrap_or(""),
                         "tags": tags,
+                        "timeUpdated": time_updated,
+                        "fileSize": item.get("file_size").and_then(|v| v.as_i64()).unwrap_or(0),
                     }),
                 );
             }
