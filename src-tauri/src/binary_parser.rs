@@ -6,11 +6,14 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
+/// One property an item touches. `kind` and `name` repeat for every property of
+/// the same item, so they are shared instead of copied per property.
 #[derive(Clone, Debug)]
 pub struct Touch {
-    pub kind: String,
-    pub name: String,
+    pub kind: Arc<str>,
+    pub name: Arc<str>,
     pub key: String,
     pub value: String,
     pub zones: Option<Vec<(i32, i32)>>,
@@ -188,14 +191,16 @@ fn read_item_properties(
     is_level: bool,
 ) -> Result<(), ()> {
     let item_start = touches.len();
+    let kind: Arc<str> = Arc::from(type_name);
+    let name: Arc<str> = Arc::from(display_name);
     // Boolean properties
     let bool_count = cur.read_i32()?;
     for _ in 0..bool_count {
         let key = cur.read_string()?;
         let value = if cur.read_u8()? != 0 { "true" } else { "false" };
         touches.push(Touch {
-            kind: type_name.to_string(),
-            name: display_name.to_string(),
+            kind: kind.clone(),
+            name: name.clone(),
             key,
             value: value.to_string(),
             zones: None,
@@ -208,8 +213,8 @@ fn read_item_properties(
         let key = cur.read_string()?;
         let value = float_to_js_string(cur.read_f32()?);
         touches.push(Touch {
-            kind: type_name.to_string(),
-            name: display_name.to_string(),
+            kind: kind.clone(),
+            name: name.clone(),
             key,
             value,
             zones: None,
@@ -224,8 +229,8 @@ fn read_item_properties(
         let raw = cur.read_i32()?;
         let value = raw.to_string();
         touches.push(Touch {
-            kind: type_name.to_string(),
-            name: display_name.to_string(),
+            kind: kind.clone(),
+            name: name.clone(),
             key: key.clone(),
             value,
             zones: None,
@@ -273,8 +278,8 @@ fn read_item_properties(
         let z = cur.read_f32()?;
         let value = format!("{:.1}, {:.1}, {:.1}", x, y, z);
         touches.push(Touch {
-            kind: type_name.to_string(),
-            name: display_name.to_string(),
+            kind: kind.clone(),
+            name: name.clone(),
             key,
             value,
             zones: None,
@@ -291,8 +296,8 @@ fn read_item_properties(
         let z = cur.read_f32()?;
         let value = format!("{:.2}, {:.2}, {:.2}, {:.2}", w, x, y, z);
         touches.push(Touch {
-            kind: type_name.to_string(),
-            name: display_name.to_string(),
+            kind: kind.clone(),
+            name: name.clone(),
             key,
             value,
             zones: None,
@@ -309,8 +314,8 @@ fn read_item_properties(
             value = format!("{}...", cut);
         }
         touches.push(Touch {
-            kind: type_name.to_string(),
-            name: display_name.to_string(),
+            kind: kind.clone(),
+            name: name.clone(),
             key,
             value,
             zones: None,
@@ -323,8 +328,8 @@ fn read_item_properties(
         let key = cur.read_string()?;
         let value = cur.read_string()?;
         touches.push(Touch {
-            kind: type_name.to_string(),
-            name: display_name.to_string(),
+            kind: kind.clone(),
+            name: name.clone(),
             key,
             value,
             zones: None,
@@ -349,8 +354,8 @@ fn read_item_properties(
                 format!("ref:{}:{}", section_name, ref_id)
             };
             touches.push(Touch {
-                kind: type_name.to_string(),
-                name: display_name.to_string(),
+                kind: kind.clone(),
+                name: name.clone(),
                 key,
                 value: ref_id,
                 zones: None,

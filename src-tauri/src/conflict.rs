@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
-use tauri::Emitter;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{Emitter, Manager};
 
 // ---------------------------------------------------------------------------
 // Result cache (port of result-cache.js: 2 entries, 5-minute TTL)
@@ -97,6 +97,82 @@ pub fn cache_clear() {
     if let Ok(mut store) = cache().lock() {
         store.clear();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Persistent cache: survives restarts so the first scan of a session is instant.
+// Keyed by the same fingerprint (mod paths + size + mtime), with a TTL because
+// the fingerprint cannot see asset files changed inside a mod folder.
+// ---------------------------------------------------------------------------
+
+const DISK_CACHE_VERSION: u64 = 1;
+const DISK_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const DISK_CACHE_MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+fn disk_cache_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_cache_dir()
+        .ok()
+        .map(|dir| dir.join("conflicts.json"))
+}
+
+fn disk_cache_get(app: &tauri::AppHandle, key: &str) -> Option<Value> {
+    let path = disk_cache_path(app)?;
+    if fs::metadata(&path).ok()?.len() > DISK_CACHE_MAX_BYTES {
+        return None;
+    }
+    let text = fs::read_to_string(&path).ok()?;
+    let payload: Value = serde_json::from_str(&text).ok()?;
+    if payload.get("version").and_then(|v| v.as_u64()) != Some(DISK_CACHE_VERSION) {
+        return None;
+    }
+    if payload.get("fingerprint").and_then(|v| v.as_str()) != Some(key) {
+        return None;
+    }
+    let saved_at = payload.get("savedAt").and_then(|v| v.as_u64())?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    if now.saturating_sub(saved_at) > DISK_CACHE_TTL.as_secs() {
+        return None;
+    }
+    payload.get("data").cloned()
+}
+
+fn disk_cache_set(app: &tauri::AppHandle, key: &str, data: &Value) {
+    let Some(path) = disk_cache_path(app) else {
+        return;
+    };
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    let saved_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let payload = json!({
+        "version": DISK_CACHE_VERSION,
+        "fingerprint": key,
+        "savedAt": saved_at,
+        "data": data,
+    });
+    let Ok(text) = serde_json::to_string(&payload) else {
+        return;
+    };
+    if text.len() as u64 > DISK_CACHE_MAX_BYTES {
+        return;
+    }
+    if fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    // Write then rename so a crash cannot leave a truncated cache behind.
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, text).is_err() {
+        return;
+    }
+    let _ = fs::remove_file(&path);
+    let _ = fs::rename(&tmp, &path);
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +298,31 @@ pub fn detect_conflicts(
         emit_progress("cache", 1, 1);
         return cached;
     }
+    if let Some(cached) = disk_cache_get(app, &cache_key) {
+        cache_set(cache_key.clone(), cached.clone());
+        emit_progress("cache", 1, 1);
+        return cached;
+    }
+
+    // Mod metadata is indexed instead of copied into every intermediate entry.
+    let filenames: Vec<String> = active_mods
+        .iter()
+        .map(|m| {
+            m.get("filename")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect();
+    let file_paths: Vec<String> = active_mods
+        .iter()
+        .map(|m| {
+            m.get("filePath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect();
 
     // Load order position per filename (position + 1, matching the JS build).
     let order_index: HashMap<String, usize> = active_mods
@@ -237,25 +338,18 @@ pub fn detect_conflicts(
     let fcs_def = game_path.and_then(parse_fcs_def);
 
     // Phase 1: parse all mods and collect what each touches.
-    let mut hash_to_mods: OrderedMap<Vec<Value>> = OrderedMap::default();
+    // `hash_meta` keeps type/name/key once per hash; entries only carry the mod
+    // index and the representative value.
+    let mut hash_meta: HashMap<String, (Arc<str>, Arc<str>, String)> = HashMap::new();
+    let mut hash_to_mods: OrderedMap<Vec<(usize, String)>> = OrderedMap::default();
     let mut parse_errors: Vec<String> = Vec::new();
 
-    for (mi, mod_entry) in active_mods.iter().enumerate() {
-        let filename = mod_entry
-            .get("filename")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let file_path = mod_entry
-            .get("filePath")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-
-        let touches = parse_mod_data(Path::new(file_path));
+    for (mi, _mod_entry) in active_mods.iter().enumerate() {
+        let touches = parse_mod_data(Path::new(&file_paths[mi]));
         let touches = match touches {
             Some(t) => t,
             None => {
-                parse_errors.push(filename.clone());
+                parse_errors.push(filenames[mi].clone());
                 emit_progress("mods", mi + 1, active_mods.len());
                 continue;
             }
@@ -267,13 +361,12 @@ pub fn detect_conflicts(
             if !seen.insert(hash.clone()) {
                 continue; // dedupe within the same mod
             }
-            hash_to_mods.with_entry(&hash, Vec::new).push(json!({
-                "filename": filename,
-                "type": t.kind,
-                "name": t.name,
-                "key": t.key,
-                "value": t.value,
-            }));
+            hash_meta
+                .entry(hash.clone())
+                .or_insert_with(|| (t.kind.clone(), t.name.clone(), t.key.clone()));
+            hash_to_mods
+                .with_entry(&hash, Vec::new)
+                .push((mi, t.value.clone()));
         }
         emit_progress("mods", mi + 1, active_mods.len());
     }
@@ -291,32 +384,28 @@ pub fn detect_conflicts(
         }
     };
 
-    for (_hash, entries) in hash_to_mods.iter_in_order() {
+    for (hash, entries) in hash_to_mods.iter_in_order() {
         if entries.len() < 2 {
             continue;
         }
         // Skip when every mod sets the same value (not a real conflict).
-        let vals: Vec<&str> = entries
-            .iter()
-            .filter_map(|e| e.get("value").and_then(|v| v.as_str()))
-            .collect();
+        let vals: Vec<&str> = entries.iter().map(|(_, value)| value.as_str()).collect();
         if vals.len() > 1 && vals.iter().all(|v| *v == vals[0]) {
             continue;
         }
         total_conflicts += 1;
 
-        let first = &entries[0];
-        let ctype = first.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let cname = first.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let ckey = first.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let (ctype, cname, ckey) = match hash_meta.get(hash) {
+            Some((kind, name, key)) => (kind.as_ref(), name.as_ref(), key.as_str()),
+            None => ("", "", ""),
+        };
 
-        let filenames: Vec<String> = entries
+        let order_refs: Vec<(&String, usize)> = entries
             .iter()
-            .map(|e| e.get("filename").and_then(|v| v.as_str()).unwrap_or("").to_string())
-            .collect();
-        let order_refs: Vec<(&String, usize)> = filenames
-            .iter()
-            .map(|f| (f, order_index.get(f).copied().unwrap_or(0)))
+            .map(|(mi, _)| {
+                let name = &filenames[*mi];
+                (name, order_index.get(name).copied().unwrap_or(0))
+            })
             .collect();
         let all_mods = mods_in_order(&order_refs);
         let winner = all_mods
@@ -326,13 +415,8 @@ pub fn detect_conflicts(
             .to_string();
 
         let mut values = Map::new();
-        for e in entries {
-            if let (Some(f), Some(v)) = (
-                e.get("filename").and_then(|v| v.as_str()),
-                e.get("value").and_then(|v| v.as_str()),
-            ) {
-                values.insert(f.to_string(), json!(v));
-            }
+        for (mi, value) in entries {
+            values.insert(filenames[*mi].clone(), json!(value));
         }
 
         // Property description from fcs.def
@@ -352,28 +436,18 @@ pub fn detect_conflicts(
             "values": Value::Object(values),
         });
 
-        for e in entries {
-            let f = e.get("filename").and_then(|v| v.as_str()).unwrap_or("");
-            push_conflict(&mut mod_conflicts, f, conflict.clone());
+        for (mi, _) in entries {
+            push_conflict(&mut mod_conflicts, &filenames[*mi], conflict.clone());
         }
     }
 
     // Phase 3: scan mod directories for asset files and zone/level data.
-    let mut asset_to_mods: OrderedMap<Vec<Value>> = OrderedMap::default();
-    let mut level_files: Vec<(String, PathBuf, String)> = Vec::new(); // (modFilename, absPath, relPath)
-    let mut zone_files: Vec<(String, i32, i32, PathBuf)> = Vec::new(); // (modFilename, zx, zy, absPath)
+    let mut asset_to_mods: OrderedMap<Vec<(usize, String)>> = OrderedMap::default();
+    let mut level_files: Vec<(usize, PathBuf, String)> = Vec::new(); // (modIndex, absPath, relPath)
+    let mut zone_files: Vec<(usize, i32, i32, PathBuf)> = Vec::new(); // (modIndex, zx, zy, absPath)
 
-    for (mi, mod_entry) in active_mods.iter().enumerate() {
-        let filename = mod_entry
-            .get("filename")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let file_path = mod_entry
-            .get("filePath")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let mod_dir = match Path::new(file_path).parent() {
+    for (mi, _mod_entry) in active_mods.iter().enumerate() {
+        let mod_dir = match Path::new(&file_paths[mi]).parent() {
             Some(p) => p.to_path_buf(),
             None => continue,
         };
@@ -388,11 +462,7 @@ pub fn detect_conflicts(
                 {
                     continue;
                 }
-                level_files.push((
-                    filename.clone(),
-                    mod_dir.join(&rel_path),
-                    rel_path,
-                ));
+                level_files.push((mi, mod_dir.join(&rel_path), rel_path));
             } else if lower.ends_with(".zone") {
                 // zone.X.Y.zone — the sector is in the filename
                 let base = Path::new(&lower)
@@ -402,13 +472,13 @@ pub fn detect_conflicts(
                 let parts: Vec<&str> = base.split('.').collect();
                 if parts.len() == 4 && parts[0] == "zone" {
                     if let (Ok(zx), Ok(zy)) = (parts[1].parse::<i32>(), parts[2].parse::<i32>()) {
-                        zone_files.push((filename.clone(), zx, zy, mod_dir.join(&rel_path)));
+                        zone_files.push((mi, zx, zy, mod_dir.join(&rel_path)));
                     }
                 }
             } else {
                 asset_to_mods
                     .with_entry(&lower, Vec::new)
-                    .push(json!({ "filename": filename, "relPath": rel_path }));
+                    .push((mi, rel_path));
             }
         }
         emit_progress("assets", mi + 1, active_mods.len());
@@ -421,22 +491,18 @@ pub fn detect_conflicts(
         }
         total_conflicts += 1;
 
-        let rel_path = entries[0]
-            .get("relPath")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let rel_path = &entries[0].1;
         let (folder, file) = match rel_path.rfind('/') {
             Some(i) => (&rel_path[..i], &rel_path[i + 1..]),
-            None => (".", rel_path),
+            None => (".", rel_path.as_str()),
         };
 
-        let filenames: Vec<String> = entries
+        let order_refs: Vec<(&String, usize)> = entries
             .iter()
-            .map(|e| e.get("filename").and_then(|v| v.as_str()).unwrap_or("").to_string())
-            .collect();
-        let order_refs: Vec<(&String, usize)> = filenames
-            .iter()
-            .map(|f| (f, order_index.get(f).copied().unwrap_or(0)))
+            .map(|(mi, _)| {
+                let name = &filenames[*mi];
+                (name, order_index.get(name).copied().unwrap_or(0))
+            })
             .collect();
         let all_mods = mods_in_order(&order_refs);
         let winner = all_mods
@@ -452,9 +518,8 @@ pub fn detect_conflicts(
             "allMods": all_mods,
             "winner": winner,
         });
-        for e in entries {
-            let f = e.get("filename").and_then(|v| v.as_str()).unwrap_or("");
-            push_conflict(&mut mod_conflicts, f, conflict.clone());
+        for (mi, _) in entries {
+            push_conflict(&mut mod_conflicts, &filenames[*mi], conflict.clone());
         }
     }
 
@@ -462,7 +527,8 @@ pub fn detect_conflicts(
     let mut exterior_zones_by_mod: OrderedMap<OrderedMap<(i32, i32, PathBuf)>> =
         OrderedMap::default();
     let mut sector_to_mods: OrderedMap<Vec<String>> = OrderedMap::default();
-    for (mod_filename, zx, zy, path) in &zone_files {
+    for (mi, zx, zy, path) in &zone_files {
+        let mod_filename = &filenames[*mi];
         let key = format!("{},{}", zx, zy);
         exterior_zones_by_mod
             .with_entry(mod_filename, OrderedMap::default)
@@ -474,7 +540,8 @@ pub fn detect_conflicts(
     }
 
     // Phase 4: deep-parse .level files for item-level conflicts.
-    let mut level_hash_to_mods: OrderedMap<Vec<(String, Value, Option<Arc<Vec<(i32, i32)>>>)>> =
+    let mut level_meta: HashMap<String, (Arc<str>, Arc<str>, String)> = HashMap::new();
+    let mut level_hash_to_mods: OrderedMap<Vec<(usize, String, Option<Arc<Vec<(i32, i32)>>>)>> =
         OrderedMap::default();
     let mut per_mod_edits: OrderedMap<(BTreeMap<String, Value>, BTreeMap<String, Value>)> =
         OrderedMap::default();
@@ -491,9 +558,10 @@ pub fn detect_conflicts(
         );
     }
 
-    for (li, (mod_filename, path, rel_path)) in level_files.iter().enumerate() {
+    for (li, (mi, path, rel_path)) in level_files.iter().enumerate() {
         let touches = parse_level_data(path);
         if let Some(touches) = touches {
+            let mod_filename = &filenames[*mi];
             let prefix = Path::new(rel_path)
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -511,6 +579,8 @@ pub fn detect_conflicts(
             let shared_zones: Option<Arc<Vec<(i32, i32)>>> =
                 mod_zone_list.as_ref().map(|zones| Arc::new(zones.clone()));
 
+            let level_type: Arc<str> = Arc::from(format!("LEVEL:{}", prefix));
+            let unnamed: Arc<str> = Arc::from("(unnamed)");
             let mut seen: HashSet<String> = HashSet::new();
             let mut interior_items: Vec<Value> = Vec::new();
             let mut interior_count: i64 = 0;
@@ -531,22 +601,23 @@ pub fn detect_conflicts(
                     if interior_items.len() < 40 {
                         interior_items.push(json!({
                             "type": t.kind,
-                            "name": if t.name.is_empty() { "(unnamed)".to_string() } else { t.name.clone() },
+                            "name": if t.name.is_empty() { unnamed.clone() } else { t.name.clone() },
                             "prop": t.key,
                         }));
                     }
                 }
 
-                let entry = json!({
-                    "filename": mod_filename,
-                    "type": format!("LEVEL:{}", prefix),
-                    "name": if t.name.is_empty() { "(unnamed)" } else { &t.name },
-                    "key": t.key,
-                    "value": t.value,
-                });
+                let display_name: Arc<str> = if t.name.is_empty() {
+                    unnamed.clone()
+                } else {
+                    t.name.clone()
+                };
+                level_meta
+                    .entry(hash.clone())
+                    .or_insert_with(|| (level_type.clone(), display_name, t.key.clone()));
                 level_hash_to_mods
                     .with_entry(&hash, Vec::new)
-                    .push((mod_filename.clone(), entry, shared_zones.clone()));
+                    .push((*mi, t.value.clone(), shared_zones.clone()));
             }
 
             if is_interiors && interior_count > 0 {
@@ -573,27 +644,27 @@ pub fn detect_conflicts(
         emit_progress("levels", li + 1, level_files.len());
     }
 
-    for (_hash, entries) in level_hash_to_mods.iter_in_order() {
+    for (hash, entries) in level_hash_to_mods.iter_in_order() {
         if entries.len() < 2 {
             continue;
         }
-        let vals: Vec<&str> = entries
-            .iter()
-            .filter_map(|(_, e, _)| e.get("value").and_then(|v| v.as_str()))
-            .collect();
+        let vals: Vec<&str> = entries.iter().map(|(_, value, _)| value.as_str()).collect();
         if vals.len() > 1 && vals.iter().all(|v| *v == vals[0]) {
             continue;
         }
         total_conflicts += 1;
 
-        let first = &entries[0].1;
-        let ctype = first.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let cname = first.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let ckey = first.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let (ctype, cname, ckey) = match level_meta.get(hash) {
+            Some((kind, name, key)) => (kind.as_ref(), name.as_ref(), key.as_str()),
+            None => ("", "", ""),
+        };
 
         let order_refs: Vec<(&String, usize)> = entries
             .iter()
-            .map(|(f, _, _)| (f, order_index.get(f).copied().unwrap_or(0)))
+            .map(|(mi, _, _)| {
+                let name = &filenames[*mi];
+                (name, order_index.get(name).copied().unwrap_or(0))
+            })
             .collect();
         let all_mods = mods_in_order(&order_refs);
         let winner = all_mods
@@ -603,13 +674,8 @@ pub fn detect_conflicts(
             .to_string();
 
         let mut values = Map::new();
-        for (_, e, _) in entries {
-            if let (Some(f), Some(v)) = (
-                e.get("filename").and_then(|v| v.as_str()),
-                e.get("value").and_then(|v| v.as_str()),
-            ) {
-                values.insert(f.to_string(), json!(v));
-            }
+        for (mi, value, _) in entries {
+            values.insert(filenames[*mi].clone(), json!(value));
         }
 
         // Collect zone coordinates from any entry that has them.
@@ -626,8 +692,8 @@ pub fn detect_conflicts(
                 Value::Array(zs.iter().map(|(zx, zy)| json!({ "zx": zx, "zy": zy })).collect())
             }).unwrap_or(Value::Null),
         });
-        for (f, _, _) in entries {
-            push_conflict(&mut mod_conflicts, f, conflict.clone());
+        for (mi, _, _) in entries {
+            push_conflict(&mut mod_conflicts, &filenames[*mi], conflict.clone());
         }
     }
 
@@ -723,7 +789,8 @@ pub fn detect_conflicts(
         "parseErrors": parse_errors,
         "perModEdits": Value::Object(per_mod_edits_out),
     });
-    cache_set(cache_key, result.clone());
+    cache_set(cache_key.clone(), result.clone());
+    disk_cache_set(app, &cache_key, &result);
     result
 }
 
@@ -806,8 +873,8 @@ fn index_zone(touches: &[Touch]) -> ZoneIndex {
     let mut objs: ZoneIndex = BTreeMap::new();
     for t in touches {
         let entry = objs
-            .entry(t.name.clone())
-            .or_insert_with(|| (t.kind.clone(), BTreeMap::new()));
+            .entry(t.name.to_string())
+            .or_insert_with(|| (t.kind.to_string(), BTreeMap::new()));
         entry.1.insert(t.key.clone(), t.value.clone());
     }
     objs
