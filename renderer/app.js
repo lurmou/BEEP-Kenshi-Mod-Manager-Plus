@@ -199,6 +199,7 @@ continueBtn.addEventListener('click', async () => {
   config.gamePath = gamePathInput.value;
   config.steamModsPath = steamPathInput.value || '';
   await persistConfig();
+  await initProfiles();
   showMainScreen();
 });
 
@@ -244,6 +245,7 @@ async function loadMods() {
     mods = await window.api.discoverMods(config);
     applyCategoriesToMods();
     sanitizeModOrders();
+    applyActiveProfileAfterLoad();
 
     // The mod set may have changed on disk — drop cached conflict results so the
     // next scan reflects reality (asset files can change without the .mod changing).
@@ -506,6 +508,8 @@ function setupDropdown(triggerId, menuId) {
 
 setupDropdown('ai-sort-menu-btn', 'ai-sort-menu');
 setupDropdown('more-menu-btn', 'more-menu');
+setupDropdown('profile-menu-btn', 'profile-menu');
+document.getElementById('profile-menu-btn').addEventListener('click', renderProfileMenu);
 
 document.addEventListener('click', (e) => {
   if (!(e.target instanceof Element) || !e.target.closest('.dropdown')) closeDropdowns();
@@ -2143,6 +2147,11 @@ async function persistConfig() {
   config.uncategorizedPinned = uncategorizedPinned;
   config.kenshiTheme = document.body.classList.contains('kenshi-theme');
   config.tutorialDismissed = tutorialDismissed;
+  // Keep the active profile in sync with the working copy.
+  if (config.profiles && config.activeProfileId && config.profiles[config.activeProfileId]) {
+    const existing = config.profiles[config.activeProfileId];
+    config.profiles[config.activeProfileId] = profileSnapshot(existing.name, existing);
+  }
   await window.api.saveConfig(config);
 }
 
@@ -3326,6 +3335,212 @@ document.getElementById('restore-cancel-btn').addEventListener('click', closeRes
 restoreModal.addEventListener('click', (e) => {
   if (e.target === restoreModal) closeRestoreModal();
 });
+
+// ===== Load profiles =====
+// A profile is a complete loadout: categories, assignments, per-category order,
+// notes and the enabled mod filenames. The top-level config fields remain the
+// working copy so the rest of the renderer (and older builds) keep working; the
+// active profile is snapshotted into config.profiles on every persistConfig().
+
+function cloneJson(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function currentProfile() {
+  return config && config.profiles ? config.profiles[config.activeProfileId] : null;
+}
+
+function profileSnapshot(name, base = {}) {
+  return {
+    id: base.id,
+    name,
+    categories: cloneJson(categories),
+    modCategories: { ...modCategories },
+    modOrders: cloneJson(modOrders),
+    modNotes: { ...modNotes },
+    // Before the first discovery there is nothing to snapshot: keep null so the
+    // first load can adopt whatever mods.cfg currently enables.
+    activeMods: mods.length > 0
+      ? activePrimaryMods().map((m) => m.filename)
+      : (Array.isArray(base.activeMods) ? base.activeMods : null),
+    createdAt: base.createdAt || Date.now(),
+    updatedAt: Date.now(),
+  };
+}
+
+function loadProfileIntoWorking(profile) {
+  categories = cloneJson(profile.categories || []);
+  modCategories = { ...(profile.modCategories || {}) };
+  modOrders = cloneJson(profile.modOrders || {});
+  modNotes = { ...(profile.modNotes || {}) };
+}
+
+function applyProfileActiveMods(profile) {
+  if (!profile || !Array.isArray(profile.activeMods) || mods.length === 0) return false;
+  const activeSet = new Set(profile.activeMods);
+  for (const mod of mods) mod.active = activeSet.has(mod.filename);
+  return true;
+}
+
+function applyActiveProfileAfterLoad() {
+  const profile = currentProfile();
+  if (!profile) return;
+  if (Array.isArray(profile.activeMods)) {
+    applyProfileActiveMods(profile);
+  } else if (mods.length > 0) {
+    // Migration: the existing mods.cfg state becomes this profile's loadout.
+    // It is persisted with the next regular save rather than during load.
+    profile.activeMods = mods.filter((m) => m.active && !m.shadowed).map((m) => m.filename);
+  }
+}
+
+function updateProfileLabel() {
+  const profile = currentProfile();
+  const label = document.getElementById('profile-name');
+  if (label) label.textContent = profile ? profile.name : '';
+  const button = document.getElementById('profile-menu-btn');
+  if (button) {
+    const title = profile
+      ? t('profiles.tooltipName', { name: profile.name })
+      : t('profiles.tooltip');
+    button.title = title;
+    button.setAttribute('aria-label', title);
+  }
+}
+
+function renderProfileMenu() {
+  const list = document.getElementById('profile-list');
+  if (!list || !config.profiles) return;
+  list.innerHTML = '';
+  const entries = Object.values(config.profiles)
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  for (const profile of entries) {
+    const item = document.createElement('button');
+    const active = profile.id === config.activeProfileId;
+    item.className = 'dropdown-item profile-item' + (active ? ' active' : '');
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', active ? 'true' : 'false');
+    const check = document.createElement('span');
+    check.className = 'profile-check';
+    check.textContent = active ? '\u2713' : '';
+    const name = document.createElement('span');
+    name.className = 'profile-item-name';
+    name.textContent = profile.name;
+    item.append(check, name);
+    item.addEventListener('click', () => switchProfile(profile.id));
+    list.appendChild(item);
+  }
+}
+
+let profileBusy = false;
+
+async function switchProfile(id) {
+  closeDropdowns();
+  if (profileBusy) return;
+  if (!config.profiles || !config.profiles[id] || id === config.activeProfileId) return;
+  profileBusy = true;
+  try {
+    await persistConfig();
+    config.activeProfileId = id;
+    const profile = config.profiles[id];
+    loadProfileIntoWorking(profile);
+    applyCategoriesToMods();
+    applyProfileActiveMods(profile);
+    sanitizeModOrders();
+    // Undo snapshots belong to the previous profile.
+    undoStack.length = 0;
+    // Conflict results belong to the previous active set.
+    conflictData = null;
+    await persistConfig();
+    updateProfileLabel();
+    renderColumns();
+    setStatus(t('status.profileSwitched', { name: profile.name }), 'success');
+  } finally {
+    profileBusy = false;
+  }
+}
+
+async function createProfile() {
+  closeDropdowns();
+  const suggested = t('profiles.defaultName', {
+    count: Object.keys(config.profiles || {}).length + 1,
+  });
+  const name = await showInputModal(t('profiles.namePrompt'), suggested);
+  const trimmed = (name || '').trim();
+  if (!trimmed) return;
+  await persistConfig();
+  const id = `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  config.profiles[id] = profileSnapshot(trimmed, { id });
+  config.activeProfileId = id;
+  undoStack.length = 0;
+  await persistConfig();
+  updateProfileLabel();
+  renderColumns();
+  setStatus(t('status.profileCreated', { name: trimmed }), 'success');
+}
+
+async function renameProfile() {
+  closeDropdowns();
+  const profile = currentProfile();
+  if (!profile) return;
+  const name = await showInputModal(t('profiles.renamePrompt'), profile.name);
+  const trimmed = (name || '').trim();
+  if (!trimmed || trimmed === profile.name) return;
+  profile.name = trimmed;
+  await persistConfig();
+  updateProfileLabel();
+  setStatus(t('status.profileRenamed', { name: trimmed }), 'success');
+}
+
+async function deleteProfile() {
+  closeDropdowns();
+  const profile = currentProfile();
+  if (!profile) return;
+  if (Object.keys(config.profiles).length <= 1) {
+    setStatus(t('status.profileLast'), 'error');
+    return;
+  }
+  const confirmed = await showConfirmModal(t('profiles.deleteConfirm', { name: profile.name }), true);
+  if (!confirmed) return;
+  delete config.profiles[config.activeProfileId];
+  config.activeProfileId = Object.keys(config.profiles)[0];
+  loadProfileIntoWorking(currentProfile());
+  applyCategoriesToMods();
+  applyProfileActiveMods(currentProfile());
+  sanitizeModOrders();
+  undoStack.length = 0;
+  conflictData = null;
+  await persistConfig();
+  updateProfileLabel();
+  renderColumns();
+  setStatus(t('status.profileDeleted', { name: profile.name }), 'success');
+}
+
+async function initProfiles() {
+  const hasProfiles = config.profiles
+    && typeof config.profiles === 'object'
+    && !Array.isArray(config.profiles)
+    && Object.keys(config.profiles).length > 0;
+
+  if (!hasProfiles) {
+    const id = 'p-default';
+    config.profiles = { [id]: profileSnapshot('Default', { id }) };
+    config.activeProfileId = id;
+    await persistConfig();
+    updateProfileLabel();
+    return;
+  }
+
+  if (!config.activeProfileId || !config.profiles[config.activeProfileId]) {
+    config.activeProfileId = Object.keys(config.profiles)[0];
+  }
+  loadProfileIntoWorking(config.profiles[config.activeProfileId]);
+  updateProfileLabel();
+}
+
+document.getElementById('profile-new-btn').addEventListener('click', createProfile);
+document.getElementById('profile-rename-btn').addEventListener('click', renameProfile);
+document.getElementById('profile-delete-btn').addEventListener('click', deleteProfile);
 
 // ===== Drag Move =====
 
@@ -5153,6 +5368,7 @@ async function init() {
     }
     ensureDefaultCategories();
     if (ensureTranslationsCategory()) persistConfig();
+    await initProfiles();
     showMainScreen();
     autoCheckForUpdate();
   } else {

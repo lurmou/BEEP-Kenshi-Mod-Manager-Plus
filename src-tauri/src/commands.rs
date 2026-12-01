@@ -25,6 +25,11 @@ pub fn save_config(app: tauri::AppHandle, config: Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    // One-generation safety net: a bad migration must not be able to destroy
+    // the only copy of the user's categories and load orders.
+    if path.exists() {
+        let _ = fs::copy(&path, path.with_file_name("config.json.bak"));
+    }
     let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     fs::write(&path, text).map_err(|e| e.to_string())?;
     state::set_config(&app, config);

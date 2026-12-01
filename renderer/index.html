@@ -83,6 +83,19 @@
         <img src="Beep.jpg" class="toolbar-logo" alt="BEEP">
         <h2>BEEP Plus</h2>
         <span id="mod-count" class="mod-count"></span>
+        <div class="profile-switch">
+          <button id="profile-menu-btn" class="btn profile-btn dropdown-trigger" data-i18n-title="profiles.tooltip" title="Switch load profile">
+            <span class="profile-label" data-i18n="profiles.label">Profile:</span>
+            <span id="profile-name">Default</span>
+          </button>
+          <div id="profile-menu" class="dropdown hidden profile-menu">
+            <div id="profile-list" class="profile-list"></div>
+            <div class="dropdown-sep"></div>
+            <button id="profile-new-btn" class="dropdown-item" data-i18n="profiles.new">New profile…</button>
+            <button id="profile-rename-btn" class="dropdown-item" data-i18n="profiles.rename">Rename…</button>
+            <button id="profile-delete-btn" class="dropdown-item" data-i18n="profiles.delete">Delete profile</button>
+          </div>
+        </div>
         <div class="theme-toggle" title="Toggle Kenshi theme">
           <span class="theme-label" data-i18n="toolbar.themeDark">Dark</span>
           <label class="toggle-switch">

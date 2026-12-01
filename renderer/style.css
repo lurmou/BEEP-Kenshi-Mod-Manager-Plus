@@ -308,6 +308,8 @@ body::after {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .toolbar-logo {
@@ -326,6 +328,71 @@ body::after {
 .mod-count {
   color: #888;
   font-size: 13px;
+}
+
+/* Load profiles */
+.profile-switch {
+  display: flex;
+  align-items: center;
+}
+
+.profile-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+}
+
+.profile-btn .profile-label {
+  color: #8a8a94;
+  font-size: 11px;
+}
+
+.profile-btn #profile-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-menu {
+  min-width: 250px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.profile-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.profile-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile-item.active {
+  color: #8ab4f8;
+}
+
+.profile-check {
+  width: 12px;
+  flex-shrink: 0;
+}
+
+.profile-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.kenshi-theme .profile-btn .profile-label {
+  color: #a08c6c;
+}
+
+body.kenshi-theme .profile-item.active {
+  color: #eec080;
 }
 
 /* Health check button + modal */
