@@ -21,17 +21,19 @@ with an explicit "not migrated yet" error.
 - [x] `renderer/tauri-adapter.js` + script tag in index.html.
 - [x] Rust: `platform`, `get_config`, `save_config`.
 - [x] Rust: `discover_mods` (port of mod-parser.js + mod-discovery.js).
-- [ ] Verify `cargo check` and `tauri dev` in this environment.
-- [ ] Confirm the renderer boots and config/discovery calls work.
+- [x] Verify `cargo check` and `tauri dev` in this environment.
+      `cargo check` passes; `tauri dev` launched the app (process responding,
+      window title "BEEP Kenshi Mod Manager Plus"). WebView2 158 present.
+- [x] Confirm the renderer boots and config/discovery calls work at startup.
 
 ## Phase 2 — File and path commands
 
 Port from main.js / lib:
 
 - [ ] `pickFolder`, `openFileDialog`, `saveFileDialog`, `writeFile`
-- [ ] `loadModDatabase`, `saveModDatabase`
-- [ ] `getPacks`, `savePack`, `deletePack` (config-store.js)
-- [ ] `saveLoadOrder` (load-order.js)
+- [x] `loadModDatabase`, `saveModDatabase`
+- [x] `getPacks`, `savePack`, `deletePack` (config-store.js)
+- [x] `saveLoadOrder` (load-order.js)
 - [ ] `openModsFolder`, `showInFolder`, `openExternal`
 - [ ] `launchGame`, `launchFcs`, `relaunchAsAdmin`
 
