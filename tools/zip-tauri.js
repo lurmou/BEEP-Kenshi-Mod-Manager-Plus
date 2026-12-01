@@ -11,6 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const pkg = require('../package.json');
@@ -51,3 +52,10 @@ execFileSync(
 
 const size = (fs.statSync(zipPath).size / 1048576).toFixed(1);
 console.log(`Wrote ${zipPath} (${size} MB)`);
+
+// Publish this next to the zip as `<zip>.sha256`; the in-app updater fetches it
+// and refuses an archive whose hash does not match.
+const digest = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex');
+const checksumPath = `${zipPath}.sha256`;
+fs.writeFileSync(checksumPath, `${digest}  ${path.basename(zipPath)}\n`, 'utf8');
+console.log(`Wrote ${checksumPath}`);

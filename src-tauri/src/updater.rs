@@ -2,7 +2,8 @@
 //! Releases, plus the in-place Windows installer (staging + detached helper).
 
 use serde_json::{json, Value};
-use std::io::Write;
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -30,6 +31,20 @@ fn app_version() -> String {
 
 fn read_proxy(app: &tauri::AppHandle) -> Option<String> {
     crate::state::proxy_url(app)
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn build_client(app: &tauri::AppHandle, timeout: Duration) -> Result<reqwest::Client, String> {
@@ -187,7 +202,10 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Value {
             remember_resolved(&result);
             result
         }
-        None => Value::Null,
+        None => {
+            log::warn!("update check failed: no update source was reachable");
+            Value::Null
+        }
     }
 }
 
@@ -250,6 +268,7 @@ pub async fn download_update(
         Err(e) => return json!({ "success": false, "error": e.to_string() }),
     };
     if response.status() != reqwest::StatusCode::OK {
+        log::warn!("update download failed: HTTP {}", response.status().as_u16());
         return json!({ "success": false, "error": format!("Download failed: HTTP {}", response.status().as_u16()) });
     }
     let total = response.content_length().unwrap_or(0);
@@ -280,6 +299,36 @@ pub async fn download_update(
     drop(file);
     let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
 
+    // Integrity: the release publishes `<zip>.sha256`. When present, the
+    // downloaded archive must match it before anything is extracted; older
+    // releases without a checksum asset keep working but are logged.
+    let checksum_url = format!("{}.sha256", download_url);
+    match fetch_text(&app, &checksum_url).await {
+        Some(text) => {
+            let expected = text
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_lowercase();
+            match sha256_file(&zip_path) {
+                Ok(actual) if !expected.is_empty() && expected == actual => {
+                    log::info!("update archive checksum verified: {actual}");
+                }
+                Ok(actual) => {
+                    log::warn!("update checksum mismatch: expected {expected}, got {actual}");
+                    return json!({ "success": false, "error": "The update failed its checksum verification. Download it manually from the release page." });
+                }
+                Err(error) => {
+                    log::warn!("could not hash the update archive: {error}");
+                    return json!({ "success": false, "error": format!("Could not verify the update archive: {error}") });
+                }
+            }
+        }
+        None => {
+            log::warn!("no .sha256 asset published for this update; skipping the integrity check");
+        }
+    }
+
     // Extract with PowerShell Expand-Archive (same as the Electron build).
     let mut extract_cmd = tokio::process::Command::new("powershell.exe");
     extract_cmd.args([
@@ -300,6 +349,7 @@ pub async fn download_update(
         Ok(out) if out.status.success() => {}
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            log::warn!("update extraction failed: {stderr}");
             return json!({ "success": false, "error": format!("Extraction failed: {}", if stderr.is_empty() { "PowerShell failed".into() } else { stderr }) });
         }
         Err(e) => return json!({ "success": false, "error": format!("Extraction failed: {}", e) }),
@@ -335,6 +385,7 @@ pub async fn download_update(
     #[cfg(windows)]
     helper_cmd.creation_flags(CREATE_NO_WINDOW);
     if helper_cmd.spawn().is_err() {
+        log::warn!("failed to start the update helper");
         return json!({ "success": false, "error": "Failed to start the update helper." });
     }
 

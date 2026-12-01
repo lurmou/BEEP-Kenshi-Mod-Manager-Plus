@@ -19,7 +19,16 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .build(),
+        )
         .setup(|app| {
+            log::info!(
+                "BEEP Kenshi Mod Manager Plus {} starting",
+                env!("CARGO_PKG_VERSION")
+            );
             state::init(app.handle());
             Ok(())
         })
@@ -59,6 +68,7 @@ fn main() {
             updater::download_update,
             mods::discover_mods,
             conflict::generate_conflicts,
+            conflict::cancel_conflicts,
             conflict::invalidate_conflict_cache,
             conflict::diff_sector,
             conflict::diff_sector_conflict,

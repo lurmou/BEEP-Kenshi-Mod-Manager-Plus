@@ -681,8 +681,41 @@ document.getElementById('unlink-all-btn').addEventListener('click', async () => 
 // ===== Conflict Detection =====
 
 const generateConflictsBtn = document.getElementById('generate-conflicts-btn');
+const scanProgressEl = document.getElementById('scan-progress');
+const scanProgressFill = document.getElementById('scan-progress-fill');
+let scanInProgress = false;
+
+function setScanProgress(percent) {
+  if (!scanProgressEl || !scanProgressFill) return;
+  scanProgressEl.classList.remove('hidden');
+  scanProgressFill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+}
+
+function hideScanProgress() {
+  if (!scanProgressEl || !scanProgressFill) return;
+  scanProgressEl.classList.add('hidden');
+  scanProgressFill.style.width = '0%';
+}
+
+// Rough overall weighting: parsing, asset walk, level data.
+function scanPercent(msg) {
+  if (!msg.total) return null;
+  const ratio = Math.min(1, Math.max(0, msg.done / msg.total));
+  if (msg.phase === 'mods') return ratio * 50;
+  if (msg.phase === 'assets') return 50 + ratio * 25;
+  if (msg.phase === 'levels') return 75 + ratio * 25;
+  return null;
+}
 
 async function runConflictCheck() {
+  if (scanInProgress) {
+    setStatus(t('status.cancelling'));
+    try {
+      await window.api.cancelConflicts();
+    } catch { /* scan already finished */ }
+    return;
+  }
+
   const ordered = computeLoadOrder();
   const modByFilename = new Map(mods.map((m) => [m.filename, m]));
   const activeMods = ordered.map((filename) => {
@@ -695,17 +728,23 @@ async function runConflictCheck() {
     return;
   }
 
+  scanInProgress = true;
   setBusy(t('status.scanning', { count: activeMods.length }));
-  generateConflictsBtn.disabled = true;
+  generateConflictsBtn.dataset.scanning = '1';
+  generateConflictsBtn.textContent = t('toolbar.cancelConflicts');
+  setScanProgress(0);
 
-  // Live progress from the worker process. The scan now runs out of process,
-  // so these events arrive while the window stays interactive.
+  // Live progress streamed over a Channel; the scan runs off the command thread
+  // so the window stays interactive.
   const unsubscribe = typeof window.api.onWorkerProgress === 'function'
     ? window.api.onWorkerProgress((msg) => {
       if (msg.phase === 'cache') {
         setStatus(t('status.conflictCache'));
+        setScanProgress(100);
         return;
       }
+      const percent = scanPercent(msg);
+      if (percent !== null) setScanProgress(percent);
       // Every phase reports progress; keep the counter moving so a multi-second
       // asset or level scan never looks like a hang.
       if (msg.phase === 'mods' && msg.total) {
@@ -720,6 +759,11 @@ async function runConflictCheck() {
 
   try {
     conflictData = await window.api.generateConflicts(activeMods, config.gamePath);
+    if (conflictData && conflictData.cancelled) {
+      setStatus(t('status.scanCancelled'));
+      clearBusy();
+      return;
+    }
     const conflictModCount = Object.keys(conflictData.modConflicts).length;
     if (conflictData.totalConflicts > 0) {
       setStatus(t('status.conflictsFound', { conflicts: conflictData.totalConflicts, mods: conflictModCount }), 'error');
@@ -730,8 +774,11 @@ async function runConflictCheck() {
   } catch (err) {
     setStatus(t('status.conflictError', { error: err.message }), 'error');
   } finally {
+    scanInProgress = false;
     unsubscribe();
-    generateConflictsBtn.disabled = false;
+    delete generateConflictsBtn.dataset.scanning;
+    generateConflictsBtn.textContent = t('toolbar.checkConflicts');
+    hideScanProgress();
   }
 }
 
@@ -3996,8 +4043,41 @@ function renderConflictsTab() {
   }
 
   if (!selectedMod) {
-    placeholder.textContent = t('conflicts.selectMod');
-    placeholder.classList.remove('hidden');
+    // No mod selected yet: list every mod with conflicts, worst first, so the
+    // tab is useful without hunting for a card.
+    const perMod = conflictData.modConflicts || {};
+    const rows = Object.keys(perMod)
+      .map((file) => ({ file, count: perMod[file].length }))
+      .sort((a, b) => b.count - a.count);
+    if (rows.length === 0) {
+      placeholder.textContent = t('conflicts.selectMod');
+      placeholder.classList.remove('hidden');
+      return;
+    }
+    placeholder.classList.add('hidden');
+    title.textContent = t('conflicts.overviewTitle', { mods: rows.length });
+    for (const row of rows) {
+      const el = document.createElement('div');
+      el.className = 'conflict-overview-row';
+      const name = document.createElement('span');
+      name.className = 'conflict-dropdown-name';
+      name.textContent = row.file.replace(/\.mod$/i, '');
+      const count = document.createElement('span');
+      count.className = 'conflict-count-badge';
+      count.textContent = row.count;
+      el.append(name, count);
+      el.addEventListener('click', () => {
+        const mod = mods.find((m) => m.filename === row.file);
+        if (!mod) return;
+        selectedMods.clear();
+        selectedMods.add(mod.filename);
+        selectedMod = mod;
+        lastClickedMod = mod;
+        renderColumns();
+        renderConflictsTab();
+      });
+      content.appendChild(el);
+    }
     return;
   }
 

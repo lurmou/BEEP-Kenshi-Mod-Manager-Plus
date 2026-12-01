@@ -68,10 +68,21 @@ fn apply_defaults(config: &mut Value) {
 /// Load the config once; called from `setup` before the window is created.
 pub fn init(app: &tauri::AppHandle) {
     migrate_legacy_config(app);
-    let mut config: Value = fs::read_to_string(config_path(app))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null);
+    let mut config: Value = match fs::read_to_string(config_path(app)) {
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                log::warn!("config.json is not valid JSON: {error}");
+                Value::Null
+            }
+        },
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("failed to read config.json: {error}");
+            }
+            Value::Null
+        }
+    };
     apply_defaults(&mut config);
     app.manage(AppState {
         config: RwLock::new(config),

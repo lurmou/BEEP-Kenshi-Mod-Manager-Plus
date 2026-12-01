@@ -123,6 +123,37 @@ struct Cursor<'a> {
     offset: usize,
 }
 
+// Parsing limits: a damaged or malicious .mod must not be able to make the
+// scanner allocate unbounded memory or run for minutes.
+const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_COUNT: i32 = 1_000_000;
+const MAX_TOUCHES: usize = 8_000_000;
+const MAX_STRING_BYTES: i32 = 16 * 1024 * 1024;
+
+fn counted(value: Result<i32, ()>) -> Result<i32, ()> {
+    let count = value?;
+    if count > MAX_COUNT {
+        log::warn!("parser rejected count {count} (limit {MAX_COUNT})");
+        Err(())
+    } else {
+        Ok(count)
+    }
+}
+
+fn read_mod_bytes(path: &Path) -> Option<Vec<u8>> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() > MAX_FILE_BYTES {
+        log::warn!(
+            "skip {}: {} bytes exceeds the parser limit of {}",
+            path.display(),
+            meta.len(),
+            MAX_FILE_BYTES
+        );
+        return None;
+    }
+    fs::read(path).ok()
+}
+
 impl<'a> Cursor<'a> {
     fn read_i32(&mut self) -> Result<i32, ()> {
         if self.offset + 4 > self.buf.len() {
@@ -155,6 +186,9 @@ impl<'a> Cursor<'a> {
         let len = self.read_i32()?;
         if len <= 0 {
             return Ok(String::new());
+        }
+        if len > MAX_STRING_BYTES {
+            return Err(());
         }
         let len = len as usize;
         if self.offset + len > self.buf.len() {
@@ -194,7 +228,7 @@ fn read_item_properties(
     let kind: Arc<str> = Arc::from(type_name);
     let name: Arc<str> = Arc::from(display_name);
     // Boolean properties
-    let bool_count = cur.read_i32()?;
+    let bool_count = counted(cur.read_i32())?;
     for _ in 0..bool_count {
         let key = cur.read_string()?;
         let value = if cur.read_u8()? != 0 { "true" } else { "false" };
@@ -208,7 +242,7 @@ fn read_item_properties(
     }
 
     // Float properties
-    let float_count = cur.read_i32()?;
+    let float_count = counted(cur.read_i32())?;
     for _ in 0..float_count {
         let key = cur.read_string()?;
         let value = float_to_js_string(cur.read_f32()?);
@@ -222,7 +256,7 @@ fn read_item_properties(
     }
 
     // Integer properties (level data may embed zone coordinates here)
-    let int_count = cur.read_i32()?;
+    let int_count = counted(cur.read_i32())?;
     let mut item_zones: Vec<Option<(Option<i32>, Option<i32>)>> = Vec::new();
     for _ in 0..int_count {
         let key = cur.read_string()?;
@@ -270,7 +304,7 @@ fn read_item_properties(
         .collect();
 
     // Vec3 properties
-    let vec3_count = cur.read_i32()?;
+    let vec3_count = counted(cur.read_i32())?;
     for _ in 0..vec3_count {
         let key = cur.read_string()?;
         let x = cur.read_f32()?;
@@ -287,7 +321,7 @@ fn read_item_properties(
     }
 
     // Quaternion properties
-    let quat_count = cur.read_i32()?;
+    let quat_count = counted(cur.read_i32())?;
     for _ in 0..quat_count {
         let key = cur.read_string()?;
         let w = cur.read_f32()?;
@@ -305,7 +339,7 @@ fn read_item_properties(
     }
 
     // String properties (truncate long values like the JS build)
-    let str_count = cur.read_i32()?;
+    let str_count = counted(cur.read_i32())?;
     for _ in 0..str_count {
         let key = cur.read_string()?;
         let mut value = cur.read_string()?;
@@ -323,7 +357,7 @@ fn read_item_properties(
     }
 
     // File references
-    let file_count = cur.read_i32()?;
+    let file_count = counted(cur.read_i32())?;
     for _ in 0..file_count {
         let key = cur.read_string()?;
         let value = cur.read_string()?;
@@ -337,10 +371,10 @@ fn read_item_properties(
     }
 
     // Reference sections
-    let section_count = cur.read_i32()?;
+    let section_count = counted(cur.read_i32())?;
     for _ in 0..section_count {
         let section_name = cur.read_string()?;
-        let ref_count = cur.read_i32()?;
+        let ref_count = counted(cur.read_i32())?;
         for _ in 0..ref_count {
             let ref_id = cur.read_string()?;
             cur.read_i32()?;
@@ -364,12 +398,12 @@ fn read_item_properties(
     }
 
     // Instances (skipped — no touches)
-    let instance_count = cur.read_i32()?;
+    let instance_count = counted(cur.read_i32())?;
     for _ in 0..instance_count {
         cur.read_string()?;
         cur.read_string()?;
         cur.skip(28)?;
-        let state_count = cur.read_i32()?;
+        let state_count = counted(cur.read_i32())?;
         for _ in 0..state_count {
             cur.read_string()?;
         }
@@ -385,7 +419,7 @@ fn read_item_properties(
 
 /// Port of parseModData. Returns the touches a .mod file makes, or None on failure.
 pub fn parse_mod_data(path: &Path) -> Option<Vec<Touch>> {
-    let buf = fs::read(path).ok()?;
+    let buf = read_mod_bytes(path)?;
     if buf.len() < 12 {
         return None;
     }
@@ -408,6 +442,15 @@ pub fn parse_mod_data(path: &Path) -> Option<Vec<Touch>> {
     cur.read_i32().ok()?; // lastID
 
     let item_count = cur.read_i32().ok()?;
+    if item_count > MAX_COUNT {
+        log::warn!(
+            "skip {}: item count {} exceeds the parser limit of {}",
+            path.display(),
+            item_count,
+            MAX_COUNT
+        );
+        return None;
+    }
     for _ in 0..item_count {
         cur.read_i32().ok()?; // legacy ID
         let item_type = cur.read_i32().ok()?;
@@ -420,6 +463,14 @@ pub fn parse_mod_data(path: &Path) -> Option<Vec<Touch>> {
         if read_item_properties(&mut cur, &type_name, &item_name, &mut touches, false).is_err() {
             return None;
         }
+        if touches.len() > MAX_TOUCHES {
+            log::warn!(
+                "skip {}: exceeded {} touched properties",
+                path.display(),
+                MAX_TOUCHES
+            );
+            return None;
+        }
     }
     Some(touches)
 }
@@ -427,7 +478,7 @@ pub fn parse_mod_data(path: &Path) -> Option<Vec<Touch>> {
 /// Port of parseLevelData. Level files use a simpler header and stamp zone
 /// coordinates on the touching item's properties.
 pub fn parse_level_data(path: &Path) -> Option<Vec<Touch>> {
-    let buf = fs::read(path).ok()?;
+    let buf = read_mod_bytes(path)?;
     if buf.len() < 12 {
         return None;
     }
@@ -440,6 +491,15 @@ pub fn parse_level_data(path: &Path) -> Option<Vec<Touch>> {
     }
     cur.read_i32().ok()?; // lastId
     let item_count = cur.read_i32().ok()?;
+    if item_count > MAX_COUNT {
+        log::warn!(
+            "skip {}: item count {} exceeds the parser limit of {}",
+            path.display(),
+            item_count,
+            MAX_COUNT
+        );
+        return None;
+    }
 
     for _ in 0..item_count {
         cur.read_i32().ok()?; // legacy ID
@@ -459,6 +519,14 @@ pub fn parse_level_data(path: &Path) -> Option<Vec<Touch>> {
         cur.read_i32().ok()?; // flags
 
         if read_item_properties(&mut cur, &type_name, &display_name, &mut touches, true).is_err() {
+            return None;
+        }
+        if touches.len() > MAX_TOUCHES {
+            log::warn!(
+                "skip {}: exceeded {} touched properties",
+                path.display(),
+                MAX_TOUCHES
+            );
             return None;
         }
     }

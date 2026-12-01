@@ -64,13 +64,13 @@ body::after {
 }
 
 /* The conflict scan takes several seconds; show progress on the button itself,
-   not only in the status bar. */
-#generate-conflicts-btn[disabled] {
-  opacity: 0.65;
+   not only in the status bar. The button stays clickable to cancel. */
+#generate-conflicts-btn[data-scanning="1"] {
+  opacity: 0.85;
   cursor: progress;
 }
 
-#generate-conflicts-btn[disabled]::before {
+#generate-conflicts-btn[data-scanning="1"]::before {
   content: '';
   display: inline-block;
   width: 10px;
@@ -81,6 +81,29 @@ body::after {
   border-top-color: #e0e0e0;
   border-radius: 50%;
   animation: status-spin 0.7s linear infinite;
+}
+
+/* Determinate scan progress: a thin bar pinned to the top of the window. */
+.scan-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  z-index: 4000;
+  pointer-events: none;
+}
+
+.scan-progress.hidden {
+  display: none;
+}
+
+#scan-progress-fill {
+  height: 100%;
+  width: 0;
+  background: #4a6fa5;
+  transition: width 0.15s linear;
 }
 
 .btn-danger-subtle {
@@ -927,6 +950,9 @@ body.kenshi-theme .column-header-name-editable:hover {
   gap: 6px;
   border-left: 3px solid transparent;
   padding-left: 4px;
+  /* Skip layout/paint for cards scrolled out of view; matters with 1000+ mods. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
 }
 
 .mod-card:hover {
@@ -1675,6 +1701,20 @@ body.kenshi-theme .drag-ghost-more {
   border-radius: 3px;
   margin-left: 4px;
   font-weight: 600;
+}
+
+/* Overview list shown in the Conflicts tab before a mod is selected. */
+.conflict-overview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 1px solid #26262c;
+  cursor: pointer;
+}
+
+.conflict-overview-row:hover {
+  background: #1e1e22;
 }
 
 .link-badge {

@@ -13,6 +13,7 @@
 
   const invoke = window.__TAURI_INTERNALS__.invoke;
   const pending = new Map();
+  const workerProgressListeners = new Set();
   let nextId = 1;
 
   function unimplemented(name) {
@@ -81,23 +82,26 @@
     getZoomFactor: () => 1,
 
     // --- progress subscriptions ----------------------------------------------
-    generateConflicts: (activeMods, gamePath) => invoke('generate_conflicts', { activeMods, gamePath }),
+    // Scan progress is streamed through a Channel (ordered, high-throughput);
+    // the listeners registered through onWorkerProgress receive those messages.
+    generateConflicts: (activeMods, gamePath) => {
+      const channel = new window.__TAURI__.core.Channel();
+      channel.onmessage = (payload) => {
+        for (const listener of workerProgressListeners) {
+          try {
+            listener(payload);
+          } catch { /* a renderer listener failed; keep the scan going */ }
+        }
+      };
+      return invoke('generate_conflicts', { activeMods, gamePath, onProgress: channel });
+    },
+    cancelConflicts: () => invoke('cancel_conflicts'),
     invalidateConflictCache: () => invoke('invalidate_conflict_cache'),
     diffSector: (zonePath, gamePath, zx, zy) => invoke('diff_sector', { zonePath, gamePath, zx, zy }),
     diffSectorConflict: (zonePathsByMod, gamePath, zx, zy) => invoke('diff_sector_conflict', { zonePathsByMod, gamePath, zx, zy }),
     onWorkerProgress: (callback) => {
-      // Rust emits app events named "worker-progress" ({ phase, done, total }).
-      const globalTauri = window.__TAURI__;
-      if (globalTauri?.event?.listen) {
-        const unlisten = globalTauri.event.listen('worker-progress', (event) => {
-          callback(event.payload);
-        });
-        if (unlisten && typeof unlisten.then === 'function') {
-          return () => { unlisten.then((fn) => fn()); };
-        }
-        return unlisten;
-      }
-      return subscribable('workerProgress')(callback);
+      workerProgressListeners.add(callback);
+      return () => { workerProgressListeners.delete(callback); };
     },
     onUpdateProgress: (callback) => {
       // Rust emits app events named "update-progress"; bridge them here.

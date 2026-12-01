@@ -157,6 +157,9 @@ fn scan_folder(folder: &Path, active: &[String], source: &str) -> Vec<Value> {
 
         let mod_path = dir.join(&mod_file);
         let metadata = parse_mod_file(&mod_path);
+        if metadata.is_none() {
+            log::debug!("could not parse mod header: {}", mod_path.display());
+        }
         let base = Path::new(&mod_file)
             .file_stem()
             .unwrap_or_default()

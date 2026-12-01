@@ -9,9 +9,17 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
+
+/// Set by `cancel_conflicts`; checked between mods and level files.
+static SCAN_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+fn cancelled() -> bool {
+    SCAN_CANCELLED.load(Ordering::Relaxed)
+}
 
 // ---------------------------------------------------------------------------
 // Result cache (port of result-cache.js: 2 entries, 5-minute TTL)
@@ -281,27 +289,25 @@ fn mods_in_order(entries: &[(&String, usize)]) -> Vec<Value> {
 
 /// The shared conflict detection entry point.
 /// `active_mods`: [{ filename, filePath }] in load order.
+/// Returns None when the scan was cancelled.
 pub fn detect_conflicts(
     app: &tauri::AppHandle,
     active_mods: &[Value],
     game_path: Option<&str>,
-) -> Value {
-    let emit_progress = |phase: &str, done: usize, total: usize| {
-        let _ = app.emit(
-            "worker-progress",
-            json!({ "phase": phase, "done": done, "total": total }),
-        );
-    };
+    progress: &dyn Fn(&str, usize, usize),
+) -> Option<Value> {
+    SCAN_CANCELLED.store(false, Ordering::Relaxed);
+    let emit_progress = |phase: &str, done: usize, total: usize| progress(phase, done, total);
 
     let cache_key = fingerprint(active_mods, game_path.unwrap_or(""));
     if let Some(cached) = cache_get(&cache_key) {
         emit_progress("cache", 1, 1);
-        return cached;
+        return Some(cached);
     }
     if let Some(cached) = disk_cache_get(app, &cache_key) {
         cache_set(cache_key.clone(), cached.clone());
         emit_progress("cache", 1, 1);
-        return cached;
+        return Some(cached);
     }
 
     // Mod metadata is indexed instead of copied into every intermediate entry.
@@ -345,6 +351,9 @@ pub fn detect_conflicts(
     let mut parse_errors: Vec<String> = Vec::new();
 
     for (mi, _mod_entry) in active_mods.iter().enumerate() {
+        if cancelled() {
+            return None;
+        }
         let touches = parse_mod_data(Path::new(&file_paths[mi]));
         let touches = match touches {
             Some(t) => t,
@@ -447,6 +456,9 @@ pub fn detect_conflicts(
     let mut zone_files: Vec<(usize, i32, i32, PathBuf)> = Vec::new(); // (modIndex, zx, zy, absPath)
 
     for (mi, _mod_entry) in active_mods.iter().enumerate() {
+        if cancelled() {
+            return None;
+        }
         let mod_dir = match Path::new(&file_paths[mi]).parent() {
             Some(p) => p.to_path_buf(),
             None => continue,
@@ -559,6 +571,9 @@ pub fn detect_conflicts(
     }
 
     for (li, (mi, path, rel_path)) in level_files.iter().enumerate() {
+        if cancelled() {
+            return None;
+        }
         let touches = parse_level_data(path);
         if let Some(touches) = touches {
             let mod_filename = &filenames[*mi];
@@ -783,6 +798,14 @@ pub fn detect_conflicts(
         );
     }
 
+    if !parse_errors.is_empty() {
+        log::warn!(
+            "conflict scan could not parse {} mod file(s): {}",
+            parse_errors.len(),
+            parse_errors.join(", ")
+        );
+    }
+
     let result = json!({
         "modConflicts": Value::Object(mod_conflicts),
         "totalConflicts": total_conflicts,
@@ -791,26 +814,50 @@ pub fn detect_conflicts(
     });
     cache_set(cache_key.clone(), result.clone());
     disk_cache_set(app, &cache_key, &result);
-    result
+    Some(result)
 }
 
 // ---------------------------------------------------------------------------
 // Tauri commands
 // ---------------------------------------------------------------------------
 
-/// Port of the 'detect-conflicts' worker request. Progress is emitted as
-/// `worker-progress` events ({ phase, done, total }).
+/// Port of the 'detect-conflicts' worker request. Progress is streamed through
+/// the caller's Channel (ordered, high-throughput). Returns
+/// `{ "cancelled": true, ... }` when `cancel_conflicts` was called mid-scan.
 #[tauri::command]
 pub async fn generate_conflicts(
     app: tauri::AppHandle,
     active_mods: Vec<Value>,
     game_path: Option<String>,
+    on_progress: tauri::ipc::Channel<Value>,
 ) -> Value {
     // Heavy parsing must not block the invoke thread pool serially — spawn on
     // a blocking task so the WebView event loop stays free.
-    tokio::task::spawn_blocking(move || detect_conflicts(&app, &active_mods, game_path.as_deref()))
-        .await
-        .unwrap_or_else(|e| json!({ "modConflicts": {}, "totalConflicts": 0, "parseErrors": [], "perModEdits": {}, "error": e.to_string() }))
+    tokio::task::spawn_blocking(move || {
+        let progress = |phase: &str, done: usize, total: usize| {
+            let _ = on_progress.send(json!({ "phase": phase, "done": done, "total": total }));
+        };
+        match detect_conflicts(&app, &active_mods, game_path.as_deref(), &progress) {
+            Some(result) => result,
+            None => json!({
+                "cancelled": true,
+                "modConflicts": {},
+                "totalConflicts": 0,
+                "parseErrors": [],
+                "perModEdits": {},
+            }),
+        }
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "modConflicts": {}, "totalConflicts": 0, "parseErrors": [], "perModEdits": {}, "error": e.to_string() }))
+}
+
+/// Abort the scan in progress; the pending `generate_conflicts` resolves with
+/// `{ "cancelled": true }`.
+#[tauri::command]
+pub fn cancel_conflicts() -> Value {
+    SCAN_CANCELLED.store(true, Ordering::Relaxed);
+    json!({ "cancelled": true })
 }
 
 /// Port of 'invalidate-conflict-cache' — called after re-discovering mods.
