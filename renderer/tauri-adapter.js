@@ -1,0 +1,83 @@
+// Bridge between the existing renderer code and Tauri commands.
+//
+// The Electron build exposes window.api via preload.js. Under Tauri there is no
+// preload, so this file defines the same shape and forwards each call to
+// invoke(). app.js stays untouched — it only ever talks to window.api.
+//
+// Commands are added incrementally as the Rust backend migrates. Until a command
+// exists, the stub rejects with a clear message instead of failing silently.
+
+(function () {
+  const isTauri = typeof window.__TAURI_INTERNALS__ !== 'undefined';
+  if (!isTauri) return; // Electron build keeps its own preload API.
+
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  const pending = new Map();
+  let nextId = 1;
+
+  function unimplemented(name) {
+    return () => Promise.reject(new Error(`[Tauri] ${name} is not migrated yet`));
+  }
+
+  // Event subscription shim: Tauri's plugin-event API is loaded lazily, so we
+  // keep a local emitter that Rust commands can push into via emit().
+  function subscribable(name) {
+    const key = `api:${name}`;
+    return (callback) => {
+      if (!pending.has(key)) pending.set(key, new Set());
+      pending.get(key).add(callback);
+      return () => pending.get(key)?.delete(callback);
+    };
+  }
+
+  window.api = {
+    platform: navigator.userAgent.includes('Windows') ? 'win32' : 'linux',
+
+    // --- migrated -----------------------------------------------------------
+    getConfig: () => invoke('get_config'),
+    saveConfig: (config) => invoke('save_config', { config }),
+    discoverMods: (config) => invoke('discover_mods', { config }),
+    saveLoadOrder: (data) => invoke('save_load_order', {
+      gamePath: data.gamePath,
+      activeModFilenames: data.activeModFilenames,
+    }),
+    getPacks: () => invoke('get_packs'),
+    savePack: (pack) => invoke('save_pack', { pack }),
+    deletePack: (packName) => invoke('delete_pack', { packName }),
+    loadModDatabase: () => invoke('load_mod_database'),
+    saveModDatabase: (data) => invoke('save_mod_database', { data }),
+
+    // --- not migrated yet ---------------------------------------------------
+    detectSteam: unimplemented('detectSteam'),
+    pickFolder: unimplemented('pickFolder'),
+    fetchWorkshopDetails: unimplemented('fetchWorkshopDetails'),
+    openFileDialog: unimplemented('openFileDialog'),
+    saveFileDialog: unimplemented('saveFileDialog'),
+    writeFile: unimplemented('writeFile'),
+    generateConflicts: unimplemented('generateConflicts'),
+    invalidateConflictCache: unimplemented('invalidateConflictCache'),
+    diffSector: unimplemented('diffSector'),
+    diffSectorConflict: unimplemented('diffSectorConflict'),
+    checkForUpdate: unimplemented('checkForUpdate'),
+    downloadUpdate: unimplemented('downloadUpdate'),
+    launchGame: unimplemented('launchGame'),
+    launchFcs: unimplemented('launchFcs'),
+    openModsFolder: unimplemented('openModsFolder'),
+    openExternal: unimplemented('openExternal'),
+    showInFolder: unimplemented('showInFolder'),
+    checkModLinks: unimplemented('checkModLinks'),
+    createModLinks: unimplemented('createModLinks'),
+    removeModLinks: unimplemented('removeModLinks'),
+    relaunchAsAdmin: unimplemented('relaunchAsAdmin'),
+    setZoomFactor: unimplemented('setZoomFactor'),
+    getZoomFactor: unimplemented('getZoomFactor'),
+    testProxy: unimplemented('testProxy'),
+    onWorkerProgress: subscribable('workerProgress'),
+    onUpdateProgress: subscribable('updateProgress'),
+  };
+
+  // Expose the emitter so Rust-side events can be forwarded in a later stage.
+  window.__beepEmit = (name, payload) => {
+    pending.get(`api:${name}`)?.forEach((cb) => cb(payload));
+  };
+})();

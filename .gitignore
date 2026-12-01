@@ -17,6 +17,9 @@ update.zip
 *.zip
 version.json
 
+# Rust build output
+src-tauri/target/
+
 # Editor noise
 .vscode/
 .idea/
