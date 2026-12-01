@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod binary_parser;
 mod commands;
 mod commands_fs;
 mod commands_launch;
 mod commands_links;
 mod commands_network;
 mod commands_shell;
+mod conflict;
 mod mods;
 mod steam;
 mod updater;
@@ -43,6 +45,10 @@ fn main() {
             updater::check_for_update,
             updater::download_update,
             mods::discover_mods,
+            conflict::generate_conflicts,
+            conflict::invalidate_conflict_cache,
+            conflict::diff_sector,
+            conflict::diff_sector_conflict,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BEEP Kenshi Mod Manager Plus");

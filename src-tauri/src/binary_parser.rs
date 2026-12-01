@@ -1,0 +1,510 @@
+//! Port of lib/mod-data-parser.js and lib/fcs-parser.js.
+//!
+//! Deep-parses Kenshi's binary .mod / .level files to extract every item+property
+//! key a file touches. Only WHAT is changed matters, plus representative values.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+#[derive(Clone, Debug)]
+pub struct Touch {
+    pub kind: String,
+    pub name: String,
+    pub key: String,
+    pub value: String,
+    pub zones: Option<Vec<(i32, i32)>>,
+}
+
+// Kenshi ItemType enum (community FCS tools). Missing ids fall back to TYPE_<n>.
+fn item_type_name(id: i32) -> String {
+    match id {
+        0 => "BUILDING",
+        1 => "CHARACTER",
+        2 => "WEAPON",
+        3 => "ARMOUR",
+        4 => "ITEM",
+        5 => "ANIMAL_ANIMATION",
+        6 => "ATTACHMENT",
+        7 => "RACE",
+        9 => "NATURE",
+        10 => "FACTION",
+        13 => "TOWN",
+        16 => "LOCATIONAL_DAMAGE",
+        17 => "COMBAT_TECHNIQUE",
+        18 => "DIALOGUE",
+        19 => "DIALOGUE_LINE",
+        21 => "RESEARCH",
+        22 => "AI_TASK",
+        24 => "ANIMATION",
+        25 => "STATS",
+        26 => "PERSONALITY",
+        27 => "CONSTANTS",
+        28 => "BIOMES",
+        29 => "BUILDING_PART",
+        30 => "INSTANCE_COLLECTION",
+        31 => "DIALOG_ACTION",
+        32 => "TEMPORARY_INFO",
+        33 => "MOD_FILENAME",
+        34 => "PLATOON",
+        35 => "GAMESTATE_BUILDING",
+        36 => "GAMESTATE_CHARACTER",
+        37 => "GAMESTATE_FACTION",
+        38 => "GAMESTATE_TOWN_INSTANCE_LIST",
+        39 => "STATE",
+        40 => "SAVED_STATE",
+        41 => "INVENTORY_STATE",
+        42 => "INVENTORY_ITEM_STATE",
+        43 => "REPEATABLE_BUILDING_PART_SLOT",
+        44 => "MATERIAL_SPEC",
+        45 => "MATERIAL_SPECS_COLLECTION",
+        46 => "CONTAINER",
+        47 => "MATERIAL_SPECS_CLOTHING",
+        49 => "VENDOR_LIST",
+        50 => "MATERIAL_SPECS_WEAPON",
+        51 => "WEAPON_MANUFACTURER",
+        52 => "SQUAD_TEMPLATE",
+        53 => "ROAD",
+        55 => "COLOR_DATA",
+        56 => "CAMERA",
+        57 => "MEDICAL_STATE",
+        59 => "FOLIAGE_LAYER",
+        60 => "FOLIAGE_MESH",
+        61 => "GRASS",
+        62 => "BUILDING_FUNCTIONALITY",
+        63 => "DAY_SCHEDULE",
+        64 => "NEW_GAME_STARTOFF",
+        66 => "CHARACTER_APPEARANCE",
+        67 => "GAMESTATE_AI",
+        68 => "WILDLIFE_BIRDS",
+        69 => "MAP_FEATURES",
+        70 => "DIPLOMATIC_ASSAULTS",
+        71 => "SINGLE_DIPLOMATIC_ASSAULT",
+        72 => "AI_PACKAGE",
+        73 => "DIALOGUE_PACKAGE",
+        74 => "GUN_DATA",
+        76 => "ANIMAL_CHARACTER",
+        77 => "UNIQUE_SQUAD_TEMPLATE",
+        78 => "FACTION_TEMPLATE",
+        80 => "WEATHER",
+        81 => "SEASON",
+        82 => "EFFECT",
+        83 => "ITEM_PLACEMENT_GROUP",
+        84 => "WORD_SWAPS",
+        86 => "NEST_ITEM",
+        87 => "CHARACTER_PHYSICS_ATTACHMENT",
+        88 => "LIGHT",
+        89 => "HEAD",
+        92 => "FOLIAGE_BUILDING",
+        93 => "FACTION_CAMPAIGN",
+        94 => "GAMESTATE_TOWN",
+        95 => "BIOME_GROUP",
+        96 => "EFFECT_FOG_VOLUME",
+        97 => "FARM_DATA",
+        98 => "FARM_PART",
+        99 => "ENVIRONMENT_RESOURCES",
+        100 => "RACE_GROUP",
+        101 => "ARTIFACTS",
+        102 => "MAP_ITEM",
+        103 => "BUILDINGS_SWAP",
+        104 => "ITEMS_CULTURE",
+        105 => "ANIMATION_EVENT",
+        107 => "CROSSBOW",
+        _ => return format!("TYPE_{}", id),
+    }
+    .to_string()
+}
+
+struct Cursor<'a> {
+    buf: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn read_i32(&mut self) -> Result<i32, ()> {
+        if self.offset + 4 > self.buf.len() {
+            return Err(());
+        }
+        let v = i32::from_le_bytes(self.buf[self.offset..self.offset + 4].try_into().unwrap());
+        self.offset += 4;
+        Ok(v)
+    }
+
+    fn read_f32(&mut self) -> Result<f32, ()> {
+        if self.offset + 4 > self.buf.len() {
+            return Err(());
+        }
+        let v = f32::from_le_bytes(self.buf[self.offset..self.offset + 4].try_into().unwrap());
+        self.offset += 4;
+        Ok(v)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, ()> {
+        if self.offset + 1 > self.buf.len() {
+            return Err(());
+        }
+        let v = self.buf[self.offset];
+        self.offset += 1;
+        Ok(v)
+    }
+
+    fn read_string(&mut self) -> Result<String, ()> {
+        let len = self.read_i32()?;
+        if len <= 0 {
+            return Ok(String::new());
+        }
+        let len = len as usize;
+        if self.offset + len > self.buf.len() {
+            return Err(());
+        }
+        let s = String::from_utf8_lossy(&self.buf[self.offset..self.offset + len]).into_owned();
+        self.offset += len;
+        Ok(s)
+    }
+
+    fn skip(&mut self, n: usize) -> Result<(), ()> {
+        if self.offset + n > self.buf.len() {
+            return Err(());
+        }
+        self.offset += n;
+        Ok(())
+    }
+}
+
+/// JS `String(float)` on a Float32 read: cast f32 to f64 and print shortest repr.
+fn float_to_js_string(v: f32) -> String {
+    format!("{}", v as f64)
+}
+
+/// Parse one property block sequence shared by .mod and .level item layouts.
+/// Level data additionally captures `zone_x_<n>` / `zone_y_<n>` integer keys and
+/// stamps the resolved coordinates on every touch from this item (JS behaviour).
+#[allow(clippy::too_many_arguments)]
+fn read_item_properties(
+    cur: &mut Cursor,
+    type_name: &str,
+    display_name: &str,
+    touches: &mut Vec<Touch>,
+    capture_zones: bool,
+) -> Result<(), ()> {
+    let item_start = touches.len();
+    // Boolean properties
+    let bool_count = cur.read_i32()?;
+    for _ in 0..bool_count {
+        let key = cur.read_string()?;
+        let value = if cur.read_u8()? != 0 { "true" } else { "false" };
+        touches.push(Touch {
+            kind: type_name.to_string(),
+            name: display_name.to_string(),
+            key,
+            value: value.to_string(),
+            zones: None,
+        });
+    }
+
+    // Float properties
+    let float_count = cur.read_i32()?;
+    for _ in 0..float_count {
+        let key = cur.read_string()?;
+        let value = float_to_js_string(cur.read_f32()?);
+        touches.push(Touch {
+            kind: type_name.to_string(),
+            name: display_name.to_string(),
+            key,
+            value,
+            zones: None,
+        });
+    }
+
+    // Integer properties (level data may embed zone coordinates here)
+    let int_count = cur.read_i32()?;
+    let mut item_zones: Vec<Option<(Option<i32>, Option<i32>)>> = Vec::new();
+    for _ in 0..int_count {
+        let key = cur.read_string()?;
+        let raw = cur.read_i32()?;
+        let value = raw.to_string();
+        touches.push(Touch {
+            kind: type_name.to_string(),
+            name: display_name.to_string(),
+            key: key.clone(),
+            value,
+            zones: None,
+        });
+        // zone_x_<idx> / zone_y_<idx> keys carry placement sector coordinates
+        let key_idx = if let Some(rest) = key.strip_prefix("zone_x_") {
+            rest.parse::<usize>().ok().map(|i| (i, 0))
+        } else {
+            key.strip_prefix("zone_y_")
+                .and_then(|s| s.parse::<usize>().ok())
+                .map(|i| (i, 1))
+        };
+        if let Some((idx, axis)) = key_idx {
+            if item_zones.len() <= idx {
+                item_zones.resize(idx + 1, None);
+            }
+            let slot = item_zones[idx].get_or_insert((None, None));
+            if axis == 0 {
+                slot.0 = Some(raw);
+            } else {
+                slot.1 = Some(raw);
+            }
+        }
+    }
+    // Only fully-resolved coordinate pairs count (JS: filter z.zx !== undefined && z.zy !== undefined)
+    let zones: Vec<(i32, i32)> = item_zones
+        .into_iter()
+        .flatten()
+        .filter_map(|(x, y)| match (x, y) {
+            (Some(x), Some(y)) => Some((x, y)),
+            _ => None,
+        })
+        .collect();
+
+    // Vec3 properties
+    let vec3_count = cur.read_i32()?;
+    for _ in 0..vec3_count {
+        let key = cur.read_string()?;
+        let x = cur.read_f32()?;
+        let y = cur.read_f32()?;
+        let z = cur.read_f32()?;
+        let value = format!("{:.1}, {:.1}, {:.1}", x, y, z);
+        touches.push(Touch {
+            kind: type_name.to_string(),
+            name: display_name.to_string(),
+            key,
+            value,
+            zones: None,
+        });
+    }
+
+    // Quaternion properties
+    let quat_count = cur.read_i32()?;
+    for _ in 0..quat_count {
+        let key = cur.read_string()?;
+        let w = cur.read_f32()?;
+        let x = cur.read_f32()?;
+        let y = cur.read_f32()?;
+        let z = cur.read_f32()?;
+        let value = format!("{:.2}, {:.2}, {:.2}, {:.2}", w, x, y, z);
+        touches.push(Touch {
+            kind: type_name.to_string(),
+            name: display_name.to_string(),
+            key,
+            value,
+            zones: None,
+        });
+    }
+
+    // String properties (truncate long values like the JS build)
+    let str_count = cur.read_i32()?;
+    for _ in 0..str_count {
+        let key = cur.read_string()?;
+        let mut value = cur.read_string()?;
+        if value.chars().count() > 80 {
+            let cut: String = value.chars().take(77).collect();
+            value = format!("{}...", cut);
+        }
+        touches.push(Touch {
+            kind: type_name.to_string(),
+            name: display_name.to_string(),
+            key,
+            value,
+            zones: None,
+        });
+    }
+
+    // File references
+    let file_count = cur.read_i32()?;
+    for _ in 0..file_count {
+        let key = cur.read_string()?;
+        let value = cur.read_string()?;
+        touches.push(Touch {
+            kind: type_name.to_string(),
+            name: display_name.to_string(),
+            key,
+            value,
+            zones: None,
+        });
+    }
+
+    // Reference sections
+    let section_count = cur.read_i32()?;
+    for _ in 0..section_count {
+        let section_name = cur.read_string()?;
+        let ref_count = cur.read_i32()?;
+        for _ in 0..ref_count {
+            let ref_id = cur.read_string()?;
+            cur.read_i32()?;
+            cur.read_i32()?;
+            cur.read_i32()?;
+            touches.push(Touch {
+                kind: type_name.to_string(),
+                name: display_name.to_string(),
+                key: format!("ref:{}", section_name),
+                value: ref_id,
+                zones: None,
+            });
+        }
+    }
+
+    // Instances (skipped — no touches)
+    let instance_count = cur.read_i32()?;
+    for _ in 0..instance_count {
+        cur.read_string()?;
+        cur.read_string()?;
+        cur.skip(28)?;
+        let state_count = cur.read_i32()?;
+        for _ in 0..state_count {
+            cur.read_string()?;
+        }
+    }
+
+    if !zones.is_empty() {
+        for t in touches.iter_mut().skip(item_start) {
+            t.zones = Some(zones.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Port of parseModData. Returns the touches a .mod file makes, or None on failure.
+pub fn parse_mod_data(path: &Path) -> Option<Vec<Touch>> {
+    let buf = fs::read(path).ok()?;
+    if buf.len() < 12 {
+        return None;
+    }
+    let mut cur = Cursor { buf: &buf, offset: 0 };
+    let mut touches = Vec::new();
+
+    let file_version = cur.read_i32().ok()?;
+    if file_version <= 15 {
+        return None;
+    }
+
+    cur.read_i32().ok()?; // version
+    if file_version >= 17 {
+        cur.read_i32().ok()?; // extra field in v17+
+    }
+    cur.read_string().ok()?; // author
+    cur.read_string().ok()?; // description
+    cur.read_string().ok()?; // dependencies
+    cur.read_string().ok()?; // references
+    cur.read_i32().ok()?; // lastID
+
+    let item_count = cur.read_i32().ok()?;
+    for _ in 0..item_count {
+        cur.read_i32().ok()?; // legacy ID
+        let item_type = cur.read_i32().ok()?;
+        let type_name = item_type_name(item_type);
+        cur.read_i32().ok()?; // id number
+        let item_name = cur.read_string().ok()?;
+        let _string_id = cur.read_string().ok()?;
+        cur.read_i32().ok()?; // flags
+
+        if read_item_properties(&mut cur, &type_name, &item_name, &mut touches, false).is_err() {
+            return None;
+        }
+    }
+    Some(touches)
+}
+
+/// Port of parseLevelData. Level files use a simpler header and stamp zone
+/// coordinates on the touching item's properties.
+pub fn parse_level_data(path: &Path) -> Option<Vec<Touch>> {
+    let buf = fs::read(path).ok()?;
+    if buf.len() < 12 {
+        return None;
+    }
+    let mut cur = Cursor { buf: &buf, offset: 0 };
+    let mut touches = Vec::new();
+
+    let file_version = cur.read_i32().ok()?;
+    if file_version < 15 {
+        return None;
+    }
+    cur.read_i32().ok()?; // lastId
+    let item_count = cur.read_i32().ok()?;
+
+    for _ in 0..item_count {
+        cur.read_i32().ok()?; // legacy ID
+        let item_type = cur.read_i32().ok()?;
+        let type_name = item_type_name(item_type);
+        cur.read_i32().ok()?; // id number
+        let item_name = cur.read_string().ok()?;
+        let string_id = cur.read_string().ok()?;
+        // itemName is often just "0" — prefer stringId as the display name.
+        let display_name = if !string_id.is_empty() {
+            string_id
+        } else if !item_name.is_empty() {
+            item_name
+        } else {
+            "(unnamed)".to_string()
+        };
+        cur.read_i32().ok()?; // flags
+
+        if read_item_properties(&mut cur, &type_name, &display_name, &mut touches, true).is_err() {
+            return None;
+        }
+    }
+    Some(touches)
+}
+
+// ---------------------------------------------------------------------------
+// fcs.def parser (port of fcs-parser.js) — only descriptions are consumed.
+// ---------------------------------------------------------------------------
+
+pub struct FcsDef {
+    pub descriptions: HashMap<(String, String), String>,
+}
+
+pub fn parse_fcs_def(game_path: &str) -> Option<FcsDef> {
+    let text = fs::read_to_string(Path::new(game_path).join("fcs.def")).ok()?;
+    let mut map: HashMap<(String, String), String> = HashMap::new();
+    let mut current_types: Vec<String> = Vec::new();
+
+    for line in text.lines() {
+        // Type header: [TYPE_NAME] or [TYPE_A,TYPE_B]
+        if line.starts_with('[') && line.trim_end().ends_with(']') {
+            let raw = line.trim().trim_start_matches('[').trim_end_matches(']');
+            if raw.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c == ',' || c.is_whitespace()) {
+                current_types = raw
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                continue;
+            }
+        }
+        if current_types.is_empty() {
+            continue;
+        }
+
+        // Property line: "name: TYPE/VALUE "description""
+        let trimmed = line.trim();
+        if let Some(colon) = trimmed.find(": ") {
+            let prop_name = trimmed[..colon].trim();
+            let rest = trimmed[colon + 2..].trim();
+            // Only property-ish lines: start lowercase-ish like the JS regex.
+            let first = prop_name.chars().next();
+            let valid_first = first
+                .map(|c| c.is_ascii_lowercase() || c == '_' || c.is_whitespace())
+                .unwrap_or(false);
+            if !valid_first || prop_name.is_empty() {
+                continue;
+            }
+            if let Some(open) = rest.rfind('"') {
+                // description is the trailing quoted segment
+                if rest.ends_with('"') {
+                    let inner = &rest[open + 1..rest.len() - 1];
+                    if !inner.is_empty() && !inner.contains('"') {
+                        for t in &current_types {
+                            map.insert((t.clone(), prop_name.to_string()), inner.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(FcsDef { descriptions: map })
+}

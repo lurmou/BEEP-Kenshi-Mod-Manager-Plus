@@ -45,18 +45,18 @@ Port from main.js / lib:
 - [x] HTTP proxy support (network.js) — Rust `reqwest` with proxy
 - [x] `setZoomFactor` / `getZoomFactor` (Tauri zoom API)
 
-## Phase 4 — Conflict detection
+## Phase 4 — Conflict detection (done, needs behavioral verification)
 
-The detector runs in a worker so the UI stays responsive. Options:
-
-- [ ] Preferred: port `conflict-detector.js`, `zone-diff.js`, `fcs-parser.js` to
-      Rust and run on a background thread via `tauri::command(async)` or a
-      dedicated thread, emitting progress events.
-- [ ] Fallback: keep the JS worker running in a Web Worker inside the WebView;
-      less migration work but keeps a large JS payload.
-
-Progress events (`worker-progress`) must be forwarded through the adapter's
-`onWorkerProgress` subscription so `app.js` is unaffected.
+- [x] Ported `mod-data-parser.js` (binary .mod/.level parsing) and
+      `fcs-parser.js` to `src-tauri/src/binary_parser.rs`.
+- [x] Ported `conflict-detector.js` + `result-cache.js` (2 entries, 5-min TTL)
+      to `src-tauri/src/conflict.rs`; runs on `spawn_blocking` threads and
+      emits `worker-progress` events.
+- [x] Ported `zone-diff.js` (`diffSector`, `diffSectorConflict`).
+- [x] Adapter: `generateConflicts`, `invalidateConflictCache`, `diffSector`,
+      `diffSectorConflict`, `onWorkerProgress`.
+- [ ] Behavioral parity check against the Electron build on a real mod set
+      (same conflict counts / winners for the same load order).
 
 ## Phase 5 — Updater (done, needs end-to-end test)
 

@@ -80,12 +80,25 @@
       return win?.getZoom ? win.getZoom() : 1;
     },
 
-    // --- not migrated yet ---------------------------------------------------
-    generateConflicts: unimplemented('generateConflicts'),
-    invalidateConflictCache: unimplemented('invalidateConflictCache'),
-    diffSector: unimplemented('diffSector'),
-    diffSectorConflict: unimplemented('diffSectorConflict'),
-    onWorkerProgress: subscribable('workerProgress'),
+    // --- progress subscriptions ----------------------------------------------
+    generateConflicts: (activeMods, gamePath) => invoke('generate_conflicts', { activeMods, gamePath }),
+    invalidateConflictCache: () => invoke('invalidate_conflict_cache'),
+    diffSector: (zonePath, gamePath, zx, zy) => invoke('diff_sector', { zonePath, gamePath, zx, zy }),
+    diffSectorConflict: (zonePathsByMod, gamePath, zx, zy) => invoke('diff_sector_conflict', { zonePathsByMod, gamePath, zx, zy }),
+    onWorkerProgress: (callback) => {
+      // Rust emits app events named "worker-progress" ({ phase, done, total }).
+      const globalTauri = window.__TAURI__;
+      if (globalTauri?.event?.listen) {
+        const unlisten = globalTauri.event.listen('worker-progress', (event) => {
+          callback(event.payload);
+        });
+        if (unlisten && typeof unlisten.then === 'function') {
+          return () => { unlisten.then((fn) => fn()); };
+        }
+        return unlisten;
+      }
+      return subscribable('workerProgress')(callback);
+    },
     onUpdateProgress: (callback) => {
       // Rust emits app events named "update-progress"; bridge them here.
       const globalTauri = window.__TAURI__;
