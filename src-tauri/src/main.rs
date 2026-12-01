@@ -10,6 +10,7 @@ mod commands_shell;
 mod commands_webview;
 mod conflict;
 mod mods;
+mod state;
 mod steam;
 mod updater;
 
@@ -17,6 +18,11 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .setup(|app| {
+            state::init(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::platform,
             commands::get_config,

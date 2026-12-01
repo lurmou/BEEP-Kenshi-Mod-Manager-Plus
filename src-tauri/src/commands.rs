@@ -3,81 +3,31 @@
 //! Migrated from main.js IPC handlers. Keep the signatures aligned with what
 //! renderer/tauri-adapter.js expects — the renderer itself stays unchanged.
 
+use crate::state;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
-use tauri::Manager;
-
-/// Directory that holds config.json. Mirrors Electron's app.getPath('userData'):
-/// %APPDATA%/BEEP Kenshi Mod Manager Plus on Windows.
-fn user_data_dir(app: &tauri::AppHandle) -> PathBuf {
-    app.path()
-        .app_data_dir()
-        .expect("failed to resolve app data directory")
-}
 
 #[tauri::command]
 pub fn platform() -> &'static str {
     std::env::consts::OS
 }
 
-/// Older builds (Electron) stored config.json under %APPDATA%\<app name>;
-/// Tauri uses the bundle identifier. Import the old file once so upgrading
-/// users keep categories, notes and paths instead of starting at the setup
-/// screen.
-fn migrate_legacy_config(app: &tauri::AppHandle) {
-    let target = user_data_dir(app).join("config.json");
-    if target.exists() {
-        return;
-    }
-    let Some(app_data) = user_data_dir(app).parent().map(|p| p.to_path_buf()) else {
-        return;
-    };
-    // Current Electron userData, then the product-name layout, then the
-    // original BEEP release that Plus itself migrated from.
-    for legacy in [
-        "beep-kenshi-mod-manager-plus",
-        "BEEP Kenshi Mod Manager Plus",
-        "BEEP Kenshi Mod Manager",
-    ] {
-        let source = app_data.join(legacy).join("config.json");
-        if source.is_file() {
-            if let Some(dir) = target.parent() {
-                let _ = fs::create_dir_all(dir);
-            }
-            let _ = fs::copy(&source, &target);
-            return;
-        }
-    }
-}
-
 #[tauri::command]
 pub fn get_config(app: tauri::AppHandle) -> Value {
-    migrate_legacy_config(&app);
-    let path = user_data_dir(&app).join("config.json");
-    let mut config: Value = match fs::read_to_string(&path) {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(value) => value,
-            Err(_) => return Value::Null,
-        },
-        Err(_) => return Value::Null,
-    };
-
-    // Migrate configs written before category data existed (config-store.js:15-19).
-    if let Some(obj) = config.as_object_mut() {
-        obj.entry("categories").or_insert_with(|| json!([]));
-        obj.entry("modCategories").or_insert_with(|| json!({}));
-        obj.entry("modOrders").or_insert_with(|| json!({}));
-    }
-    config
+    state::read_config(&app)
 }
 
 #[tauri::command]
 pub fn save_config(app: tauri::AppHandle, config: Value) -> Result<(), String> {
-    let dir = user_data_dir(&app);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = state::config_path(&app);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
     let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
-    fs::write(dir.join("config.json"), text).map_err(|e| e.to_string())
+    fs::write(&path, text).map_err(|e| e.to_string())?;
+    state::set_config(&app, config);
+    Ok(())
 }
 
 /// Portable data folder: next to the executable, matching Electron's
@@ -88,7 +38,7 @@ fn portable_dir(app: &tauri::AppHandle) -> PathBuf {
             return parent.to_path_buf();
         }
     }
-    user_data_dir(app)
+    state::user_data_dir(app)
 }
 
 /// Port of config-store.js loadPacks / savePack / deletePack.

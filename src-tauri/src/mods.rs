@@ -219,8 +219,16 @@ fn scan_folder(folder: &Path, active: &[String], source: &str) -> Vec<Value> {
     mods
 }
 
+/// Discovery parses every mod header and walks both mod folders, so it runs on
+/// the blocking pool instead of the command thread.
 #[tauri::command]
-pub fn discover_mods(config: Value) -> Value {
+pub async fn discover_mods(config: Value) -> Value {
+    tokio::task::spawn_blocking(move || discover_mods_blocking(config))
+        .await
+        .unwrap_or_else(|_| json!([]))
+}
+
+fn discover_mods_blocking(config: Value) -> Value {
     let game_path = config
         .get("gamePath")
         .and_then(|v| v.as_str())

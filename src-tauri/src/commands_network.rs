@@ -5,20 +5,10 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
 use tauri::command;
-use tauri::Manager;
 
-/// Read the user's proxy string ("http://host:port") from config.json, if set.
+/// Configured proxy ("http://host:port"), served from the in-memory config.
 fn read_proxy(app: &tauri::AppHandle) -> Option<String> {
-    let path = app.path().app_data_dir().ok()?.join("config.json");
-    let text = std::fs::read_to_string(path).ok()?;
-    let config: Value = serde_json::from_str(&text).ok()?;
-    let proxy = config.get("proxyUrl")?.as_str()?;
-    let proxy = proxy.trim();
-    if proxy.is_empty() {
-        None
-    } else {
-        Some(proxy.to_string())
-    }
+    crate::state::proxy_url(app)
 }
 
 fn build_client(app: &tauri::AppHandle) -> Result<reqwest::Client, String> {

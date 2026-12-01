@@ -8,7 +8,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::command;
 use tauri::Emitter;
-use tauri::Manager;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -30,11 +29,7 @@ fn app_version() -> String {
 }
 
 fn read_proxy(app: &tauri::AppHandle) -> Option<String> {
-    let path = app.path().app_data_dir().ok()?.join("config.json");
-    let text = std::fs::read_to_string(path).ok()?;
-    let config: Value = serde_json::from_str(&text).ok()?;
-    let proxy = config.get("proxyUrl")?.as_str()?.trim().to_string();
-    if proxy.is_empty() { None } else { Some(proxy) }
+    crate::state::proxy_url(app)
 }
 
 fn build_client(app: &tauri::AppHandle, timeout: Duration) -> Result<reqwest::Client, String> {
