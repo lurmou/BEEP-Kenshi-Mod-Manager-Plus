@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
@@ -474,7 +474,7 @@ pub fn detect_conflicts(
     }
 
     // Phase 4: deep-parse .level files for item-level conflicts.
-    let mut level_hash_to_mods: OrderedMap<Vec<(String, Value, Option<Vec<(i32, i32)>>)>> =
+    let mut level_hash_to_mods: OrderedMap<Vec<(String, Value, Option<Arc<Vec<(i32, i32)>>>)>> =
         OrderedMap::default();
     let mut per_mod_edits: OrderedMap<(BTreeMap<String, Value>, BTreeMap<String, Value>)> =
         OrderedMap::default();
@@ -505,6 +505,11 @@ pub fn detect_conflicts(
             } else {
                 None
             };
+            // Shared between every touch of this file: the JS build stores the
+            // same array reference, so copying it per property would multiply
+            // memory by (touches x sectors).
+            let shared_zones: Option<Arc<Vec<(i32, i32)>>> =
+                mod_zone_list.as_ref().map(|zones| Arc::new(zones.clone()));
 
             let mut seen: HashSet<String> = HashSet::new();
             for t in &touches {
@@ -549,13 +554,10 @@ pub fn detect_conflicts(
                     "name": if t.name.is_empty() { "(unnamed)" } else { &t.name },
                     "key": t.key,
                     "value": t.value,
-                    "zones": mod_zone_list.as_ref().map(|zs| {
-                        Value::Array(zs.iter().map(|(zx, zy)| json!({ "zx": zx, "zy": zy })).collect())
-                    }).unwrap_or(Value::Null),
                 });
                 level_hash_to_mods
                     .with_entry(&hash, Vec::new)
-                    .push((mod_filename.clone(), entry, mod_zone_list.clone()));
+                    .push((mod_filename.clone(), entry, shared_zones.clone()));
             }
         }
         emit_progress("levels", li + 1, level_files.len());

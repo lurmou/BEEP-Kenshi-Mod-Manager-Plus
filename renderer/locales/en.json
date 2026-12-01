@@ -268,6 +268,8 @@
   "status.noActiveMods": "No active mods to check.",
   "status.scanning": "Scanning {count} mods for conflicts...",
   "status.scanProgress": "Scanning... {done}/{total}",
+  "status.scanAssets": "Scanning assets... {done}/{total}",
+  "status.scanLevels": "Scanning level data... {done}/{total}",
   "status.conflictCache": "Loaded previous results — nothing changed on disk.",
   "status.conflictsFound": "Found {conflicts} conflicts across {mods} mods.",
   "status.noConflicts": "No conflicts found!",

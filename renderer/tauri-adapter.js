@@ -50,6 +50,7 @@
     openFileDialog: (filters) => invoke('open_file_dialog', { filters }),
     saveFileDialog: (defaultName) => invoke('save_file_dialog', { defaultName }),
     writeFile: (path, content) => invoke('write_file', { filePath: path, content }),
+    allowAssetFile: (path) => invoke('allow_asset_file', { path }),
     launchGame: (gamePath) => invoke('launch_game', { gamePath }),
     launchFcs: (gamePath) => invoke('launch_fcs', { gamePath }),
     relaunchAsAdmin: () => invoke('relaunch_as_admin'),
@@ -119,4 +120,62 @@
   window.__beepEmit = (name, payload) => {
     pending.get(`api:${name}`)?.forEach((cb) => cb(payload));
   };
+
+  // Tauri has no <webview> element. app.js caches element references while the
+  // page parses, so swap each webview for a placeholder NOW (this script runs at
+  // the end of <body>, before app.js). The placeholder keeps the same id/classes
+  // and a `src` property, and opens the page in the system browser when its tab
+  // is shown; otherwise the Guide / Workshop / Mod page tabs stay blank.
+  (function installWebviewFallback() {
+    const views = document.querySelectorAll('webview');
+    if (views.length === 0) return;
+    const chinese = (navigator.language || '').toLowerCase().startsWith('zh');
+    const hint = chinese
+      ? '此页面在系统浏览器中打开。若未打开，点击此处。'
+      : 'This page opens in your system browser. Click here if it did not.';
+
+    for (const view of views) {
+      const placeholder = document.createElement('div');
+      placeholder.id = view.id;
+      placeholder.className = view.className;
+      let url = view.getAttribute('src') || '';
+      let lastOpened = '';
+
+      const note = document.createElement('div');
+      note.textContent = hint;
+      note.style.cssText = 'padding:20px 24px;color:#9a9aa5;font-size:13px;line-height:1.7;cursor:pointer;';
+      note.addEventListener('click', () => openUrl(true));
+      placeholder.appendChild(note);
+
+      function openUrl(force) {
+        if (!url || url === 'about:blank') return;
+        if (!force && url === lastOpened) return;
+        lastOpened = url;
+        invoke('open_external', { url }).catch(() => {});
+      }
+
+      function openIfVisible() {
+        if (!placeholder.classList.contains('hidden')) openUrl(false);
+      }
+
+      Object.defineProperty(placeholder, 'src', {
+        configurable: true,
+        get: () => url,
+        set: (value) => {
+          // Do not open here: app.js also updates the URL while the tab is
+          // already visible (selecting another mod), which would spam browser
+          // windows. Opening happens on the tab's hidden -> visible transition.
+          url = String(value || '');
+        },
+      });
+
+      // switchTab only toggles the `hidden` class.
+      new MutationObserver(openIfVisible).observe(placeholder, {
+        attributes: true,
+        attributeFilter: ['class'],
+      });
+
+      view.replaceWith(placeholder);
+    }
+  })();
 })();

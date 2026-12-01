@@ -15,11 +15,16 @@
         "height": 700,
         "minWidth": 700,
         "minHeight": 500,
-        "backgroundColor": "#18181E"
+        "backgroundColor": "#18181E",
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
     }
   },
   "bundle": {

@@ -82,3 +82,14 @@ pub async fn save_file_dialog(app: tauri::AppHandle, default_name: Option<String
 pub fn write_file(file_path: String, content: String) -> Result<(), String> {
     fs::write(PathBuf::from(file_path), content).map_err(|e| e.to_string())
 }
+
+/// Grant the asset protocol access to one file. Mod preview images live
+/// anywhere the user's mods are, so the renderer asks for the exact path
+/// before pointing an <img> at it instead of widening the global scope.
+#[command]
+pub fn allow_asset_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    use tauri::Manager;
+    app.asset_protocol_scope()
+        .allow_file(path)
+        .map_err(|e| e.to_string())
+}

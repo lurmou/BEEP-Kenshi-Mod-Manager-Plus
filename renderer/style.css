@@ -63,6 +63,26 @@ body::after {
   cursor: not-allowed;
 }
 
+/* The conflict scan takes several seconds; show progress on the button itself,
+   not only in the status bar. */
+#generate-conflicts-btn[disabled] {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+#generate-conflicts-btn[disabled]::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border: 2px solid rgba(224, 224, 224, 0.35);
+  border-top-color: #e0e0e0;
+  border-radius: 50%;
+  animation: status-spin 0.7s linear infinite;
+}
+
 .btn-danger-subtle {
   color: #c97070;
   border-color: #553030;

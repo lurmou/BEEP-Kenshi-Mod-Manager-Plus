@@ -30,6 +30,7 @@ fn main() {
             commands_fs::open_file_dialog,
             commands_fs::save_file_dialog,
             commands_fs::write_file,
+            commands_fs::allow_asset_file,
             commands_launch::launch_game,
             commands_launch::launch_fcs,
             commands_launch::relaunch_as_admin,

@@ -3,8 +3,9 @@
 //
 // tauri.conf.json sets bundle.active = false: MSI/NSIS bundling downloads WiX
 // and NSIS from GitHub, which is frequently unreachable here, and the release
-// only ships the bare exe anyway. This script zips that exe under the same
-// name convention the updater expects (<name>-win.zip in the release assets).
+// only ships the bare exe anyway. This script zips the exe (plus the WebView2
+// loader it links against) under the name convention the updater expects
+// (<name>-win.zip in the release assets).
 //
 // Usage: npm run tauri:build && npm run tauri:zip
 
@@ -16,9 +17,16 @@ const pkg = require('../package.json');
 const root = path.join(__dirname, '..');
 const exeName = 'beep-kenshi-mod-manager-plus.exe';
 const exe = path.join(root, 'src-tauri', 'target', 'release', exeName);
+// Tauri links WebView2Loader.dll dynamically on this toolchain. Without it the
+// exe exits with STATUS_DLL_NOT_FOUND (0xC0000135) before any window appears.
+const loader = path.join(root, 'src-tauri', 'target', 'release', 'WebView2Loader.dll');
 
 if (!fs.existsSync(exe)) {
   console.error(`Missing ${exe}. Run "npm run tauri:build" first.`);
+  process.exit(1);
+}
+if (!fs.existsSync(loader)) {
+  console.error(`Missing ${loader}. Run "npm run tauri:build" first.`);
   process.exit(1);
 }
 
@@ -36,7 +44,7 @@ execFileSync(
     '-NoProfile',
     '-NonInteractive',
     '-Command',
-    `Compress-Archive -LiteralPath '${quote(exe)}' -DestinationPath '${quote(zipPath)}' -Force`,
+    `Compress-Archive -LiteralPath '${quote(exe)}','${quote(loader)}' -DestinationPath '${quote(zipPath)}' -Force`,
   ],
   { stdio: 'inherit' },
 );

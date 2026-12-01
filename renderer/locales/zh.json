@@ -322,6 +322,8 @@
   "status.noActiveMods": "没有可检查的活动模组。",
   "status.scanning": "正在扫描 {count} 个模组的冲突...",
   "status.scanProgress": "扫描中... {done}/{total}",
+  "status.scanAssets": "扫描资源文件... {done}/{total}",
+  "status.scanLevels": "扫描地形数据... {done}/{total}",
   "status.conflictCache": "已载入上次结果（磁盘内容未变更）。",
   "status.conflictsFound": "在 {mods} 个模组中发现 {conflicts} 个冲突。",
   "status.noConflicts": "未发现冲突！",

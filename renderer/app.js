@@ -706,10 +706,14 @@ async function runConflictCheck() {
         setStatus(t('status.conflictCache'));
         return;
       }
-      // Only the mod pass has a total that means anything to the user; later
-      // phases (asset walk, level parse) would make the counter jump backwards.
+      // Every phase reports progress; keep the counter moving so a multi-second
+      // asset or level scan never looks like a hang.
       if (msg.phase === 'mods' && msg.total) {
         setStatus(t('status.scanProgress', { done: msg.done, total: msg.total }));
+      } else if (msg.phase === 'assets' && msg.total) {
+        setStatus(t('status.scanAssets', { done: msg.done, total: msg.total }));
+      } else if (msg.phase === 'levels' && msg.total) {
+        setStatus(t('status.scanLevels', { done: msg.done, total: msg.total }));
       }
     })
     : () => {};
@@ -1831,8 +1835,11 @@ function setStatus(msg, type) {
     statusBar.className = 'status-bar';
     return;
   }
+  const busy = statusBar.classList.contains('busy');
   statusBar.textContent = msg;
-  statusBar.className = 'status-bar';
+  // Progress updates arrive while a long operation runs; they must not drop the
+  // "busy" class or the spinner disappears after the first event.
+  statusBar.className = busy ? 'status-bar busy' : 'status-bar';
 }
 
 // Long operations: spinner in the status bar so "nothing happened" never happens.
@@ -3837,7 +3844,22 @@ function updateDetailPanel() {
 
   const detailImage = document.getElementById('detail-image');
   if (selectedMod.imagePath) {
-    detailImage.src = 'file:///' + selectedMod.imagePath.replace(/\\/g, '/');
+    // Tauri serves the page over http://tauri.localhost, where file:/// images
+    // are blocked. convertFileSrc routes them through the asset protocol, whose
+    // scope starts empty, so the exact path is granted first.
+    const imagePath = selectedMod.imagePath;
+    const toSrc = window.__TAURI__?.core?.convertFileSrc;
+    const applyImage = () => {
+      if (selectedMod.imagePath !== imagePath) return;
+      detailImage.src = toSrc(imagePath);
+    };
+    if (toSrc && window.api.allowAssetFile) {
+      window.api.allowAssetFile(imagePath).then(applyImage, applyImage);
+    } else if (toSrc) {
+      applyImage();
+    } else {
+      detailImage.src = 'file:///' + imagePath.replace(/\\/g, '/');
+    }
     detailImage.classList.remove('hidden');
   } else {
     detailImage.classList.add('hidden');

@@ -20,6 +20,10 @@ version.json
 # Rust build output
 src-tauri/target/
 
+# Tauri release zip and its extracted run folder
+dist-tauri/
+
+
 # Editor noise
 .vscode/
 .idea/
