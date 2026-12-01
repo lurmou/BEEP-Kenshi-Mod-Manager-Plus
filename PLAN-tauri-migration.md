@@ -14,7 +14,7 @@ Because it no-ops outside Tauri, the Electron build keeps working during the
 migration. Commands are migrated one group at a time; unmigrated methods reject
 with an explicit "not migrated yet" error.
 
-## Phase 1 — Skeleton and minimal loop (in progress)
+## Phase 1 — Skeleton and minimal loop (done)
 
 - [x] Branch `refactor/tauri-1.4` from v1.3.13.
 - [x] `src-tauri/` scaffold: Cargo.toml, build.rs, tauri.conf.json, main.rs.
@@ -26,23 +26,24 @@ with an explicit "not migrated yet" error.
       window title "BEEP Kenshi Mod Manager Plus"). WebView2 158 present.
 - [x] Confirm the renderer boots and config/discovery calls work at startup.
 
-## Phase 2 — File and path commands
+## Phase 2 — File and path commands (done)
 
 Port from main.js / lib:
 
-- [ ] `pickFolder`, `openFileDialog`, `saveFileDialog`, `writeFile`
+- [x] `pickFolder`, `openFileDialog`, `saveFileDialog`, `writeFile`
 - [x] `loadModDatabase`, `saveModDatabase`
 - [x] `getPacks`, `savePack`, `deletePack` (config-store.js)
 - [x] `saveLoadOrder` (load-order.js)
-- [ ] `openModsFolder`, `showInFolder`, `openExternal`
-- [ ] `launchGame`, `launchFcs`, `relaunchAsAdmin`
+- [x] `openModsFolder`, `showInFolder`, `openExternal`
+- [x] `launchGame`, `launchFcs`, `relaunchAsAdmin`
 
-## Phase 3 — Steam and network
+## Phase 3 — Steam and network (done)
 
-- [ ] `detectSteam` (steam-detect.js, including legacy config migration)
-- [ ] `fetchWorkshopDetails` (steam-api.js)
-- [ ] HTTP proxy support (network.js) — Rust `reqwest` with proxy
-- [ ] `setZoomFactor` / `getZoomFactor` (Tauri zoom API)
+- [x] `detectSteam` (steam-detect.js, including legacy config migration)
+- [x] `checkModLinks`, `createModLinks`, `removeModLinks`
+- [x] `fetchWorkshopDetails` (steam-api.js)
+- [x] HTTP proxy support (network.js) — Rust `reqwest` with proxy
+- [x] `setZoomFactor` / `getZoomFactor` (Tauri zoom API)
 
 ## Phase 4 — Conflict detection
 
@@ -57,12 +58,13 @@ The detector runs in a worker so the UI stays responsive. Options:
 Progress events (`worker-progress`) must be forwarded through the adapter's
 `onWorkerProgress` subscription so `app.js` is unaffected.
 
-## Phase 5 — Updater
+## Phase 5 — Updater (done, needs end-to-end test)
 
-- [ ] `checkForUpdate` (updater.js): GitHub Releases / custom source, proxy.
-- [ ] `downloadUpdate`: streaming download with progress, zip extraction,
+- [x] `checkForUpdate` (updater.js): GitHub Releases / custom source, proxy.
+- [x] `downloadUpdate`: streaming download with progress, zip extraction,
       staged exe replacement, relaunch helper.
-- [ ] Update progress events through `onUpdateProgress`.
+- [x] Update progress events through `onUpdateProgress` (Tauri event
+      `update-progress`, throttled to 250 ms like the Electron build).
 - [ ] Test with the "pretend old version" approach from v1.3.11.
 
 ## Phase 6 — Packaging and release

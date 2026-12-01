@@ -4,9 +4,11 @@ mod commands;
 mod commands_fs;
 mod commands_launch;
 mod commands_links;
+mod commands_network;
 mod commands_shell;
 mod mods;
 mod steam;
+mod updater;
 
 fn main() {
     tauri::Builder::default()
@@ -36,6 +38,10 @@ fn main() {
             commands_links::create_mod_links,
             commands_links::remove_mod_links,
             steam::detect_steam,
+            commands_network::fetch_workshop_details,
+            commands_network::test_proxy,
+            updater::check_for_update,
+            updater::download_update,
             mods::discover_mods,
         ])
         .run(tauri::generate_context!())

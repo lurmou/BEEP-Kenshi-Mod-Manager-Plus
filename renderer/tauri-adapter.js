@@ -66,20 +66,41 @@
       gamePath: data.gamePath, mods: data.mods,
     }),
 
-    // --- not migrated yet ---------------------------------------------------
     detectSteam: () => invoke('detect_steam'),
-    fetchWorkshopDetails: unimplemented('fetchWorkshopDetails'),
+    fetchWorkshopDetails: (workshopIds) => invoke('fetch_workshop_details', { workshopIds }),
+    checkForUpdate: () => invoke('check_for_update'),
+    downloadUpdate: (downloadUrl) => invoke('download_update', { downloadUrl }),
+    testProxy: (proxy) => invoke('test_proxy', { proxy }),
+    setZoomFactor: (factor) => {
+      const win = window.__TAURI__?.window?.getCurrentWindow?.();
+      return win?.setZoom ? win.setZoom(factor) : undefined;
+    },
+    getZoomFactor: () => {
+      const win = window.__TAURI__?.window?.getCurrentWindow?.();
+      return win?.getZoom ? win.getZoom() : 1;
+    },
+
+    // --- not migrated yet ---------------------------------------------------
     generateConflicts: unimplemented('generateConflicts'),
     invalidateConflictCache: unimplemented('invalidateConflictCache'),
     diffSector: unimplemented('diffSector'),
     diffSectorConflict: unimplemented('diffSectorConflict'),
-    checkForUpdate: unimplemented('checkForUpdate'),
-    downloadUpdate: unimplemented('downloadUpdate'),
-    setZoomFactor: unimplemented('setZoomFactor'),
-    getZoomFactor: unimplemented('getZoomFactor'),
-    testProxy: unimplemented('testProxy'),
     onWorkerProgress: subscribable('workerProgress'),
-    onUpdateProgress: subscribable('updateProgress'),
+    onUpdateProgress: (callback) => {
+      // Rust emits app events named "update-progress"; bridge them here.
+      const globalTauri = window.__TAURI__;
+      if (globalTauri?.event?.listen) {
+        const unlisten = globalTauri.event.listen('update-progress', (event) => {
+          callback(event.payload);
+        });
+        if (unlisten && typeof unlisten.then === 'function') {
+          // listen returns a promise in the global API.
+          return () => { unlisten.then((fn) => fn()); };
+        }
+        return unlisten;
+      }
+      return subscribable('updateProgress')(callback);
+    },
   };
 
   // Expose the emitter so Rust-side events can be forwarded in a later stage.
