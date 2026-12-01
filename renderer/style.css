@@ -83,6 +83,25 @@ body::after {
   animation: status-spin 0.7s linear infinite;
 }
 
+/* AI sort export fetches Steam details; show the same wait state on its button. */
+#ai-export-btn[data-busy="1"] {
+  opacity: 0.85;
+  cursor: progress;
+}
+
+#ai-export-btn[data-busy="1"]::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border: 2px solid rgba(224, 224, 224, 0.35);
+  border-top-color: #e0e0e0;
+  border-radius: 50%;
+  animation: status-spin 0.7s linear infinite;
+}
+
 /* Determinate scan progress: a thin bar pinned to the top of the window. */
 .scan-progress {
   position: fixed;

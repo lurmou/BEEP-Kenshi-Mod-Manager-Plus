@@ -328,6 +328,8 @@
   "status.scanLevels": "扫描地形数据... {done}/{total}",
   "status.cancelling": "正在取消扫描...",
   "status.scanCancelled": "扫描已取消。",
+  "status.undone": "已撤销上一步操作。",
+  "status.nothingToUndo": "没有可撤销的操作。",
   "status.conflictCache": "已载入上次结果（磁盘内容未变更）。",
   "status.conflictsFound": "在 {mods} 个模组中发现 {conflicts} 个冲突。",
   "status.noConflicts": "未发现冲突！",

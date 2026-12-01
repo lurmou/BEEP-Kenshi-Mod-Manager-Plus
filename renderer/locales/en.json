@@ -274,6 +274,8 @@
   "status.scanLevels": "Scanning level data... {done}/{total}",
   "status.cancelling": "Cancelling the scan...",
   "status.scanCancelled": "Scan cancelled.",
+  "status.undone": "Undone.",
+  "status.nothingToUndo": "Nothing to undo.",
   "status.conflictCache": "Loaded previous results — nothing changed on disk.",
   "status.conflictsFound": "Found {conflicts} conflicts across {mods} mods.",
   "status.noConflicts": "No conflicts found!",

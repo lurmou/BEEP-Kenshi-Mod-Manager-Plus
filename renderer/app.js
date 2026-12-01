@@ -228,6 +228,8 @@ async function showMainScreen() {
 }
 
 async function loadMods() {
+  const previousSelection = selectedMod ? selectedMod.filename : null;
+  const previousMulti = [...selectedMods];
   setBusy(t('status.loading'));
   // Scanning a few hundred mods takes over a second on a cold cache. A bare spinner
   // reads as "frozen" — the column skeleton shows the shape that is coming.
@@ -271,7 +273,11 @@ async function loadMods() {
       modOrders[UNCATEGORIZED] = uncatMods.map((m) => m.filename);
     }
 
-    selectedMod = null;
+    // Keep the current selection across a refresh when the mod still exists.
+    selectedMod = previousSelection
+      ? mods.find((m) => m.filename === previousSelection) || null
+      : null;
+    selectedMods = new Set(previousMulti.filter((fn) => mods.some((m) => m.filename === fn)));
     renderColumns();
     const activeCount = mods.filter((m) => m.active).length;
     modCount.textContent = t('modCount', { total: mods.length, active: activeCount });
@@ -847,6 +853,7 @@ importListBtn.addEventListener('click', async () => {
     }
 
     // Apply: create missing categories, assign mods
+    pushUndo();
     for (const [catName, catMods] of Object.entries(catMap)) {
       let catId;
       if (catName === 'Uncategorized') {
@@ -885,6 +892,7 @@ importListBtn.addEventListener('click', async () => {
     }
 
     // Reorder uncategorized mods to match the import list
+    pushUndo();
     const newOrder = [];
     for (const fn of filenames) {
       const mod = mods.find((m) => m.filename === fn);
@@ -2022,6 +2030,61 @@ async function persistConfig() {
   await window.api.saveConfig(config);
 }
 
+// ===== Undo =====
+// Snapshot-based: every mutation below records the previous categories,
+// assignments, orders, notes and per-mod state; Ctrl+Z restores the last one.
+
+const undoStack = [];
+const UNDO_LIMIT = 20;
+
+function pushUndo() {
+  undoStack.push({
+    categories: categories.map((c) => ({ ...c })),
+    modCategories: { ...modCategories },
+    modOrders: Object.fromEntries(
+      Object.entries(modOrders).map(([key, list]) => [key, [...list]]),
+    ),
+    modNotes: { ...modNotes },
+    modState: Object.fromEntries(
+      mods.map((m) => [m.filename, { category: m.category, active: m.active }]),
+    ),
+  });
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+}
+
+async function undoLast() {
+  const snapshot = undoStack.pop();
+  if (!snapshot) {
+    setStatus(t('status.nothingToUndo'));
+    return;
+  }
+  categories = snapshot.categories;
+  modCategories = snapshot.modCategories;
+  modOrders = snapshot.modOrders;
+  modNotes = snapshot.modNotes;
+  for (const mod of mods) {
+    const state = snapshot.modState[mod.filename];
+    if (state) {
+      mod.category = state.category;
+      mod.active = state.active;
+    }
+  }
+  persistConfig();
+  renderColumns();
+  setStatus(t('status.undone'), 'success');
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+  if (e.key.toLowerCase() !== 'z') return;
+  const target = e.target;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) {
+    return;
+  }
+  e.preventDefault();
+  undoLast();
+});
+
 function syncModCategories() {
   // Rebuild modCategories and modOrders from current mod state
   modCategories = {};
@@ -2158,6 +2221,7 @@ function reorderCategory(sourceId, targetId, before) {
   const dstIdx = sorted.findIndex((c) => c.id === targetId);
   if (dstIdx < 0) return;
 
+  pushUndo();
   sorted.splice(before ? dstIdx : dstIdx + 1, 0, moved);
   sorted.forEach((c, i) => { c.order = i; });
 
@@ -2192,6 +2256,7 @@ function createColumn(catId, name, color, globalOrder) {
       if (!cat) return;
       const newName = await showInputModal(t('category.namePrompt'), cat.name);
       if (newName && newName.trim()) {
+        pushUndo();
         cat.name = newName.trim();
         syncModCategories();
         persistConfig();
@@ -2384,6 +2449,7 @@ function createColumn(catId, name, color, globalOrder) {
     // If dropping on empty area of column, append to end
     if (e.target === modsList || e.target === col) {
       const isBulk = filenames.length > 1;
+      if (isBulk) pushUndo();
       for (const fn of filenames) {
         const mod = mods.find((m) => m.filename === fn);
         if (mod) moveMod(mod, catId, null, isBulk);
@@ -2655,6 +2721,7 @@ function createModCard(mod, catColor, globalOrder) {
     const afterFilename = droppedAbove ? null : mod.filename;
 
     const isBulk = filenames.length > 1;
+    if (isBulk) pushUndo();
     for (const fn of filenames) {
       const draggedMod = mods.find((m) => m.filename === fn);
       if (draggedMod && draggedMod.filename !== mod.filename) {
@@ -2677,6 +2744,7 @@ function createModCard(mod, catColor, globalOrder) {
 // ===== Drag Move =====
 
 function moveMod(mod, targetCatId, beforeFilename, skipRender) {
+  if (!skipRender) pushUndo();
   mod.category = targetCatId;
   modCategories[mod.filename] = targetCatId === UNCATEGORIZED ? undefined : targetCatId;
   if (targetCatId === UNCATEGORIZED) delete modCategories[mod.filename];
@@ -2712,6 +2780,7 @@ function moveMod(mod, targetCatId, beforeFilename, skipRender) {
 // ===== Active/Inactive Toggle =====
 
 function toggleModActive(mod) {
+  pushUndo();
   mod.active = !mod.active;
   syncModCategories();
   persistConfig();
@@ -2942,6 +3011,7 @@ function showModContextMenu(x, y, mod) {
     item.appendChild(dot);
     item.appendChild(document.createTextNode(categoryLabel(cat)));
     item.addEventListener('click', () => {
+      pushUndo();
       for (const m of bulkMods) {
         moveMod(m, cat.id, null, true);
       }
@@ -2987,6 +3057,7 @@ contextMenu.addEventListener('click', async (e) => {
     colorPicker.click();
   } else if (action === 'enable-all' || action === 'disable-all') {
     const turnOn = action === 'enable-all';
+    pushUndo();
     for (const mod of mods) {
       if (mod.category === cat.id) mod.active = turnOn;
     }
@@ -3001,6 +3072,7 @@ contextMenu.addEventListener('click', async (e) => {
     const swapIdx = idx + (action === 'move-earlier' ? -1 : 1);
     hideContextMenu();
     if (swapIdx < 0 || swapIdx >= sorted.length) return;
+    pushUndo();
     const tmp = sorted[idx].order;
     sorted[idx].order = sorted[swapIdx].order;
     sorted[swapIdx].order = tmp;
@@ -3017,6 +3089,7 @@ contextMenu.addEventListener('click', async (e) => {
       true
     );
     if (!confirmed) { hideContextMenu(); return; }
+    pushUndo();
     // Move all mods in this category to uncategorized
     for (const mod of mods) {
       if (mod.category === cat.id) {
@@ -3036,10 +3109,17 @@ contextMenu.addEventListener('click', async (e) => {
   hideContextMenu();
 });
 
+let colorUndoPending = false;
+colorPicker.addEventListener('change', () => { colorUndoPending = false; });
+
 colorPicker.addEventListener('input', () => {
   const catId = colorPicker.dataset.catId;
   const cat = categories.find((c) => c.id === catId);
   if (cat) {
+    if (!colorUndoPending) {
+      pushUndo();
+      colorUndoPending = true;
+    }
     cat.color = colorPicker.value;
     syncModCategories();
     persistConfig();
@@ -3124,6 +3204,7 @@ addCategoryBtn.addEventListener('click', () => {
     const posId = posSelect.value;
     const insertOrder = posId === '__end__' ? categories.length : categories.find((c) => c.id === posId)?.order ?? categories.length;
 
+    pushUndo();
     for (const c of categories) {
       if (c.order >= insertOrder) c.order++;
     }
@@ -3304,6 +3385,7 @@ async function refreshPacksList() {
 }
 
 async function applyPack(pack) {
+  pushUndo();
   // Restore categories
   categories = pack.categories || [];
   modCategories = pack.modCategories || {};
@@ -3510,10 +3592,12 @@ aiExportBtn.addEventListener('click', async () => {
   }
 
   const modsToDescribe = (choice === 'all' || choice === 'compact') ? activeMods : uncatMods;
-  setStatus(t('status.fetchingSteam', { count: modsToDescribe.length }));
   aiExportBtn.disabled = true;
+  aiExportBtn.dataset.busy = '1';
+  setBusy(t('status.fetchingSteam', { count: modsToDescribe.length }));
 
-  const workshopIds = modsToDescribe
+  try {
+    const workshopIds = modsToDescribe
     .filter((m) => m.source === 'steam')
     .map(getWorkshopId)
     .filter(Boolean);
@@ -3617,7 +3701,11 @@ aiExportBtn.addEventListener('click', async () => {
     setStatus(t('status.exportedPrompt', { count: modsToDescribe.length }), 'success');
   }
 
-  aiExportBtn.disabled = false;
+  } finally {
+    delete aiExportBtn.dataset.busy;
+    aiExportBtn.disabled = false;
+    clearBusy();
+  }
 });
 
 // Import AI response
@@ -3805,6 +3893,7 @@ function parseAiResponse(text) {
 }
 
 function applyAiAssignments(parsed) {
+  pushUndo();
   const modByFilename = new Map(mods.map((m) => [m.filename, m]));
   let matched = 0;
 

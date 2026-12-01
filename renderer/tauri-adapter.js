@@ -14,6 +14,7 @@
   const invoke = window.__TAURI_INTERNALS__.invoke;
   const pending = new Map();
   const workerProgressListeners = new Set();
+  let uiScale = 1;
   let nextId = 1;
 
   function unimplemented(name) {
@@ -74,12 +75,12 @@
     downloadUpdate: (downloadUrl) => invoke('download_update', { downloadUrl }),
     testProxy: (proxy) => invoke('test_proxy', { proxy }),
     setZoomFactor: (factor) => {
-      const win = window.__TAURI__?.window?.getCurrentWindow?.();
-      return win?.setZoom ? win.setZoom(factor) : undefined;
+      // Zoom belongs to the webview API; getCurrentWindow() has no setZoom().
+      const view = window.__TAURI__?.webview?.getCurrentWebview?.();
+      return view?.setZoom ? view.setZoom(factor) : undefined;
     },
-    // Tauri exposes setZoom but no getZoom, so the current factor is not
-    // readable back; the renderer only ever sets it from config.
-    getZoomFactor: () => 1,
+    // The UI scale we last applied (Tauri exposes no getter).
+    getZoomFactor: () => uiScale,
 
     // --- progress subscriptions ----------------------------------------------
     // Scan progress is streamed through a Channel (ordered, high-throughput);
@@ -136,18 +137,21 @@
     const views = Array.from(document.querySelectorAll('webview'));
     if (views.length === 0) return;
 
-    const EMBEDDED = new Set(['guide-view', 'workshop-view']);
+    const EMBEDDED = new Set(['guide-view', 'workshop-view', 'modpage-view']);
     const chinese = (navigator.language || '').toLowerCase().startsWith('zh');
     const hint = chinese
       ? '此页面在应用内浏览器中打开。若未显示，点击此处改用系统浏览器。'
       : 'This page opens in the in-app browser. Click here to open it in your system browser instead.';
 
-    let uiScale = 1;
     let activeId = null;
     let activeUrl = '';
     let loadedUrl = '';
     let embeddedVisible = false;
     let embeddedBroken = false;
+    let brokenAt = 0;
+    let openInFlight = null;
+    let openFailures = 0;
+    let retryTimer = 0;
     let dragging = false;
     let lastBounds = '';
     let pendingFrame = 0;
@@ -158,11 +162,13 @@
     const rectOf = (element) => {
       const rect = element.getBoundingClientRect();
       if (rect.width < 4 || rect.height < 4) return null;
+      // Whole logical pixels: fractional bounds jitter on every scroll frame
+      // and force needless set_bounds calls on the native view.
       return {
-        x: rect.left * uiScale,
-        y: rect.top * uiScale,
-        width: rect.width * uiScale,
-        height: rect.height * uiScale,
+        x: Math.round(rect.left * uiScale),
+        y: Math.round(rect.top * uiScale),
+        width: Math.round(rect.width * uiScale),
+        height: Math.round(rect.height * uiScale),
       };
     };
 
@@ -202,22 +208,42 @@
         return;
       }
       if (loadedUrl !== activeUrl) {
+        // One create/navigate at a time: the completion handler re-syncs, so a
+        // URL that changed meanwhile is never lost, and two concurrent creates
+        // cannot race for the same webview label.
+        if (openInFlight) return;
         const url = activeUrl;
-        loadedUrl = url;
-        invoke('open_embedded_panel', { url, ...rect }).then(
+        let succeeded = false;
+        openInFlight = invoke('open_embedded_panel', { url, ...rect }).then(
           () => {
+            succeeded = true;
+            loadedUrl = url;
             embeddedVisible = true;
             lastBounds = keyOf(rect);
+            openFailures = 0;
           },
-          () => {
-            // Feature unavailable (or creation failed): fall back to the
-            // system browser and do not retry on every tab switch.
-            embeddedBroken = true;
-            activeId = null;
-            loadedUrl = '';
-            openInBrowser(url);
+          (error) => {
+            openFailures += 1;
+            console.warn('[embedded] open failed', url, error);
+            // A transient failure (webview still being created, tab switch in
+            // flight) must not disable the embedded browser for the whole
+            // session — retry a couple of times, then fall back to the system
+            // browser. activate() re-arms the panel after a short cooldown.
+            if (openFailures >= 3) {
+              embeddedBroken = true;
+              brokenAt = Date.now();
+              activeId = null;
+              loadedUrl = '';
+              openInBrowser(url);
+              return;
+            }
+            clearTimeout(retryTimer);
+            retryTimer = setTimeout(scheduleSync, 300);
           },
-        );
+        ).finally(() => {
+          openInFlight = null;
+          if (succeeded) scheduleSync();
+        });
         return;
       }
       placeEmbedded(rect);
@@ -241,8 +267,14 @@
       activeId = id;
       activeUrl = url;
       if (embeddedBroken) {
-        openInBrowser(url);
-        return;
+        if (Date.now() - brokenAt < 5000) {
+          openInBrowser(url);
+          return;
+        }
+        // Retry after the cooldown: the earlier failure may have been a
+        // creation race rather than a missing feature.
+        embeddedBroken = false;
+        openFailures = 0;
       }
       syncEmbedded();
     };
@@ -291,9 +323,21 @@
         configurable: true,
         get: () => url,
         set: (value) => {
-          // Do not navigate here: app.js also updates the URL while the tab is
-          // already visible. Activation happens on the hidden -> visible change.
-          url = String(value || '');
+          const next = String(value || '');
+          if (next === url) return;
+          url = next;
+          // app.js updates the URL while the tab is already visible (selecting
+          // another mod): navigate the embedded panel instead of reloading by
+          // tab switch. activate() also re-arms a panel that fell back to the
+          // system browser after transient failures.
+          if (
+            EMBEDDED.has(placeholder.id) &&
+            !placeholder.classList.contains('hidden') &&
+            url &&
+            url !== 'about:blank'
+          ) {
+            activate(placeholder.id, url);
+          }
         },
       });
 
@@ -314,13 +358,19 @@
       view.replaceWith(placeholder);
     }
 
-    // The embedded panel must follow the UI scale applied to the page.
+    // The embedded panel must follow the UI scale applied to the page. Apply
+    // the scale only after the webview accepted it, otherwise the child bounds
+    // would be enlarged for a zoom that never happened.
     const baseSetZoom = window.api.setZoomFactor;
     window.api.setZoomFactor = (factor) => {
-      const scale = Number(factor);
-      if (Number.isFinite(scale) && scale > 0) uiScale = scale;
       const result = baseSetZoom(factor);
-      scheduleSync();
+      const apply = () => {
+        const scale = Number(factor);
+        if (Number.isFinite(scale) && scale > 0) uiScale = scale;
+        scheduleSync();
+      };
+      if (result && typeof result.then === 'function') result.then(apply, apply);
+      else apply();
       return result;
     };
   })();
