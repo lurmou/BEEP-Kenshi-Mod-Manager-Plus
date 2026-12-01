@@ -512,39 +512,28 @@ pub fn detect_conflicts(
                 mod_zone_list.as_ref().map(|zones| Arc::new(zones.clone()));
 
             let mut seen: HashSet<String> = HashSet::new();
+            let mut interior_items: Vec<Value> = Vec::new();
+            let mut interior_count: i64 = 0;
+
             for t in &touches {
                 let hash = format!("{}:{}|{}|{}", prefix, t.kind, t.name, t.key);
                 if !seen.insert(hash.clone()) {
                     continue;
                 }
 
-                // Harvest interior edits for the map "All Edits" mode.
+                // Interior edits have no sector of their own, so the "All Edits"
+                // bucket is identical for every sector the mod edits. Collect it
+                // once instead of once per (property, sector): the JS build did
+                // the latter, which is O(touches x sectors) and dominated the
+                // scan for world-overhaul mods.
                 if is_interiors {
-                    if let Some(zones) = &mod_zone_list {
-                        let layers = per_mod_edits
-                            .with_entry(mod_filename, || (BTreeMap::new(), BTreeMap::new()));
-                        for (zx, zy) in zones {
-                            let z_key = format!("{},{}", zx, zy);
-                            let bucket = layers
-                                .1
-                                .entry(z_key.clone())
-                                .or_insert_with(|| {
-                                    json!({ "zx": zx, "zy": zy, "items": [], "itemCount": 0 })
-                                });
-                            if let Some(obj) = bucket.as_object_mut() {
-                                let count = obj.get("itemCount").and_then(|c| c.as_i64()).unwrap_or(0);
-                                obj.insert("itemCount".to_string(), json!(count + 1));
-                                if let Some(items) = obj.get_mut("items").and_then(|v| v.as_array_mut()) {
-                                    if items.len() < 40 {
-                                        items.push(json!({
-                                            "type": t.kind,
-                                            "name": if t.name.is_empty() { "(unnamed)".to_string() } else { t.name.clone() },
-                                            "prop": t.key,
-                                        }));
-                                    }
-                                }
-                            }
-                        }
+                    interior_count += 1;
+                    if interior_items.len() < 40 {
+                        interior_items.push(json!({
+                            "type": t.kind,
+                            "name": if t.name.is_empty() { "(unnamed)".to_string() } else { t.name.clone() },
+                            "prop": t.key,
+                        }));
                     }
                 }
 
@@ -558,6 +547,27 @@ pub fn detect_conflicts(
                 level_hash_to_mods
                     .with_entry(&hash, Vec::new)
                     .push((mod_filename.clone(), entry, shared_zones.clone()));
+            }
+
+            if is_interiors && interior_count > 0 {
+                if let Some(zones) = &mod_zone_list {
+                    let layers = per_mod_edits
+                        .with_entry(mod_filename, || (BTreeMap::new(), BTreeMap::new()));
+                    for (zx, zy) in zones {
+                        let z_key = format!("{},{}", zx, zy);
+                        let bucket = layers.1.entry(z_key).or_insert_with(|| {
+                            json!({ "zx": zx, "zy": zy, "items": [], "itemCount": 0 })
+                        });
+                        if let Some(obj) = bucket.as_object_mut() {
+                            let count = obj.get("itemCount").and_then(|c| c.as_i64()).unwrap_or(0);
+                            obj.insert("itemCount".to_string(), json!(count + interior_count));
+                            if let Some(items) = obj.get_mut("items").and_then(|v| v.as_array_mut()) {
+                                let room = 40usize.saturating_sub(items.len());
+                                items.extend(interior_items.iter().take(room).cloned());
+                            }
+                        }
+                    }
+                }
             }
         }
         emit_progress("levels", li + 1, level_files.len());
