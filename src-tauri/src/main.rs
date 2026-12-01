@@ -1,10 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod commands_fs;
+mod commands_launch;
+mod commands_links;
+mod commands_shell;
 mod mods;
+mod steam;
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::platform,
             commands::get_config,
@@ -15,6 +22,20 @@ fn main() {
             commands::delete_pack,
             commands::load_mod_database,
             commands::save_mod_database,
+            commands_fs::pick_folder,
+            commands_fs::open_file_dialog,
+            commands_fs::save_file_dialog,
+            commands_fs::write_file,
+            commands_launch::launch_game,
+            commands_launch::launch_fcs,
+            commands_launch::relaunch_as_admin,
+            commands_shell::open_external,
+            commands_shell::show_in_folder,
+            commands_shell::open_mods_folder,
+            commands_links::check_mod_links,
+            commands_links::create_mod_links,
+            commands_links::remove_mod_links,
+            steam::detect_steam,
             mods::discover_mods,
         ])
         .run(tauri::generate_context!())
