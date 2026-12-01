@@ -7,6 +7,7 @@ mod commands_launch;
 mod commands_links;
 mod commands_network;
 mod commands_shell;
+mod commands_webview;
 mod conflict;
 mod mods;
 mod steam;
@@ -40,6 +41,11 @@ fn main() {
             commands_links::check_mod_links,
             commands_links::create_mod_links,
             commands_links::remove_mod_links,
+            commands_webview::open_embedded_panel,
+            commands_webview::set_embedded_bounds,
+            commands_webview::show_embedded_panel,
+            commands_webview::hide_embedded_panel,
+            commands_webview::close_embedded_panel,
             steam::detect_steam,
             commands_network::fetch_workshop_details,
             commands_network::test_proxy,

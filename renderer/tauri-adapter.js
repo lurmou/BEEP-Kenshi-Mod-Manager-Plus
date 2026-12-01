@@ -123,16 +123,149 @@
 
   // Tauri has no <webview> element. app.js caches element references while the
   // page parses, so swap each webview for a placeholder NOW (this script runs at
-  // the end of <body>, before app.js). The placeholder keeps the same id/classes
-  // and a `src` property, and opens the page in the system browser when its tab
-  // is shown; otherwise the Guide / Workshop / Mod page tabs stay blank.
+  // the end of <body>, before app.js).
+  //
+  // Guide and Workshop are hosted in one native child webview positioned over
+  // the panel (multiwebview API). Mod page and any failure fall back to opening
+  // the URL in the system browser.
   (function installWebviewFallback() {
-    const views = document.querySelectorAll('webview');
+    const views = Array.from(document.querySelectorAll('webview'));
     if (views.length === 0) return;
+
+    const EMBEDDED = new Set(['guide-view', 'workshop-view']);
     const chinese = (navigator.language || '').toLowerCase().startsWith('zh');
     const hint = chinese
-      ? '此页面在系统浏览器中打开。若未打开，点击此处。'
-      : 'This page opens in your system browser. Click here if it did not.';
+      ? '此页面在应用内浏览器中打开。若未显示，点击此处改用系统浏览器。'
+      : 'This page opens in the in-app browser. Click here to open it in your system browser instead.';
+
+    let uiScale = 1;
+    let activeId = null;
+    let activeUrl = '';
+    let loadedUrl = '';
+    let embeddedVisible = false;
+    let embeddedBroken = false;
+    let dragging = false;
+    let lastBounds = '';
+    let pendingFrame = 0;
+
+    const overlaysOpen = () =>
+      !!document.querySelector('.modal-overlay:not(.hidden), .context-menu:not(.hidden)');
+
+    const rectOf = (element) => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4) return null;
+      return {
+        x: rect.left * uiScale,
+        y: rect.top * uiScale,
+        width: rect.width * uiScale,
+        height: rect.height * uiScale,
+      };
+    };
+
+    const hideEmbedded = () => {
+      if (!embeddedVisible) return;
+      embeddedVisible = false;
+      invoke('hide_embedded_panel').catch(() => {});
+    };
+
+    const keyOf = (rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`;
+
+    const placeEmbedded = (rect) => {
+      const key = keyOf(rect);
+      if (key !== lastBounds) {
+        lastBounds = key;
+        invoke('set_embedded_bounds', rect).catch(() => {});
+      }
+      if (!embeddedVisible) {
+        embeddedVisible = true;
+        invoke('show_embedded_panel').catch(() => {});
+      }
+    };
+
+    const syncEmbedded = () => {
+      if (!activeId || embeddedBroken) return;
+      const element = document.getElementById(activeId);
+      if (!element || element.classList.contains('hidden')) return;
+      // The native child webview always paints above the page, so it must not
+      // cover modals, context menus or an in-progress drag.
+      if (dragging || overlaysOpen()) {
+        hideEmbedded();
+        return;
+      }
+      const rect = rectOf(element);
+      if (!rect) {
+        hideEmbedded();
+        return;
+      }
+      if (loadedUrl !== activeUrl) {
+        const url = activeUrl;
+        loadedUrl = url;
+        invoke('open_embedded_panel', { url, ...rect }).then(
+          () => {
+            embeddedVisible = true;
+            lastBounds = keyOf(rect);
+          },
+          () => {
+            // Feature unavailable (or creation failed): fall back to the
+            // system browser and do not retry on every tab switch.
+            embeddedBroken = true;
+            activeId = null;
+            loadedUrl = '';
+            openInBrowser(url);
+          },
+        );
+        return;
+      }
+      placeEmbedded(rect);
+    };
+
+    const scheduleSync = () => {
+      if (pendingFrame) return;
+      pendingFrame = requestAnimationFrame(() => {
+        pendingFrame = 0;
+        syncEmbedded();
+      });
+    };
+
+    const openInBrowser = (url) => {
+      if (!url || url === 'about:blank') return;
+      window.api.openExternal(url).catch(() => {});
+    };
+
+    const activate = (id, url) => {
+      if (!url || url === 'about:blank') return;
+      activeId = id;
+      activeUrl = url;
+      if (embeddedBroken) {
+        openInBrowser(url);
+        return;
+      }
+      syncEmbedded();
+    };
+
+    const deactivate = (id) => {
+      if (activeId !== id) return;
+      activeId = null;
+      hideEmbedded();
+    };
+
+    window.addEventListener('resize', scheduleSync);
+    window.addEventListener('scroll', scheduleSync, true);
+    document.addEventListener('dragstart', () => { dragging = true; hideEmbedded(); }, true);
+    document.addEventListener('dragend', () => { dragging = false; scheduleSync(); }, true);
+    document.addEventListener('drop', () => { dragging = false; scheduleSync(); }, true);
+
+    // Modals and context menus are HTML; the native child webview would cover
+    // them, so hide it while any of them is open.
+    new MutationObserver(scheduleSync).observe(document.body, {
+      attributes: true,
+      attributeFilter: ['class', 'style'],
+      childList: true,
+      subtree: true,
+    });
+
+    // Panel resize (drag handle) does not fire window resize.
+    const resizeObserver = new ResizeObserver(scheduleSync);
 
     for (const view of views) {
       const placeholder = document.createElement('div');
@@ -144,38 +277,47 @@
       const note = document.createElement('div');
       note.textContent = hint;
       note.style.cssText = 'padding:20px 24px;color:#9a9aa5;font-size:13px;line-height:1.7;cursor:pointer;';
-      note.addEventListener('click', () => openUrl(true));
+      note.addEventListener('click', () => {
+        if (EMBEDDED.has(placeholder.id) && !embeddedBroken) activate(placeholder.id, url);
+        else openInBrowser(url);
+      });
       placeholder.appendChild(note);
-
-      function openUrl(force) {
-        if (!url || url === 'about:blank') return;
-        if (!force && url === lastOpened) return;
-        lastOpened = url;
-        invoke('open_external', { url }).catch(() => {});
-      }
-
-      function openIfVisible() {
-        if (!placeholder.classList.contains('hidden')) openUrl(false);
-      }
 
       Object.defineProperty(placeholder, 'src', {
         configurable: true,
         get: () => url,
         set: (value) => {
-          // Do not open here: app.js also updates the URL while the tab is
-          // already visible (selecting another mod), which would spam browser
-          // windows. Opening happens on the tab's hidden -> visible transition.
+          // Do not navigate here: app.js also updates the URL while the tab is
+          // already visible. Activation happens on the hidden -> visible change.
           url = String(value || '');
         },
       });
 
-      // switchTab only toggles the `hidden` class.
-      new MutationObserver(openIfVisible).observe(placeholder, {
-        attributes: true,
-        attributeFilter: ['class'],
-      });
+      new MutationObserver(() => {
+        if (placeholder.classList.contains('hidden')) {
+          deactivate(placeholder.id);
+          return;
+        }
+        if (EMBEDDED.has(placeholder.id)) {
+          activate(placeholder.id, url);
+        } else if (url && url !== lastOpened) {
+          lastOpened = url;
+          openInBrowser(url);
+        }
+      }).observe(placeholder, { attributes: true, attributeFilter: ['class'] });
 
+      resizeObserver.observe(placeholder);
       view.replaceWith(placeholder);
     }
+
+    // The embedded panel must follow the UI scale applied to the page.
+    const baseSetZoom = window.api.setZoomFactor;
+    window.api.setZoomFactor = (factor) => {
+      const scale = Number(factor);
+      if (Number.isFinite(scale) && scale > 0) uiScale = scale;
+      const result = baseSetZoom(factor);
+      scheduleSync();
+      return result;
+    };
   })();
 })();
