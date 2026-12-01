@@ -21,8 +21,39 @@ pub fn platform() -> &'static str {
     std::env::consts::OS
 }
 
+/// Older builds (Electron) stored config.json under %APPDATA%\<app name>;
+/// Tauri uses the bundle identifier. Import the old file once so upgrading
+/// users keep categories, notes and paths instead of starting at the setup
+/// screen.
+fn migrate_legacy_config(app: &tauri::AppHandle) {
+    let target = user_data_dir(app).join("config.json");
+    if target.exists() {
+        return;
+    }
+    let Some(app_data) = user_data_dir(app).parent().map(|p| p.to_path_buf()) else {
+        return;
+    };
+    // Current Electron userData, then the product-name layout, then the
+    // original BEEP release that Plus itself migrated from.
+    for legacy in [
+        "beep-kenshi-mod-manager-plus",
+        "BEEP Kenshi Mod Manager Plus",
+        "BEEP Kenshi Mod Manager",
+    ] {
+        let source = app_data.join(legacy).join("config.json");
+        if source.is_file() {
+            if let Some(dir) = target.parent() {
+                let _ = fs::create_dir_all(dir);
+            }
+            let _ = fs::copy(&source, &target);
+            return;
+        }
+    }
+}
+
 #[tauri::command]
 pub fn get_config(app: tauri::AppHandle) -> Value {
+    migrate_legacy_config(&app);
     let path = user_data_dir(&app).join("config.json");
     let mut config: Value = match fs::read_to_string(&path) {
         Ok(text) => match serde_json::from_str(&text) {

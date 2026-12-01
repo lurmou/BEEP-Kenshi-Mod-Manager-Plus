@@ -18,6 +18,7 @@
     "build:linux": "electron-builder --linux dir && node tools/postbuild.js linux",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
+    "tauri:zip": "node tools/zip-tauri.js",
     "manifest": "node tools/make-version-json.js"
   },
   "build": {

@@ -25,7 +25,10 @@ pub async fn pick_folder(app: tauri::AppHandle) -> Option<String> {
 }
 
 #[command]
-pub async fn open_file_dialog(app: tauri::AppHandle, filters: Option<Value>) -> Value {
+pub async fn open_file_dialog(
+    app: tauri::AppHandle,
+    filters: Option<Value>,
+) -> Result<Value, String> {
     let mut builder = app.dialog().file();
     if let Some(filters) = filters {
         if let Some(array) = filters.as_array() {
@@ -51,16 +54,15 @@ pub async fn open_file_dialog(app: tauri::AppHandle, filters: Option<Value>) -> 
 
     let path = match builder.blocking_pick_file().and_then(dialog_path) {
         Some(p) => p,
-        None => return Value::Null,
+        None => return Ok(Value::Null),
     };
-    let content = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) => return json!({ "error": e.to_string() }),
-    };
-    json!({
+    // Read failures reject like fs.readFileSync in main.js, instead of handing
+    // the renderer an object it reads as a cancelled dialog.
+    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    Ok(json!({
         "path": path.to_string_lossy(),
         "content": content,
-    })
+    }))
 }
 
 #[command]

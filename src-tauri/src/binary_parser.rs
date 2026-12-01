@@ -3,7 +3,6 @@
 //! Deep-parses Kenshi's binary .mod / .level files to extract every item+property
 //! key a file touches. Only WHAT is changed matters, plus representative values.
 
-use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -186,7 +185,7 @@ fn read_item_properties(
     type_name: &str,
     display_name: &str,
     touches: &mut Vec<Touch>,
-    capture_zones: bool,
+    is_level: bool,
 ) -> Result<(), ()> {
     let item_start = touches.len();
     // Boolean properties
@@ -231,23 +230,27 @@ fn read_item_properties(
             value,
             zones: None,
         });
-        // zone_x_<idx> / zone_y_<idx> keys carry placement sector coordinates
-        let key_idx = if let Some(rest) = key.strip_prefix("zone_x_") {
-            rest.parse::<usize>().ok().map(|i| (i, 0))
-        } else {
-            key.strip_prefix("zone_y_")
-                .and_then(|s| s.parse::<usize>().ok())
-                .map(|i| (i, 1))
-        };
-        if let Some((idx, axis)) = key_idx {
-            if item_zones.len() <= idx {
-                item_zones.resize(idx + 1, None);
-            }
-            let slot = item_zones[idx].get_or_insert((None, None));
-            if axis == 0 {
-                slot.0 = Some(raw);
+        // zone_x_<idx> / zone_y_<idx> keys carry placement sector coordinates.
+        // Only .level files use them; the index is capped because the JS build
+        // used a sparse array where a crafted key cannot allocate memory.
+        if is_level {
+            let key_idx = if let Some(rest) = key.strip_prefix("zone_x_") {
+                rest.parse::<usize>().ok().map(|i| (i, 0))
             } else {
-                slot.1 = Some(raw);
+                key.strip_prefix("zone_y_")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .map(|i| (i, 1))
+            };
+            if let Some((idx, axis)) = key_idx.filter(|(idx, _)| *idx <= 4096) {
+                if item_zones.len() <= idx {
+                    item_zones.resize(idx + 1, None);
+                }
+                let slot = item_zones[idx].get_or_insert((None, None));
+                if axis == 0 {
+                    slot.0 = Some(raw);
+                } else {
+                    slot.1 = Some(raw);
+                }
             }
         }
     }
@@ -338,10 +341,17 @@ fn read_item_properties(
             cur.read_i32()?;
             cur.read_i32()?;
             cur.read_i32()?;
+            // .mod keys include the referenced id (mod-data-parser.js:166);
+            // .level collapses references per section (:378).
+            let key = if is_level {
+                format!("ref:{}", section_name)
+            } else {
+                format!("ref:{}:{}", section_name, ref_id)
+            };
             touches.push(Touch {
                 kind: type_name.to_string(),
                 name: display_name.to_string(),
-                key: format!("ref:{}", section_name),
+                key,
                 value: ref_id,
                 zones: None,
             });
@@ -459,7 +469,10 @@ pub struct FcsDef {
 }
 
 pub fn parse_fcs_def(game_path: &str) -> Option<FcsDef> {
-    let text = fs::read_to_string(Path::new(game_path).join("fcs.def")).ok()?;
+    // Decode lossily like the JS build: a stray non-UTF-8 byte must not discard
+    // every property description.
+    let bytes = fs::read(Path::new(game_path).join("fcs.def")).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let mut map: HashMap<(String, String), String> = HashMap::new();
     let mut current_types: Vec<String> = Vec::new();
 
@@ -482,21 +495,26 @@ pub fn parse_fcs_def(game_path: &str) -> Option<FcsDef> {
 
         // Property line: "name: TYPE/VALUE "description""
         let trimmed = line.trim();
-        if let Some(colon) = trimmed.find(": ") {
+        if let Some(colon) = trimmed.find(':') {
+            let after = &trimmed[colon + 1..];
+            // Require whitespace after the colon (fcs-parser.js uses `:\s+`);
+            // this also skips group headers such as "damage:".
+            if !after.starts_with(|c: char| c.is_whitespace()) {
+                continue;
+            }
             let prop_name = trimmed[..colon].trim();
-            let rest = trimmed[colon + 2..].trim();
-            // Only property-ish lines: start lowercase-ish like the JS regex.
+            let rest = after.trim_end();
             let first = prop_name.chars().next();
             let valid_first = first
-                .map(|c| c.is_ascii_lowercase() || c == '_' || c.is_whitespace())
+                .map(|c| c.is_ascii_alphabetic() || c == '_')
                 .unwrap_or(false);
             if !valid_first || prop_name.is_empty() {
                 continue;
             }
-            if let Some(open) = rest.rfind('"') {
-                // description is the trailing quoted segment
-                if rest.ends_with('"') {
-                    let inner = &rest[open + 1..rest.len() - 1];
+            // The description is the trailing quoted segment: `"..."`.
+            if let Some(body) = rest.strip_suffix('"') {
+                if let Some(open) = body.rfind('"') {
+                    let inner = &body[open + 1..];
                     if !inner.is_empty() && !inner.contains('"') {
                         for t in &current_types {
                             map.insert((t.clone(), prop_name.to_string()), inner.to_string());

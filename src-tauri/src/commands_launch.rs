@@ -14,6 +14,8 @@ use std::os::windows::process::CommandExt;
 const DETACHED_PROCESS: u32 = 0x00000008;
 #[cfg(windows)]
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn find_first(dir: &Path, candidates: &[&str]) -> Option<PathBuf> {
     candidates
@@ -112,7 +114,7 @@ pub fn launch_fcs(game_path: String) -> Value {
 }
 
 #[command]
-pub fn relaunch_as_admin() -> Value {
+pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
     #[cfg(windows)]
     {
         let exe = match std::env::current_exe() {
@@ -123,16 +125,24 @@ pub fn relaunch_as_admin() -> Value {
             "Start-Process -FilePath \"{}\" -Verb RunAs",
             exe.to_string_lossy()
         );
-        match Command::new("powershell.exe")
-            .args(["-Command", &ps])
-            .spawn()
-        {
-            Ok(_) => json!({ "success": true }),
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args(["-Command", &ps]).creation_flags(CREATE_NO_WINDOW);
+        match cmd.spawn() {
+            Ok(_) => {
+                // Give the UAC prompt time to appear, then exit so only the
+                // elevated instance remains (main.js quits after 500 ms).
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    app.exit(0);
+                });
+                json!({ "success": true })
+            }
             Err(e) => json!({ "success": false, "error": e.to_string() }),
         }
     }
     #[cfg(not(windows))]
     {
+        let _ = app;
         json!({ "success": false, "error": "Admin relaunch is Windows-only" })
     }
 }

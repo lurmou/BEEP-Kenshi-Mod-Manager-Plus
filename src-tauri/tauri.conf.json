@@ -23,8 +23,7 @@
     }
   },
   "bundle": {
-    "active": true,
-    "targets": "all",
+    "active": false,
     "icon": ["icons/icon.ico", "icons/icon.png"]
   }
 }

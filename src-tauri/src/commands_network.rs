@@ -12,7 +12,7 @@ fn read_proxy(app: &tauri::AppHandle) -> Option<String> {
     let path = app.path().app_data_dir().ok()?.join("config.json");
     let text = std::fs::read_to_string(path).ok()?;
     let config: Value = serde_json::from_str(&text).ok()?;
-    let proxy = config.get("proxy")?.as_str()?;
+    let proxy = config.get("proxyUrl")?.as_str()?;
     let proxy = proxy.trim();
     if proxy.is_empty() {
         None
@@ -21,7 +21,8 @@ fn read_proxy(app: &tauri::AppHandle) -> Option<String> {
     }
 }
 
-fn build_client(app: &tauri::AppHandle) -> Result<reqwest::Client, String> {    let mut builder = reqwest::Client::builder()
+fn build_client(app: &tauri::AppHandle) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .user_agent("BEEP-Kenshi-Mod-Manager-Plus/1.4");
     if let Some(proxy) = read_proxy(app) {

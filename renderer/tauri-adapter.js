@@ -75,10 +75,9 @@
       const win = window.__TAURI__?.window?.getCurrentWindow?.();
       return win?.setZoom ? win.setZoom(factor) : undefined;
     },
-    getZoomFactor: () => {
-      const win = window.__TAURI__?.window?.getCurrentWindow?.();
-      return win?.getZoom ? win.getZoom() : 1;
-    },
+    // Tauri exposes setZoom but no getZoom, so the current factor is not
+    // readable back; the renderer only ever sets it from config.
+    getZoomFactor: () => 1,
 
     // --- progress subscriptions ----------------------------------------------
     generateConflicts: (activeMods, gamePath) => invoke('generate_conflicts', { activeMods, gamePath }),

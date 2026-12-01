@@ -103,6 +103,53 @@ pub fn cache_clear() {
 // Conflict detection (port of conflict-detector.js)
 // ---------------------------------------------------------------------------
 
+/// Insertion-ordered map. The JS detector kept these as plain objects, whose
+/// keys iterate in first-insertion order; HashMap iteration is randomized per
+/// process, which made conflict lists reorder on every scan.
+struct OrderedMap<V> {
+    keys: Vec<String>,
+    values: HashMap<String, V>,
+}
+
+impl<V> Default for OrderedMap<V> {
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            values: HashMap::new(),
+        }
+    }
+}
+
+impl<V> OrderedMap<V> {
+    fn get(&self, key: &str) -> Option<&V> {
+        self.values.get(key)
+    }
+
+    fn insert(&mut self, key: String, value: V) {
+        if self.values.insert(key.clone(), value).is_none() {
+            self.keys.push(key);
+        }
+    }
+
+    fn with_entry<F: FnOnce() -> V>(&mut self, key: &str, make: F) -> &mut V {
+        if !self.values.contains_key(key) {
+            self.keys.push(key.to_string());
+            self.values.insert(key.to_string(), make());
+        }
+        self.values.get_mut(key).expect("inserted above")
+    }
+
+    fn iter_in_order(&self) -> impl Iterator<Item = (&String, &V)> {
+        self.keys
+            .iter()
+            .filter_map(|k| self.values.get(k).map(|v| (k, v)))
+    }
+
+    fn values_in_order(&self) -> impl Iterator<Item = &V> {
+        self.keys.iter().filter_map(|k| self.values.get(k))
+    }
+}
+
 /// Recursively collect asset files (relative, forward slashes), skipping .mod,
 /// .img and dotfiles.
 fn walk_dir(dir: &Path) -> Vec<String> {
@@ -116,8 +163,14 @@ fn walk_dir(dir: &Path) -> Vec<String> {
         if name.starts_with('.') {
             continue;
         }
-        let path = entry.path();
-        if path.is_dir() {
+        // Directories only: symlinks are skipped like the Dirent checks in the
+        // JS build, which also keeps a linked folder from being walked twice.
+        let file_type = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if file_type.is_dir() {
+            let path = entry.path();
             for rel in walk_dir(&path) {
                 let rel2 = path
                     .join(&rel)
@@ -126,12 +179,12 @@ fn walk_dir(dir: &Path) -> Vec<String> {
                     .unwrap_or(rel);
                 results.push(rel2);
             }
-        } else if path.is_file() {
+        } else if file_type.is_file() {
             let lower = name.to_lowercase();
             if lower.ends_with(".mod") || lower.ends_with(".img") {
                 continue;
             }
-            if let Ok(rel) = path.strip_prefix(dir) {
+            if let Ok(rel) = entry.path().strip_prefix(dir) {
                 results.push(rel.to_string_lossy().replace('\\', "/"));
             }
         }
@@ -184,7 +237,7 @@ pub fn detect_conflicts(
     let fcs_def = game_path.and_then(parse_fcs_def);
 
     // Phase 1: parse all mods and collect what each touches.
-    let mut hash_to_mods: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut hash_to_mods: OrderedMap<Vec<Value>> = OrderedMap::default();
     let mut parse_errors: Vec<String> = Vec::new();
 
     for (mi, mod_entry) in active_mods.iter().enumerate() {
@@ -214,7 +267,7 @@ pub fn detect_conflicts(
             if !seen.insert(hash.clone()) {
                 continue; // dedupe within the same mod
             }
-            hash_to_mods.entry(hash).or_default().push(json!({
+            hash_to_mods.with_entry(&hash, Vec::new).push(json!({
                 "filename": filename,
                 "type": t.kind,
                 "name": t.name,
@@ -229,19 +282,16 @@ pub fn detect_conflicts(
     let mut mod_conflicts: Map<String, Value> = Map::new();
     let mut total_conflicts = 0usize;
 
-    let push_conflict = |mod_conflicts: &mut Map<String, Value>, filename: &str, mut entry: Value| {
+    let push_conflict = |mod_conflicts: &mut Map<String, Value>, filename: &str, entry: Value| {
         let list = mod_conflicts
             .entry(filename.to_string())
             .or_insert_with(|| json!([]));
         if let Value::Array(arr) = list {
-            // match JS insert order: conflicts appear in hash iteration order
             arr.push(entry);
-        } else {
-            let _ = entry;
         }
     };
 
-    for (_hash, entries) in hash_to_mods.iter() {
+    for (_hash, entries) in hash_to_mods.iter_in_order() {
         if entries.len() < 2 {
             continue;
         }
@@ -309,7 +359,7 @@ pub fn detect_conflicts(
     }
 
     // Phase 3: scan mod directories for asset files and zone/level data.
-    let mut asset_to_mods: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut asset_to_mods: OrderedMap<Vec<Value>> = OrderedMap::default();
     let mut level_files: Vec<(String, PathBuf, String)> = Vec::new(); // (modFilename, absPath, relPath)
     let mut zone_files: Vec<(String, i32, i32, PathBuf)> = Vec::new(); // (modFilename, zx, zy, absPath)
 
@@ -357,8 +407,7 @@ pub fn detect_conflicts(
                 }
             } else {
                 asset_to_mods
-                    .entry(lower)
-                    .or_default()
+                    .with_entry(&lower, Vec::new)
                     .push(json!({ "filename": filename, "relPath": rel_path }));
             }
         }
@@ -366,7 +415,7 @@ pub fn detect_conflicts(
     }
 
     // Asset file conflicts (meshes, textures, sounds, ...)
-    for (_path, entries) in asset_to_mods.iter() {
+    for (_path, entries) in asset_to_mods.iter_in_order() {
         if entries.len() < 2 {
             continue;
         }
@@ -410,33 +459,35 @@ pub fn detect_conflicts(
     }
 
     // Per-mod exterior sectors from zone.X.Y.zone filenames.
-    let mut exterior_zones_by_mod: HashMap<String, BTreeMap<String, (i32, i32, PathBuf)>> =
-        HashMap::new();
-    let mut sector_to_mods: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut exterior_zones_by_mod: OrderedMap<OrderedMap<(i32, i32, PathBuf)>> =
+        OrderedMap::default();
+    let mut sector_to_mods: OrderedMap<Vec<String>> = OrderedMap::default();
     for (mod_filename, zx, zy, path) in &zone_files {
         let key = format!("{},{}", zx, zy);
         exterior_zones_by_mod
-            .entry(mod_filename.clone())
-            .or_default()
+            .with_entry(mod_filename, OrderedMap::default)
             .insert(key.clone(), (*zx, *zy, path.clone()));
-        let mods = sector_to_mods.entry(key).or_default();
+        let mods = sector_to_mods.with_entry(&key, Vec::new);
         if !mods.contains(mod_filename) {
             mods.push(mod_filename.clone());
         }
     }
 
     // Phase 4: deep-parse .level files for item-level conflicts.
-    let mut level_hash_to_mods: HashMap<String, Vec<(String, Value, Option<Vec<(i32, i32)>>)>> =
-        HashMap::new(); // hash -> [(modFilename, entryJson, zones)]
-    let mut per_mod_edits: HashMap<String, (BTreeMap<String, Value>, BTreeMap<String, Value>)> =
-        HashMap::new(); // mod -> (exterior, interior)
+    let mut level_hash_to_mods: OrderedMap<Vec<(String, Value, Option<Vec<(i32, i32)>>)>> =
+        OrderedMap::default();
+    let mut per_mod_edits: OrderedMap<(BTreeMap<String, Value>, BTreeMap<String, Value>)> =
+        OrderedMap::default();
 
     // Interior edits have no sector of their own — place them at the mod's edited sectors.
     let mut mod_zones: HashMap<String, Vec<(i32, i32)>> = HashMap::new();
-    for (mod_file, zone_map) in &exterior_zones_by_mod {
+    for (mod_file, zone_map) in exterior_zones_by_mod.iter_in_order() {
         mod_zones.insert(
             mod_file.clone(),
-            zone_map.values().map(|(zx, zy, _)| (*zx, *zy)).collect(),
+            zone_map
+                .values_in_order()
+                .map(|(zx, zy, _)| (*zx, *zy))
+                .collect(),
         );
     }
 
@@ -466,8 +517,7 @@ pub fn detect_conflicts(
                 if is_interiors {
                     if let Some(zones) = &mod_zone_list {
                         let layers = per_mod_edits
-                            .entry(mod_filename.clone())
-                            .or_insert_with(|| (BTreeMap::new(), BTreeMap::new()));
+                            .with_entry(mod_filename, || (BTreeMap::new(), BTreeMap::new()));
                         for (zx, zy) in zones {
                             let z_key = format!("{},{}", zx, zy);
                             let bucket = layers
@@ -504,15 +554,14 @@ pub fn detect_conflicts(
                     }).unwrap_or(Value::Null),
                 });
                 level_hash_to_mods
-                    .entry(hash)
-                    .or_default()
+                    .with_entry(&hash, Vec::new)
                     .push((mod_filename.clone(), entry, mod_zone_list.clone()));
             }
         }
         emit_progress("levels", li + 1, level_files.len());
     }
 
-    for (_hash, entries) in level_hash_to_mods.iter() {
+    for (_hash, entries) in level_hash_to_mods.iter_in_order() {
         if entries.len() < 2 {
             continue;
         }
@@ -571,7 +620,7 @@ pub fn detect_conflicts(
     }
 
     // Exterior placement: 2+ mods overriding the same sector is one conflict.
-    for (key, mods) in sector_to_mods.iter() {
+    for (key, mods) in sector_to_mods.iter_in_order() {
         if mods.len() < 2 {
             continue;
         }
@@ -611,11 +660,9 @@ pub fn detect_conflicts(
     }
 
     // Per-mod exterior "All Edits" from its .zone files.
-    for (mod_file, zone_map) in &exterior_zones_by_mod {
-        let layers = per_mod_edits
-            .entry(mod_file.clone())
-            .or_insert_with(|| (BTreeMap::new(), BTreeMap::new()));
-        for (zx, zy, path) in zone_map.values() {
+    for (mod_file, zone_map) in exterior_zones_by_mod.iter_in_order() {
+        let layers = per_mod_edits.with_entry(mod_file, || (BTreeMap::new(), BTreeMap::new()));
+        for (zx, zy, path) in zone_map.values_in_order() {
             layers.0.insert(
                 format!("{},{}", zx, zy),
                 json!({
@@ -628,16 +675,27 @@ pub fn detect_conflicts(
     }
 
     // Sorted per-mod edits output; drop mods with no mappable zones.
+    // Top-to-bottom, left-to-right (zone-diff.js sorts zy then zx numerically;
+    // a string-keyed map would order "10,2" before "9,1").
+    let to_arr = |m: &BTreeMap<String, Value>| -> Vec<Value> {
+        let mut values: Vec<Value> = m.values().cloned().collect();
+        values.sort_by(|a, b| {
+            let num = |v: &Value, key: &str| v.get(key).and_then(|n| n.as_i64()).unwrap_or(0);
+            num(a, "zy")
+                .cmp(&num(b, "zy"))
+                .then_with(|| num(a, "zx").cmp(&num(b, "zx")))
+        });
+        values
+    };
     let mut per_mod_edits_out = Map::new();
-    for (mod_file, (ext, int)) in per_mod_edits {
-        let to_arr = |m: &BTreeMap<String, Value>| -> Vec<Value> { m.values().cloned().collect() };
-        let exterior = to_arr(&ext);
-        let interior = to_arr(&int);
+    for (mod_file, (ext, int)) in per_mod_edits.iter_in_order() {
+        let exterior = to_arr(ext);
+        let interior = to_arr(int);
         if exterior.is_empty() && interior.is_empty() {
             continue;
         }
         per_mod_edits_out.insert(
-            mod_file,
+            mod_file.clone(),
             json!({
                 "exterior": exterior,
                 "interior": interior,
@@ -773,12 +831,12 @@ fn friendly(kind: &str) -> String {
 
 fn label_of(obj: &(String, BTreeMap<String, String>)) -> String {
     let props = &obj.1;
-    props
-        .get("name")
-        .or_else(|| props.get("exterior layout name"))
-        .or_else(|| props.get("interior layout name"))
+    // JS uses `a || b || c`, so an empty property falls through to the next one.
+    ["name", "exterior layout name", "interior layout name"]
+        .iter()
+        .filter_map(|key| props.get(*key))
+        .find(|value| !value.is_empty())
         .cloned()
-        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| friendly(&obj.0))
 }
 

@@ -12,6 +12,7 @@ use tauri::command;
 
 const KENSHI_APP_ID: &str = "233860";
 
+#[cfg(not(windows))]
 fn home_dir() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -28,8 +29,11 @@ fn is_kenshi_folder(path: &Path) -> bool {
 
 #[cfg(windows)]
 fn reg_query(key: &str, value: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let output = Command::new("reg")
         .args(["query", key, "/v", value])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
     if !output.status.success() {
@@ -50,43 +54,89 @@ fn reg_query(_key: &str, _value: &str) -> Option<String> {
     None
 }
 
+enum VdfToken {
+    Value(String),
+    Open,
+    Close,
+}
+
+/// Split VDF text into quoted values and braces. Steam writes block braces on
+/// their own lines, so line-oriented matching misses every nested block.
+fn tokenize_vdf(text: &str) -> Vec<VdfToken> {
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                let start = i;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+                tokens.push(VdfToken::Value(text[start..i].to_string()));
+                i += 1;
+            }
+            b'{' => {
+                tokens.push(VdfToken::Open);
+                i += 1;
+            }
+            b'}' => {
+                tokens.push(VdfToken::Close);
+                i += 1;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    tokens
+}
+
 fn parse_library_folders(vdf: &Path) -> Vec<PathBuf> {
     let text = match fs::read_to_string(vdf) {
         Ok(t) => t,
         Err(_) => return Vec::new(),
     };
+    let tokens = tokenize_vdf(&text);
     let mut libs = Vec::new();
-    // VDF is nested quotes: find every "path" "<value>" pair inside numbered blocks.
-    // A simple line scanner is enough for libraryfolders.vdf layout.
-    let mut in_block = false;
-    let mut depth = 0i32;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.ends_with('{') && trimmed.starts_with('"') {
-            // numbered block like "0" {  — only top-level library blocks
-            if depth == 0 {
-                in_block = true;
+    // Parallel to the open-block stack: true for the numbered "0"/"1"/... blocks.
+    let mut numeric_block: Vec<bool> = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        match &tokens[i] {
+            VdfToken::Open => {
+                numeric_block.push(false);
+                i += 1;
             }
-            depth += 1;
-            continue;
-        }
-        if trimmed == "}" {
-            depth -= 1;
-            if depth == 0 {
-                in_block = false;
+            VdfToken::Close => {
+                numeric_block.pop();
+                i += 1;
             }
-            continue;
-        }
-        if in_block && depth == 1 && trimmed.starts_with("\"path\"") {
-            // find the opening quote of the value (after `"path"` itself)
-            if let Some(rel) = trimmed[6..].find('"') {
-                let start = 6 + rel;
-                if let Some(end) = trimmed[start + 1..].find('"') {
-                    let raw = &trimmed[start + 1..start + 1 + end];
-                    let path = raw.replace("\\\\", "\\");
-                    libs.push(PathBuf::from(path));
+            VdfToken::Value(name) => match tokens.get(i + 1) {
+                // `"name" {` — nested block. Library ids are pure numbers.
+                Some(VdfToken::Open) => {
+                    numeric_block
+                        .push(!name.is_empty() && name.chars().all(|c| c.is_ascii_digit()));
+                    i += 2;
                 }
-            }
+                // `"path" "<value>"` inside a numbered library block.
+                Some(VdfToken::Value(value))
+                    if name == "path" && numeric_block.last() == Some(&true) =>
+                {
+                    let raw = if cfg!(windows) {
+                        value.replace("\\\\", "\\")
+                    } else {
+                        value.replace("\\\\", "/")
+                    };
+                    libs.push(PathBuf::from(raw));
+                    i += 2;
+                }
+                _ => i += 1,
+            },
         }
     }
     libs

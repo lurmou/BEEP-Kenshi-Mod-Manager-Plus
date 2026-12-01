@@ -4,15 +4,26 @@
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::command;
 use tauri::Emitter;
 use tauri::Manager;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 const GITHUB_REPO: &str = "lurmou/BEEP-Kenshi-Mod-Manager-Plus";
 const USER_AGENT: &str = "beep-kenshi-mod-manager-plus";
 // Static manifests are tried before GitHub. Add URLs here to self-host updates.
 const CUSTOM_SOURCES: &[&str] = &[];
+
+/// Last result returned by `check_for_update`: (downloadUrl, fromCustomSource).
+/// Used to decide whether a download URL came from a source we control, which
+/// mirrors `lastResolved` in updater.js.
+static LAST_RESOLVED: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -22,13 +33,29 @@ fn read_proxy(app: &tauri::AppHandle) -> Option<String> {
     let path = app.path().app_data_dir().ok()?.join("config.json");
     let text = std::fs::read_to_string(path).ok()?;
     let config: Value = serde_json::from_str(&text).ok()?;
-    let proxy = config.get("proxy")?.as_str()?.trim().to_string();
+    let proxy = config.get("proxyUrl")?.as_str()?.trim().to_string();
     if proxy.is_empty() { None } else { Some(proxy) }
 }
 
 fn build_client(app: &tauri::AppHandle, timeout: Duration) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .timeout(timeout)
+        .user_agent(USER_AGENT)
+        .redirect(reqwest::redirect::Policy::limited(4));
+    if let Some(proxy) = read_proxy(app) {
+        let url = reqwest::Proxy::all(&proxy).map_err(|e| e.to_string())?;
+        builder = builder.proxy(url);
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
+/// Download client: no overall deadline (a slow link must still finish), but a
+/// stalled socket is aborted after 120 s — the same intent as the socket
+/// timeout in updater.js, unlike reqwest's total-request `timeout`.
+fn build_download_client(app: &tauri::AppHandle) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(120))
         .user_agent(USER_AGENT)
         .redirect(reqwest::redirect::Policy::limited(4));
     if let Some(proxy) = read_proxy(app) {
@@ -139,30 +166,43 @@ async fn check_github(app: &tauri::AppHandle) -> Option<Value> {
     }))
 }
 
+fn remember_resolved(info: &Value) {
+    let url = info
+        .get("downloadUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let custom = info.get("source").and_then(|v| v.as_str()) == Some("custom");
+    if let Ok(mut slot) = LAST_RESOLVED.lock() {
+        *slot = Some((url, custom));
+    }
+}
+
 /// Look for a newer version. Custom manifests win; GitHub is the fallback.
 #[command]
 pub async fn check_for_update(app: tauri::AppHandle) -> Value {
     for url in CUSTOM_SOURCES {
         if let Some(result) = check_custom_source(&app, url).await {
+            remember_resolved(&result);
             return result;
         }
     }
     match check_github(&app).await {
-        Some(result) => result,
+        Some(result) => {
+            remember_resolved(&result);
+            result
+        }
         None => Value::Null,
     }
 }
 
-/// Zip asset names must indicate a Windows build unless they came from our own
-/// manifest (mirrors updater.js trust rule).
-fn is_trusted_asset(app: &tauri::AppHandle, download_url: &str) -> bool {
-    if CUSTOM_SOURCES.is_empty() {
-        return false;
+/// Zip asset names must indicate a Windows build unless the URL came from a
+/// manifest we control (mirrors the trust rule in updater.js).
+fn is_trusted_asset(download_url: &str) -> bool {
+    match LAST_RESOLVED.lock() {
+        Ok(slot) => matches!(slot.as_ref(), Some((url, true)) if url == download_url),
+        Err(_) => false,
     }
-    // Re-check each custom source for a matching downloadUrl.
-    // Kept simple: if any manifest lists this exact URL, trust it.
-    let _ = app;
-    CUSTOM_SOURCES.iter().any(|_| false) || download_url.contains("version.json")
 }
 
 /// Download the update zip and hand the swap to a detached helper script.
@@ -187,7 +227,7 @@ pub async fn download_update(
     if !file_name.ends_with(".zip") {
         return json!({ "success": false, "error": "The update asset is not a .zip archive." });
     }
-    if !file_name.contains("win") && !is_trusted_asset(&app, &download_url) {
+    if !file_name.contains("win") && !is_trusted_asset(&download_url) {
         return json!({ "success": false, "error": "Refusing to install a non-Windows build. Download the update manually." });
     }
 
@@ -206,7 +246,7 @@ pub async fn download_update(
     let staging_dir = tmp_dir.join("staging");
 
     // Download with progress events.
-    let client = match build_client(&app, Duration::from_secs(120)) {
+    let client = match build_download_client(&app) {
         Ok(c) => c,
         Err(e) => return json!({ "success": false, "error": e }),
     };
@@ -246,19 +286,21 @@ pub async fn download_update(
     let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
 
     // Extract with PowerShell Expand-Archive (same as the Electron build).
-    let extract = tokio::process::Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &format!(
-                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-                zip_path.to_string_lossy().replace('\'', "''"),
-                staging_dir.to_string_lossy().replace('\'', "''"),
-            ),
-        ])
-        .output()
-        .await;
+    let mut extract_cmd = tokio::process::Command::new("powershell.exe");
+    extract_cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        &format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            zip_path.to_string_lossy().replace('\'', "''"),
+            staging_dir.to_string_lossy().replace('\'', "''"),
+        ),
+    ]);
+    // A GUI-subsystem process would otherwise pop a console window.
+    #[cfg(windows)]
+    extract_cmd.creation_flags(CREATE_NO_WINDOW);
+    let extract = extract_cmd.output().await;
     match extract {
         Ok(out) if out.status.success() => {}
         Ok(out) => {
@@ -288,16 +330,26 @@ pub async fn download_update(
 
     let exe_path = app_path.join(&exe_name);
     let pid = std::process::id();
-    let spawn = std::process::Command::new("cmd.exe")
+    let mut helper_cmd = std::process::Command::new("cmd.exe");
+    helper_cmd
         .args(["/c", &helper_path.to_string_lossy()])
         .env("BEEP_PID", pid.to_string())
         .env("BEEP_SRC", &source_dir)
         .env("BEEP_DST", &app_path)
-        .env("BEEP_EXE", &exe_path)
-        .spawn();
-    if spawn.is_err() {
+        .env("BEEP_EXE", &exe_path);
+    #[cfg(windows)]
+    helper_cmd.creation_flags(CREATE_NO_WINDOW);
+    if helper_cmd.spawn().is_err() {
         return json!({ "success": false, "error": "Failed to start the update helper." });
     }
+
+    // The helper waits for this PID to exit before swapping the .exe, so quit
+    // shortly after the result reaches the renderer (main.js does the same).
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        handle.exit(0);
+    });
 
     json!({ "success": true, "willRestart": true })
 }
