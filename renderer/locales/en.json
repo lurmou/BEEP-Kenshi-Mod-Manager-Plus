@@ -232,6 +232,7 @@
   "status.healthAutoFixedPartial": "Fixed what it can; {remaining} issues still need attention.",
   "status.conflictOrderAdjusted": "Moved {name} relative to {other}. Check conflicts again to refresh the winners.",
   "status.conflictModDisabled": "Disabled {name}.",
+  "status.conflictsOptimized": "Load order optimized: fully overridden mods {before} → {after}. Check conflicts again to confirm.",
 
   "modal.cancel": "Cancel",
   "modal.ok": "OK",
@@ -281,6 +282,10 @@
   "conflicts.deadTooltip": "This mod never wins any of its {count} conflict entries in the current order, so it has no effect. Click to review.",
   "conflicts.partialTooltip": "{count} overlapping entries ({wins} won). Usually nothing to fix; click for details.",
   "conflicts.selectedDeadBanner": "This mod is fully overridden in the current order ({count} conflict entries, none won). It has no effect.",
+  "conflicts.optimize": "Auto-optimize order",
+  "conflicts.optimizeTip": "Move mods with more overlaps later inside their category, then preview the projected result. Categories and enabled mods stay unchanged.",
+  "conflicts.optimizeNoGain": "The current order already performs as well as this heuristic; nothing to change.",
+  "conflicts.optimizeConfirm": "Move {moved} slots? Fully overridden mods: {before} → {after}. Categories and enabled mods stay the same; Ctrl+Z undoes it.",
 
   "zoneMap.title": "Zone Conflict Map",
   "zoneMap.titleEdits": "All Map Edits",

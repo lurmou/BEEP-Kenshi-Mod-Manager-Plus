@@ -221,6 +221,7 @@
   "status.healthAutoFixedPartial": "已处理可自动修复的部分；仍有 {remaining} 个问题需要处理。",
   "status.conflictOrderAdjusted": "已调整 {name} 与 {other} 的相对顺序；重新检查冲突可刷新胜者。",
   "status.conflictModDisabled": "已禁用 {name}。",
+  "status.conflictsOptimized": "已优化加载顺序：完全被覆盖的模组 {before} → {after}。请重新检查冲突确认结果。",
 
   "modal.cancel": "取消",
   "modal.ok": "确定",
@@ -270,6 +271,10 @@
   "conflicts.deadTooltip": "当前顺序下此模组在 {count} 条冲突中都没有胜出，实际不生效。点击查看处理方式。",
   "conflicts.partialTooltip": "与其它模组重叠 {count} 条（其中胜出 {wins} 条），通常无需处理；点击查看详情。",
   "conflicts.selectedDeadBanner": "当前顺序下此模组被完全覆盖（{count} 条冲突均未胜出），实际不生效。",
+  "conflicts.optimize": "自动优化顺序",
+  "conflicts.optimizeTip": "把冲突较多的模组在各自分类内后移，并先展示预计结果。分类和启用状态保持不变。",
+  "conflicts.optimizeNoGain": "当前顺序已经不比这个方案差，无需调整。",
+  "conflicts.optimizeConfirm": "将调整 {moved} 个位置？完全被覆盖的模组：{before} → {after}。分类和启用状态不变，可用 Ctrl+Z 撤销。",
 
   "zoneMap.title": "区域冲突地图",
   "zoneMap.titleEdits": "全部地图改动",

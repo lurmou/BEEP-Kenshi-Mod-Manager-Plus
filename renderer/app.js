@@ -5708,6 +5708,177 @@ function deadConflictMods() {
     });
 }
 
+// ---- Conflict-aware load order heuristic -------------------------------
+// Overlaps cannot be removed by reordering; only the winner changes. The
+// heuristic loads mods with more contested entries later inside each category,
+// which gives them more wins and usually reduces the number of fully
+// overridden mods. Categories and enabled mods stay untouched.
+
+function uniqueConflictList() {
+  const seen = new Set();
+  const conflicts = [];
+  for (const list of Object.values(conflictData?.modConflicts || {})) {
+    for (const conflict of list) {
+      const key = `${conflict.type}|${conflict.name}|${conflict.key}|${(conflict.allMods || [])
+        .map((m) => m.filename)
+        .sort()
+        .join('|')}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      conflicts.push(conflict);
+    }
+  }
+  return conflicts;
+}
+
+function evaluateOrders(orders, conflicts = uniqueConflictList()) {
+  if (!conflictData) return { dead: 0, wins: 0, deadMods: [] };
+  const modMap = new Map();
+  for (const mod of mods) {
+    if (!mod.shadowed) modMap.set(mod.filename, mod);
+  }
+
+  const sortedCats = [...categories].sort((a, b) => a.order - b.order);
+  sortedCats.push({ id: UNCATEGORIZED });
+  const pos = new Map();
+  let index = 0;
+  for (const cat of sortedCats) {
+    for (const filename of orders[cat.id] || []) {
+      const mod = modMap.get(filename);
+      if (!mod || !isActiveSlot(mod) || pos.has(filename)) continue;
+      pos.set(filename, index++);
+    }
+  }
+
+  const wins = new Map();
+  for (const conflict of conflicts) {
+    let winner = null;
+    let best = -1;
+    for (const entry of conflict.allMods || []) {
+      const position = pos.get(entry.filename);
+      if (position != null && position > best) {
+        best = position;
+        winner = entry.filename;
+      }
+    }
+    if (winner) wins.set(winner, (wins.get(winner) || 0) + 1);
+  }
+
+  const deadMods = [];
+  for (const filename of Object.keys(conflictData.modConflicts || {})) {
+    const mod = modMap.get(filename);
+    if (!mod || !isActiveSlot(mod)) continue;
+    if ((wins.get(filename) || 0) === 0) deadMods.push(filename);
+  }
+  let totalWins = 0;
+  for (const count of wins.values()) totalWins += count;
+  return { dead: deadMods.length, wins: totalWins, deadMods };
+}
+
+function cloneOrders(orders) {
+  const copy = {};
+  for (const [catId, list] of Object.entries(orders)) copy[catId] = [...list];
+  return copy;
+}
+
+function moveWithinCategory(orders, catId, filename, anchor) {
+  const list = orders[catId];
+  if (!list || !list.includes(filename)) return null;
+  if (anchor && !list.includes(anchor)) return null;
+  const next = cloneOrders(orders);
+  const target = next[catId];
+  const index = target.indexOf(filename);
+  if (index >= 0) target.splice(index, 1);
+  let insert = target.length;
+  if (anchor) {
+    const anchorIndex = target.indexOf(anchor);
+    if (anchorIndex >= 0) insert = anchorIndex + 1;
+  }
+  target.splice(insert, 0, filename);
+  return next;
+}
+
+// Greedy local search: for each fully overridden mod, try to place it right
+// after a same-category winner of one of its conflicts (or at the category end)
+// and keep any move that reduces the number of fully overridden mods.
+function optimizedConflictOrders() {
+  const conflicts = uniqueConflictList();
+  const before = evaluateOrders(modOrders, conflicts);
+  if (before.dead === 0) {
+    return { orders: cloneOrders(modOrders), before, after: before };
+  }
+
+  let best = cloneOrders(modOrders);
+  let bestEval = before;
+  const maxMoves = 40;
+  for (let move = 0; move < maxMoves; move += 1) {
+    let improved = false;
+    for (const filename of bestEval.deadMods) {
+      const mod = mods.find((m) => m.filename === filename && !m.shadowed);
+      if (!mod) continue;
+      const catId = mod.category;
+      const anchors = new Set([null]);
+      for (const conflict of conflictData.modConflicts[filename] || []) {
+        if (!conflict.winner || conflict.winner === filename) continue;
+        const winnerMod = mods.find((m) => m.filename === conflict.winner && !m.shadowed);
+        if (winnerMod && winnerMod.category === catId) anchors.add(conflict.winner);
+      }
+      for (const anchor of anchors) {
+        const candidate = moveWithinCategory(best, catId, filename, anchor);
+        if (!candidate) continue;
+        const score = evaluateOrders(candidate, conflicts);
+        if (score.dead < bestEval.dead) {
+          best = candidate;
+          bestEval = score;
+          improved = true;
+          break;
+        }
+      }
+      if (improved) break;
+    }
+    if (!improved) break;
+  }
+  return { orders: best, before, after: bestEval };
+}
+
+function countOrderChanges(current, proposed) {
+  let moved = 0;
+  for (const [catId, list] of Object.entries(proposed)) {
+    const before = current[catId] || [];
+    list.forEach((filename, index) => {
+      if (before[index] !== filename) moved += 1;
+    });
+  }
+  return moved;
+}
+
+async function optimizeConflicts() {
+  if (!conflictData) return;
+  const { orders, before, after } = optimizedConflictOrders();
+  if (after.dead >= before.dead) {
+    setStatus(t('conflicts.optimizeNoGain'), 'error');
+    return;
+  }
+  const moved = countOrderChanges(modOrders, orders);
+  const confirmed = await showConfirmModal(t('conflicts.optimizeConfirm', {
+    moved,
+    before: before.dead,
+    after: after.dead,
+  }), false);
+  if (!confirmed) return;
+
+  pushUndo();
+  modOrders = orders;
+  conflictsStale = true;
+  persistConfig();
+  renderColumns();
+  renderConflictsTab();
+  setStatus(t('status.conflictsOptimized', {
+    before: before.dead,
+    after: after.dead,
+  }), 'success');
+}
+
 function renderConflictsTab() {
   const placeholder = document.getElementById('conflicts-placeholder');
   const content = document.getElementById('conflicts-content');
@@ -5757,6 +5928,13 @@ function renderConflictsTab() {
     hint.className = 'conflict-solution-hint';
     hint.textContent = t('conflicts.overviewHint');
     content.appendChild(hint);
+
+    const optimize = document.createElement('button');
+    optimize.className = 'btn btn-small conflict-optimize-btn';
+    optimize.textContent = t('conflicts.optimize');
+    optimize.title = t('conflicts.optimizeTip');
+    optimize.addEventListener('click', optimizeConflicts);
+    content.appendChild(optimize);
 
     const selectRow = (file) => {
       const mod = mods.find((m) => m.filename === file && !m.shadowed)
@@ -5862,6 +6040,13 @@ function renderConflictsTab() {
   hint.className = 'conflict-solution-hint';
   hint.textContent = t('conflicts.solutionHint');
   content.appendChild(hint);
+
+  const optimize = document.createElement('button');
+  optimize.className = 'btn btn-small conflict-optimize-btn';
+  optimize.textContent = t('conflicts.optimize');
+  optimize.title = t('conflicts.optimizeTip');
+  optimize.addEventListener('click', optimizeConflicts);
+  content.appendChild(optimize);
 
   const selectedSeverity = modConflictSeverity(selectedMod.filename);
   if (selectedSeverity.dead) {
