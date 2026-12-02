@@ -286,6 +286,11 @@
   "conflicts.optimizeTip": "Move mods with more overlaps later inside their category, then preview the projected result. Categories and enabled mods stay unchanged.",
   "conflicts.optimizeNoGain": "The current order already performs as well as this heuristic; nothing to change.",
   "conflicts.optimizeConfirm": "Move {moved} slots? Fully overridden mods: {before} → {after}. Categories and enabled mods stay the same; Ctrl+Z undoes it.",
+  "conflicts.backToOverview": "← All conflicts",
+  "conflicts.viewModPage": "Mod page",
+  "conflicts.viewDetails": "Details",
+  "conflicts.loadOrder": "Load order #{n}",
+  "conflicts.noDescription": "No description in the .mod file. Open the mod page for more.",
 
   "zoneMap.title": "Zone Conflict Map",
   "zoneMap.titleEdits": "All Map Edits",

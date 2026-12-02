@@ -275,6 +275,11 @@
   "conflicts.optimizeTip": "把冲突较多的模组在各自分类内后移，并先展示预计结果。分类和启用状态保持不变。",
   "conflicts.optimizeNoGain": "当前顺序已经不比这个方案差，无需调整。",
   "conflicts.optimizeConfirm": "将调整 {moved} 个位置？完全被覆盖的模组：{before} → {after}。分类和启用状态不变，可用 Ctrl+Z 撤销。",
+  "conflicts.backToOverview": "← 全部冲突",
+  "conflicts.viewModPage": "模组页面",
+  "conflicts.viewDetails": "详情",
+  "conflicts.loadOrder": "加载顺序 #{n}",
+  "conflicts.noDescription": ".mod 文件没有描述，可打开模组页面查看更多。",
 
   "zoneMap.title": "区域冲突地图",
   "zoneMap.titleEdits": "全部地图改动",

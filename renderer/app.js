@@ -2832,6 +2832,7 @@ function createModCard(mod, catColor, globalOrder) {
     selectedMod = mod;
     lastClickedMod = mod;
     renderColumns();
+    if (tabConflicts.classList.contains('active')) renderConflictsTab();
   });
 
   // Right-click to assign category (bulk if multi-selected)
@@ -5879,6 +5880,59 @@ async function optimizeConflicts() {
   }), 'success');
 }
 
+function openModPage(mod) {
+  if (!mod || !mod.url) return;
+  modpageView.src = mod.url;
+  switchTab(tabModpage);
+}
+
+// Compact in-place mod summary so a conflict decision does not require
+// switching tabs and losing the conflict context.
+function buildConflictModInfo(mod, options = {}) {
+  const box = document.createElement('div');
+  box.className = 'conflict-mod-info' + (options.compact ? ' compact' : '');
+  if (!mod) return box;
+
+  const head = document.createElement('div');
+  head.className = 'conflict-mod-info-head';
+  head.textContent = mod.displayName;
+
+  const meta = document.createElement('div');
+  meta.className = 'conflict-mod-info-meta';
+  const author = mod.author || t('detail.unknown');
+  const source = mod.source === 'steam' ? t('detail.sourceStream') : t('detail.sourceLocal');
+  const category = categories.find((c) => c.id === mod.category);
+  const categoryName = category ? categoryLabel(category) : t('category.uncategorized');
+  const parts = [author, source, categoryName];
+  if (options.position) parts.push(t('conflicts.loadOrder', { n: options.position }));
+  meta.textContent = parts.join(' · ');
+
+  const desc = document.createElement('div');
+  desc.className = 'conflict-mod-info-desc';
+  desc.textContent = (mod.description || '').trim() || t('conflicts.noDescription');
+
+  const actions = document.createElement('div');
+  actions.className = 'conflict-mod-info-actions';
+  if (mod.url) {
+    const page = document.createElement('button');
+    page.className = 'btn btn-small';
+    page.textContent = t('conflicts.viewModPage');
+    page.addEventListener('click', () => openModPage(mod));
+    actions.appendChild(page);
+  }
+  if (!options.compact) {
+    const details = document.createElement('button');
+    details.className = 'btn btn-small';
+    details.textContent = t('conflicts.viewDetails');
+    details.addEventListener('click', () => switchTab(tabDetails));
+    actions.appendChild(details);
+  }
+
+  box.append(head, meta, desc);
+  if (actions.childElementCount > 0) box.appendChild(actions);
+  return box;
+}
+
 function renderConflictsTab() {
   const placeholder = document.getElementById('conflicts-placeholder');
   const content = document.getElementById('conflicts-content');
@@ -6005,6 +6059,26 @@ function renderConflictsTab() {
   }
 
   placeholder.classList.add('hidden');
+
+  const loadOrder = computeLoadOrder();
+  const loadPos = new Map(loadOrder.map((filename, index) => [filename, index + 1]));
+
+  const backRow = document.createElement('div');
+  backRow.className = 'conflict-back-row';
+  const backButton = document.createElement('button');
+  backButton.className = 'btn btn-small';
+  backButton.textContent = t('conflicts.backToOverview');
+  backButton.addEventListener('click', () => {
+    selectedMod = null;
+    selectedMods.clear();
+    renderColumns();
+    renderConflictsTab();
+  });
+  backRow.appendChild(backButton);
+  content.appendChild(backRow);
+  content.appendChild(buildConflictModInfo(selectedMod, {
+    position: loadPos.get(selectedMod.filename),
+  }));
 
   const modConflicts = conflictData.modConflicts[selectedMod.filename];
 
@@ -6155,6 +6229,15 @@ function renderConflictsTab() {
     // Body (hidden by default)
     const body = document.createElement('div');
     body.className = 'conflict-dropdown-body hidden';
+
+    const otherModData = mods.find((m) => m.filename === otherMod && !m.shadowed)
+      || mods.find((m) => m.filename === otherMod);
+    if (otherModData) {
+      body.appendChild(buildConflictModInfo(otherModData, {
+        compact: true,
+        position: loadPos.get(otherModData.filename),
+      }));
+    }
 
     // Green section — this mod wins
     if (greenConflicts.length > 0) {

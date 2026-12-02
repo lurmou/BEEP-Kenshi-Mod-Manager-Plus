@@ -2147,6 +2147,69 @@ body.kenshi-theme .drag-ghost-more {
   margin-bottom: 10px;
 }
 
+.conflict-back-row {
+  margin-bottom: 8px;
+}
+
+.conflict-mod-info {
+  border: 1px solid #2f2f38;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #1b1b20;
+  margin-bottom: 10px;
+}
+
+.conflict-mod-info.compact {
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed #2f2f38;
+  border-radius: 0;
+  padding: 4px 0 8px;
+  margin-bottom: 6px;
+}
+
+.conflict-mod-info-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e6e6ec;
+}
+
+.conflict-mod-info-meta {
+  font-size: 11px;
+  color: #8a8a94;
+  margin-top: 2px;
+}
+
+.conflict-mod-info-desc {
+  font-size: 11px;
+  color: #b8b8c2;
+  line-height: 1.55;
+  margin-top: 6px;
+  white-space: pre-wrap;
+  max-height: 110px;
+  overflow-y: auto;
+}
+
+.conflict-mod-info-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+body.kenshi-theme .conflict-mod-info {
+  background: #3a3026;
+  border-color: #6a5a45;
+}
+
+body.kenshi-theme .conflict-mod-info-head {
+  color: #f0e2cc;
+}
+
+body.kenshi-theme .conflict-mod-info-desc {
+  color: #d0c0a8;
+}
+
 .conflict-stale-banner {
   display: flex;
   align-items: center;
