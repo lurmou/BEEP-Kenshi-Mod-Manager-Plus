@@ -231,7 +231,39 @@ async function showMainScreen() {
   setupScreen.classList.add('hidden');
   mainScreen.classList.remove('hidden');
   await loadMods();
+  await finishPendingDuplicateSwitch();
   maybeShowFirstRunHint();
+}
+
+// A duplicate switch that needed elevation is completed on the next start,
+// when the relaunched process holds the symlink privilege.
+async function finishPendingDuplicateSwitch() {
+  const pending = config.pendingDuplicateSwitch;
+  if (!pending || !pending.gamePath || !pending.filename || !pending.filePath) return;
+  try {
+    const result = await window.api.setDuplicatePrimary(pending);
+    if (result.ok) {
+      delete config.pendingDuplicateSwitch;
+      await persistConfig();
+      await loadMods();
+      setStatus(t('status.duplicateSwitched', {
+        name: pending.filename.replace(/\.mod$/i, ''),
+      }), 'success');
+    } else if (result.needsAdmin) {
+      setStatus(t('status.duplicateNeedsAdmin'), 'error');
+    } else {
+      const key = pending.filename.toLowerCase();
+      if (pending.previousPrimary === undefined) delete duplicatePrimary[key];
+      else duplicatePrimary[key] = pending.previousPrimary;
+      delete config.pendingDuplicateSwitch;
+      await persistConfig();
+      setStatus(result.localCopy
+        ? t('status.duplicateLocalCopy')
+        : t('status.duplicateSwitchError', { error: result.error || '' }), 'error');
+    }
+  } catch (err) {
+    setStatus(t('status.duplicateSwitchError', { error: err.message }), 'error');
+  }
 }
 
 async function loadMods() {
@@ -2706,6 +2738,7 @@ function createModCard(mod, catColor, globalOrder) {
     const badge = document.createElement('span');
     badge.className = 'conflict-count-badge';
     badge.textContent = count;
+    badge.title = t('conflicts.countTooltip', { count });
     cardItems.push(badge);
   }
   if (linkBadge) cardItems.push(linkBadge);
@@ -2730,10 +2763,13 @@ function createModCard(mod, catColor, globalOrder) {
       const relationship = getConflictRelationship(selectedMod.filename, mod.filename, selConflicts);
       if (relationship === 'overwriting') {
         card.classList.add('conflict-highlight-green');
+        card.title = t('conflicts.relationshipSelectedWins');
       } else if (relationship === 'overwritten') {
         card.classList.add('conflict-highlight-red');
+        card.title = t('conflicts.relationshipThisWins');
       } else if (relationship === 'dead') {
         card.classList.add('conflict-highlight-yellow');
+        card.title = t('conflicts.relationshipDead');
       }
     }
   }
@@ -2761,7 +2797,7 @@ function createModCard(mod, catColor, globalOrder) {
 
       if (problems.length > 0) {
         card.classList.add('dep-highlight-red');
-        card.title = problems.join('\n');
+        card.title = [card.title, problems.join('\n')].filter(Boolean).join('\n');
       }
     }
   }
@@ -2928,8 +2964,16 @@ function createModCard(mod, catColor, globalOrder) {
 // folder with that name cannot be overridden — the command reports localCopy.
 async function useDuplicateCopy(mod) {
   if (!mod.shadowed) return;
-  duplicatePrimary[mod.filename.toLowerCase()] = mod.filePath;
-  persistConfig();
+  const key = mod.filename.toLowerCase();
+  const previousChoice = duplicatePrimary[key];
+  const restoreChoice = () => {
+    if (previousChoice === undefined) delete duplicatePrimary[key];
+    else duplicatePrimary[key] = previousChoice;
+  };
+
+  // Optimistic until the link exists; reverted on failure so the UI never
+  // claims a copy is loaded when the link still points elsewhere.
+  duplicatePrimary[key] = mod.filePath;
   try {
     const result = await window.api.setDuplicatePrimary({
       gamePath: config.gamePath,
@@ -2937,20 +2981,38 @@ async function useDuplicateCopy(mod) {
       filePath: mod.filePath,
     });
     if (result.needsAdmin) {
-      setStatus(t('status.linksNeedAdmin'), 'error');
-      const restart = confirm(t('confirm.adminRelaunch'));
-      if (restart) window.api.relaunchAsAdmin();
+      const restart = confirm(t('status.duplicateNeedsAdmin') + '\n\n' + t('confirm.adminRelaunch'));
+      if (restart) {
+        // Finish the switch automatically after the elevated restart.
+        config.pendingDuplicateSwitch = {
+          gamePath: config.gamePath,
+          filename: mod.filename,
+          filePath: mod.filePath,
+          previousPrimary: previousChoice,
+        };
+        await persistConfig();
+        window.api.relaunchAsAdmin();
+      } else {
+        restoreChoice();
+        await persistConfig();
+        setStatus(t('status.duplicateSwitchCancelled'), 'error');
+      }
       return;
     }
     if (!result.ok) {
+      restoreChoice();
+      await persistConfig();
       setStatus(result.localCopy
         ? t('status.duplicateLocalCopy')
         : t('status.duplicateSwitchError', { error: result.error || '' }), 'error');
       return;
     }
+    await persistConfig();
     await loadMods();
     setStatus(t('status.duplicateSwitched', { name: mod.displayName }), 'success');
   } catch (err) {
+    restoreChoice();
+    await persistConfig();
     setStatus(t('status.duplicateSwitchError', { error: err.message }), 'error');
   }
 }

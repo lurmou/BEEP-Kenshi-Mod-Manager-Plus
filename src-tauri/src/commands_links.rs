@@ -37,6 +37,21 @@ fn create_dir_link(target: &Path, link: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Windows reports a missing symlink privilege as 1314 (ERROR_PRIVILEGE_NOT_HELD),
+/// which std does not classify as PermissionDenied. Access denied is 5.
+fn needs_admin(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        error.kind() == std::io::ErrorKind::PermissionDenied
+            || matches!(error.raw_os_error(), Some(5) | Some(1314))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
+}
+
 #[command]
 pub fn check_mod_links(game_path: String, steam_mods: Vec<Value>) -> Value {
     let mods_dir = Path::new(&game_path).join("Mods");
@@ -96,8 +111,7 @@ pub fn create_mod_links(game_path: String, mods: Vec<Value>) -> Value {
         match result {
             Ok(_) => created.push(filename.to_string()),
             Err(e) => {
-                #[cfg(windows)]
-                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                if needs_admin(&e) {
                     return json!({
                         "created": created, "skipped": skipped, "errors": errors,
                         "needsAdmin": true
@@ -166,8 +180,7 @@ pub fn set_duplicate_primary(game_path: String, filename: String, file_path: Str
         }
         previous_target = fs::read_link(&link).ok();
         if let Err(e) = remove_link(&link) {
-            #[cfg(windows)]
-            if e.kind() == std::io::ErrorKind::PermissionDenied {
+            if needs_admin(&e) {
                 return json!({ "ok": false, "needsAdmin": true, "error": e.to_string() });
             }
             return json!({ "ok": false, "error": e.to_string() });
@@ -186,8 +199,7 @@ pub fn set_duplicate_primary(game_path: String, filename: String, file_path: Str
             if let Some(previous) = previous_target {
                 let _ = create_dir_link(&previous, &link);
             }
-            #[cfg(windows)]
-            if e.kind() == std::io::ErrorKind::PermissionDenied {
+            if needs_admin(&e) {
                 return json!({ "ok": false, "needsAdmin": true, "error": e.to_string() });
             }
             json!({ "ok": false, "error": e.to_string() })
