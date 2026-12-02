@@ -906,13 +906,20 @@ async function runConflictCheck() {
     }
     conflictsStale = false;
     const conflictModCount = Object.keys(conflictData.modConflicts).length;
+    const fullyOverridden = deadConflictMods().length;
+    renderColumns(); // re-render conflict highlights
+    if (tabConflicts.classList.contains('active')) renderConflictsTab();
+    // renderColumns() updates the status bar, so set the summary afterwards.
     if (conflictData.totalConflicts > 0) {
-      setStatus(t('status.conflictsFound', { conflicts: conflictData.totalConflicts, mods: conflictModCount }), 'error');
+      // Overlaps are informational: do not present them as errors.
+      setStatus(t('status.conflictsFound', {
+        conflicts: conflictData.totalConflicts,
+        mods: conflictModCount,
+        dead: fullyOverridden,
+      }));
     } else {
       setStatus(t('status.noConflicts'), 'success');
     }
-    renderColumns(); // re-render to show conflict indicators
-    if (tabConflicts.classList.contains('active')) renderConflictsTab();
   } catch (err) {
     setStatus(t('status.conflictError', { error: err.message }), 'error');
   } finally {
@@ -921,6 +928,7 @@ async function runConflictCheck() {
     delete generateConflictsBtn.dataset.scanning;
     generateConflictsBtn.textContent = t('toolbar.checkConflicts');
     hideScanProgress();
+    clearBusy();
   }
 }
 
@@ -2731,33 +2739,9 @@ function createModCard(mod, catColor, globalOrder) {
   const cardItems = [handle, cbWrap, name];
   if (duplicateBadge) cardItems.push(duplicateBadge);
   if (updateBadge) cardItems.push(updateBadge);
-  if (conflictData && conflictData.modConflicts[mod.filename]) {
-    const count = conflictData.modConflicts[mod.filename].length;
-    const badge = document.createElement('span');
-    badge.className = 'conflict-count-badge';
-    badge.textContent = count;
-    badge.title = t('conflicts.countTooltip', { count });
-    badge.setAttribute('role', 'button');
-    badge.setAttribute('aria-label', t('conflicts.countTooltip', { count }));
-    badge.tabIndex = 0;
-    const openConflicts = (e) => {
-      e.stopPropagation();
-      selectedMod = mod;
-      selectedMods = new Set([mod.filename]);
-      lastClickedMod = mod;
-      renderColumns();
-      switchTab(tabConflicts);
-      renderConflictsTab();
-    };
-    badge.addEventListener('click', openConflicts);
-    badge.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        openConflicts(e);
-      }
-    });
-    cardItems.push(badge);
-  }
+  // Conflict markers stay out of the main list on purpose: an overlap is not an
+  // error, and a number on every card reads as one. The Conflicts tab is the
+  // place to review and resolve them.
   if (linkBadge) cardItems.push(linkBadge);
 
   // Note marker — hovering shows the note itself
@@ -3350,6 +3334,7 @@ function computeHealth() {
       ? {
         total: conflictData.totalConflicts || 0,
         mods: Object.keys(conflictData.modConflicts || {}).length,
+        dead: deadConflictMods().length,
       }
       : null,
   };
@@ -3673,19 +3658,6 @@ function renderHealthModal() {
       t('health.openFolder'),
       () => window.api.showInFolder(mod.filePath).catch(() => {}),
     ));
-    summary.appendChild(row);
-  }
-
-  if (health.conflicts && health.conflicts.total > 0) {
-    const row = healthActionRow({
-      label: t('health.conflictDecision', { conflicts: health.conflicts.total, mods: health.conflicts.mods }),
-      detail: t('health.conflictDecisionDetail'),
-    });
-    row.querySelector('.health-inline-actions').appendChild(healthButton(t('health.viewConflicts'), () => {
-      closeHealthModal();
-      switchTab(tabConflicts);
-      renderConflictsTab();
-    }));
     summary.appendChild(row);
   }
 
@@ -5715,6 +5687,27 @@ function getConflictRelationship(selfFilename, otherFilename, selfConflicts) {
   return 'dead';
 }
 
+// A mod is "dead" when it never wins any of its conflict entries: another mod
+// later in the load order overrides all of them, so it has no effect.
+function modConflictSeverity(filename) {
+  const conflicts = conflictData?.modConflicts?.[filename] || [];
+  if (conflicts.length === 0) return { total: 0, wins: 0, dead: false };
+  let wins = 0;
+  for (const conflict of conflicts) {
+    if (conflict.winner === filename) wins += 1;
+  }
+  return { total: conflicts.length, wins, dead: wins === 0 };
+}
+
+function deadConflictMods() {
+  if (!conflictData) return [];
+  return Object.keys(conflictData.modConflicts || {})
+    .filter((filename) => {
+      const mod = mods.find((m) => m.filename === filename && !m.shadowed);
+      return mod && isActiveSlot(mod) && modConflictSeverity(filename).dead;
+    });
+}
+
 function renderConflictsTab() {
   const placeholder = document.getElementById('conflicts-placeholder');
   const content = document.getElementById('conflicts-content');
@@ -5742,12 +5735,16 @@ function renderConflictsTab() {
   }
 
   if (!selectedMod) {
-    // No mod selected yet: list every mod with conflicts, worst first, so the
-    // tab is useful without hunting for a card.
+    // No mod selected yet: separate mods that are fully overridden (no effect)
+    // from harmless overlaps, so the tab answers "what needs action?".
     const perMod = conflictData.modConflicts || {};
     const rows = Object.keys(perMod)
-      .map((file) => ({ file, count: perMod[file].length }))
-      .sort((a, b) => b.count - a.count);
+      .filter((file) => {
+        const mod = mods.find((m) => m.filename === file && !m.shadowed);
+        return mod && isActiveSlot(mod);
+      })
+      .map((file) => ({ file, ...modConflictSeverity(file) }))
+      .sort((a, b) => (Number(b.dead) - Number(a.dead)) || (b.total - a.total));
     if (rows.length === 0) {
       placeholder.textContent = t('conflicts.selectMod');
       placeholder.classList.remove('hidden');
@@ -5755,27 +5752,76 @@ function renderConflictsTab() {
     }
     placeholder.classList.add('hidden');
     title.textContent = t('conflicts.overviewTitle', { mods: rows.length });
-    for (const row of rows) {
-      const el = document.createElement('div');
-      el.className = 'conflict-overview-row';
-      const name = document.createElement('span');
-      name.className = 'conflict-dropdown-name';
-      name.textContent = row.file.replace(/\.mod$/i, '');
-      const count = document.createElement('span');
-      count.className = 'conflict-count-badge';
-      count.textContent = row.count;
-      el.append(name, count);
-      el.addEventListener('click', () => {
-        const mod = mods.find((m) => m.filename === row.file);
-        if (!mod) return;
-        selectedMods.clear();
-        selectedMods.add(mod.filename);
-        selectedMod = mod;
-        lastClickedMod = mod;
-        renderColumns();
-        renderConflictsTab();
-      });
-      content.appendChild(el);
+
+    const hint = document.createElement('div');
+    hint.className = 'conflict-solution-hint';
+    hint.textContent = t('conflicts.overviewHint');
+    content.appendChild(hint);
+
+    const selectRow = (file) => {
+      const mod = mods.find((m) => m.filename === file && !m.shadowed)
+        || mods.find((m) => m.filename === file);
+      if (!mod) return;
+      selectedMods.clear();
+      selectedMods.add(mod.filename);
+      selectedMod = mod;
+      lastClickedMod = mod;
+      renderColumns();
+      renderConflictsTab();
+    };
+
+    const addGroup = (headingText, groupRows, dead) => {
+      const heading = document.createElement('div');
+      heading.className = 'conflict-group-title' + (dead ? ' conflict-group-dead' : '');
+      heading.textContent = headingText;
+      content.appendChild(heading);
+      for (const row of groupRows) {
+        const el = document.createElement('div');
+        el.className = 'conflict-overview-row' + (dead ? ' conflict-overview-dead' : '');
+        const name = document.createElement('span');
+        name.className = 'conflict-dropdown-name';
+        name.textContent = row.file.replace(/\.mod$/i, '');
+        el.appendChild(name);
+        if (dead) {
+          const chip = document.createElement('span');
+          chip.className = 'conflict-dead-chip';
+          chip.textContent = t('conflicts.deadChip');
+          el.appendChild(chip);
+        }
+        const count = document.createElement('span');
+        count.className = 'conflict-count-badge' + (dead ? ' conflict-dead' : ' conflict-partial');
+        count.textContent = row.total;
+        el.appendChild(count);
+        el.addEventListener('click', () => selectRow(row.file));
+        if (dead) {
+          const disable = document.createElement('button');
+          disable.className = 'btn btn-small';
+          disable.textContent = t('conflicts.disableMod');
+          disable.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setModActive(row.file, false);
+            conflictsStale = true;
+            syncModCategories();
+            persistConfig();
+            renderColumns();
+            renderConflictsTab();
+            setStatus(t('status.conflictModDisabled', {
+              name: row.file.replace(/\.mod$/i, ''),
+            }), 'success');
+          });
+          el.appendChild(disable);
+        }
+        content.appendChild(el);
+      }
+    };
+
+    const deadRows = rows.filter((row) => row.dead);
+    const partialRows = rows.filter((row) => !row.dead);
+    if (deadRows.length > 0) {
+      addGroup(t('conflicts.needsAction', { count: deadRows.length }), deadRows, true);
+    }
+    if (partialRows.length > 0) {
+      addGroup(t('conflicts.partialOnly', { count: partialRows.length }), partialRows, false);
     }
     return;
   }
@@ -5816,6 +5862,28 @@ function renderConflictsTab() {
   hint.className = 'conflict-solution-hint';
   hint.textContent = t('conflicts.solutionHint');
   content.appendChild(hint);
+
+  const selectedSeverity = modConflictSeverity(selectedMod.filename);
+  if (selectedSeverity.dead) {
+    const banner = document.createElement('div');
+    banner.className = 'conflict-dead-banner';
+    const text = document.createElement('span');
+    text.textContent = t('conflicts.selectedDeadBanner', { count: selectedSeverity.total });
+    const disable = document.createElement('button');
+    disable.className = 'btn btn-small';
+    disable.textContent = t('conflicts.disableMod');
+    disable.addEventListener('click', () => {
+      setModActive(selectedMod.filename, false);
+      conflictsStale = true;
+      syncModCategories();
+      persistConfig();
+      renderColumns();
+      renderConflictsTab();
+      setStatus(t('status.conflictModDisabled', { name: selectedMod.displayName }), 'success');
+    });
+    banner.append(text, disable);
+    content.appendChild(banner);
+  }
 
   for (const otherMod of modNames) {
     const info = byMod[otherMod];
