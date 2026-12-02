@@ -6080,6 +6080,11 @@ function renderConflictsTab() {
     position: loadPos.get(selectedMod.filename),
   }));
 
+  const legend = document.createElement('div');
+  legend.className = 'conflict-legend';
+  legend.textContent = t('conflicts.detailLegend');
+  content.appendChild(legend);
+
   const modConflicts = conflictData.modConflicts[selectedMod.filename];
 
   if (!modConflicts || modConflicts.length === 0) {
@@ -6306,22 +6311,44 @@ function renderConflictsTab() {
   }
 }
 
+const CONFLICT_TYPE_KEYS = {
+  ASSET: 'conflicts.typeAsset',
+  DIALOGUE_LINE: 'conflicts.typeDialogueLine',
+  SQUAD_TEMPLATE: 'conflicts.typeSquadTemplate',
+  FACTION_CAMPAIGN: 'conflicts.typeFactionCampaign',
+  DIALOG_ACTION: 'conflicts.typeDialogueAction',
+  'LEVEL:EXTERIORS': 'conflicts.typeLevelExterior',
+  RESEARCH: 'conflicts.typeResearch',
+  CHARACTER: 'conflicts.typeCharacter',
+};
+
+function conflictTypeLabel(type) {
+  const key = CONFLICT_TYPE_KEYS[type];
+  return key ? t(key) : type;
+}
+
 function renderPropertyList(container, conflicts) {
   // Group by item type+name
-  const grouped = {};
+  const grouped = new Map();
   for (const c of conflicts) {
-    const groupKey = `${c.type}: ${c.name}`;
-    if (!grouped[groupKey]) grouped[groupKey] = [];
-    grouped[groupKey].push(c);
+    const key = `${c.type}|${c.name}`;
+    if (!grouped.has(key)) grouped.set(key, { type: c.type, name: c.name, entries: [] });
+    grouped.get(key).entries.push(c);
   }
 
-  for (const [group, entries] of Object.entries(grouped)) {
+  for (const group of grouped.values()) {
+    const entries = group.entries;
     const item = document.createElement('div');
     item.className = 'conflict-prop-group';
 
     const itemTitle = document.createElement('div');
     itemTitle.className = 'conflict-key';
-    itemTitle.textContent = `${group} (${entries.length})`;
+    itemTitle.textContent = t('conflicts.dataTypeFormat', {
+      type: conflictTypeLabel(group.type),
+      name: group.name,
+      count: entries.length,
+    });
+    itemTitle.title = `${group.type}: ${group.name}`;
     item.appendChild(itemTitle);
 
     for (const c of entries) {

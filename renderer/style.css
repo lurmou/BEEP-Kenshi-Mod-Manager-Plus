@@ -2197,6 +2197,17 @@ body.kenshi-theme .drag-ghost-more {
   flex-wrap: wrap;
 }
 
+.conflict-legend {
+  font-size: 10px;
+  color: #8a8a94;
+  line-height: 1.5;
+  margin: 2px 0 8px;
+}
+
+body.kenshi-theme .conflict-legend {
+  color: #a08c6c;
+}
+
 body.kenshi-theme .conflict-mod-info {
   background: #3a3026;
   border-color: #6a5a45;
