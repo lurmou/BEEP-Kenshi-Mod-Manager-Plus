@@ -431,6 +431,37 @@ body.kenshi-theme .profile-item.active {
   width: min(640px, 90vw);
 }
 
+.health-summary-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #e0b040;
+  margin-bottom: 6px;
+}
+
+.health-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.health-inline-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.health-more-toggle {
+  margin-top: 12px;
+}
+
+.health-details {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .health-body {
   display: flex;
   flex-direction: column;
@@ -2040,6 +2071,42 @@ body.kenshi-theme .drag-ghost-more {
   border-radius: 3px;
   margin-left: 4px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.conflict-solution-hint {
+  background: rgba(74, 111, 165, 0.15);
+  border: 1px solid #33415a;
+  color: #b8c6dc;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 5px;
+  margin-bottom: 10px;
+}
+
+.conflict-stale-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  background: rgba(200, 140, 40, 0.15);
+  border: 1px solid #6a5224;
+  color: #e0b060;
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  margin-bottom: 8px;
+}
+
+.conflict-row-actions {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.conflict-dropdown-header {
+  flex-wrap: wrap;
 }
 
 /* Two folders ship the same .mod filename: one copy loads, the rest are listed

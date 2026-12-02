@@ -13,6 +13,7 @@ let modNotes = {}; // filename -> free-text note ("load above X, below Y")
 let contextTarget = null; // category id for context menu
 let verticalLayout = false;
 let conflictData = null; // { modConflicts, totalConflicts, parseErrors }
+let conflictsStale = false; // load order changed since the last conflict scan
 let selectedMods = new Set(); // multi-select filenames
 let lastClickedMod = null; // for shift-click range select
 let uncategorizedPinned = false;
@@ -30,6 +31,9 @@ let linkedMods = new Set(); // steam mods with active symlinks in game folder
 // same .mod filename. Sent to discovery so the chosen copy is the shadowing
 // winner across restarts.
 let duplicatePrimary = {};
+// duplicateGroup -> primary filePath the user chose to keep as-is. Lets the
+// health badge stop nagging once the duplicate situation is understood.
+let duplicateAcknowledged = {};
 
 const UNCATEGORIZED = 'uncategorized';
 
@@ -243,6 +247,9 @@ async function finishPendingDuplicateSwitch() {
   try {
     const result = await window.api.setDuplicatePrimary(pending);
     if (result.ok) {
+      if (pending.duplicateGroup) {
+        duplicateAcknowledged[pending.duplicateGroup] = pending.filePath;
+      }
       delete config.pendingDuplicateSwitch;
       await persistConfig();
       await loadMods();
@@ -327,18 +334,6 @@ async function loadMods() {
     modCount.textContent = t('modCount', { total: uniqueModCount(), active: activeCount });
 
     updateDepStatus();
-
-    // Two folders can ship the same .mod filename; both stay visible so the
-    // user can pick the copy that gets loaded, but only one is ever enabled.
-    const duplicateGroups = new Map();
-    for (const mod of mods) {
-      if (mod.duplicateGroup) duplicateGroups.set(mod.duplicateGroup, mod.filename);
-    }
-    if (duplicateGroups.size > 0) {
-      setStatus(t('status.duplicateMods', {
-        names: [...duplicateGroups.values()].join(', '),
-      }), 'error');
-    }
   } catch (err) {
     setStatus(t('status.loadError', { error: err.message }), 'error');
   } finally {
@@ -909,6 +904,7 @@ async function runConflictCheck() {
       clearBusy();
       return;
     }
+    conflictsStale = false;
     const conflictModCount = Object.keys(conflictData.modConflicts).length;
     if (conflictData.totalConflicts > 0) {
       setStatus(t('status.conflictsFound', { conflicts: conflictData.totalConflicts, mods: conflictModCount }), 'error');
@@ -916,6 +912,7 @@ async function runConflictCheck() {
       setStatus(t('status.noConflicts'), 'success');
     }
     renderColumns(); // re-render to show conflict indicators
+    if (tabConflicts.classList.contains('active')) renderConflictsTab();
   } catch (err) {
     setStatus(t('status.conflictError', { error: err.message }), 'error');
   } finally {
@@ -2176,6 +2173,7 @@ async function persistConfig() {
   config.modOrders = modOrders;
   config.modNotes = modNotes;
   config.duplicatePrimary = duplicatePrimary;
+  config.duplicateAcknowledged = duplicateAcknowledged;
   config.uncategorizedPinned = uncategorizedPinned;
   config.kenshiTheme = document.body.classList.contains('kenshi-theme');
   config.tutorialDismissed = tutorialDismissed;
@@ -2739,6 +2737,25 @@ function createModCard(mod, catColor, globalOrder) {
     badge.className = 'conflict-count-badge';
     badge.textContent = count;
     badge.title = t('conflicts.countTooltip', { count });
+    badge.setAttribute('role', 'button');
+    badge.setAttribute('aria-label', t('conflicts.countTooltip', { count }));
+    badge.tabIndex = 0;
+    const openConflicts = (e) => {
+      e.stopPropagation();
+      selectedMod = mod;
+      selectedMods = new Set([mod.filename]);
+      lastClickedMod = mod;
+      renderColumns();
+      switchTab(tabConflicts);
+      renderConflictsTab();
+    };
+    badge.addEventListener('click', openConflicts);
+    badge.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openConflicts(e);
+      }
+    });
     cardItems.push(badge);
   }
   if (linkBadge) cardItems.push(linkBadge);
@@ -2988,6 +3005,7 @@ async function useDuplicateCopy(mod) {
           gamePath: config.gamePath,
           filename: mod.filename,
           filePath: mod.filePath,
+          duplicateGroup: mod.duplicateGroup || '',
           previousPrimary: previousChoice,
         };
         await persistConfig();
@@ -3006,6 +3024,10 @@ async function useDuplicateCopy(mod) {
         ? t('status.duplicateLocalCopy')
         : t('status.duplicateSwitchError', { error: result.error || '' }), 'error');
       return;
+    }
+    if (mod.duplicateGroup) {
+      // The user made a choice; stop flagging this group until it changes again.
+      duplicateAcknowledged[mod.duplicateGroup] = mod.filePath;
     }
     await persistConfig();
     await loadMods();
@@ -3304,14 +3326,22 @@ function computeHealth() {
   for (const mod of mods) {
     if (!mod.duplicateGroup) continue;
     if (!groups.has(mod.duplicateGroup)) {
-      groups.set(mod.duplicateGroup, { filename: mod.filename, primary: null, shadowed: [] });
+      groups.set(mod.duplicateGroup, {
+        key: mod.duplicateGroup,
+        filename: mod.filename,
+        primary: null,
+        shadowed: [],
+      });
     }
     const group = groups.get(mod.duplicateGroup);
     if (mod.shadowed) group.shadowed.push(mod);
     else group.primary = mod;
   }
   return {
-    duplicates: [...groups.values()],
+    duplicates: [...groups.values()].map((group) => ({
+      ...group,
+      acknowledged: (config?.duplicateAcknowledged?.[group.key] || '') === (group.primary?.filePath || ''),
+    })),
     dependency: dependencyReport(),
     unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename)),
     parseErrors: mods.filter((m) => m.parseError),
@@ -3328,14 +3358,13 @@ function computeHealth() {
 function updateHealthBadge() {
   if (!healthBtn || !healthBadge) return;
   const health = computeHealth();
-  const duplicateCopies = health.duplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
-  // Unlinked Workshop mods are one action ("link all"), and only an issue when
-  // the user actually relies on links (Kenshi's Steam build may load directly).
-  const unlinkedIssue = health.unlinked.length > 0 && linkedMods.size > 0 ? 1 : 0;
+  const duplicateCopies = health.duplicates
+    .filter((group) => !group.acknowledged)
+    .reduce((sum, group) => sum + group.shadowed.length, 0);
   const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
   const count = duplicateCopies + dependencyIssues
     + (health.updates.length > 0 ? 1 : 0)
-    + unlinkedIssue + health.parseErrors.length;
+    + health.parseErrors.length;
   healthBadge.textContent = count > 99 ? '99+' : String(count);
   healthBadge.classList.toggle('hidden', count === 0);
   healthBtn.classList.toggle('has-issues', count > 0);
@@ -3533,23 +3562,157 @@ function appendUpdateSection(health) {
   healthBody.appendChild(section);
 }
 
+function healthActionRow({ label, detail, onLocate }) {
+  const row = healthRow({ label, detail, onLocate });
+  const actions = document.createElement('div');
+  actions.className = 'health-inline-actions';
+  row.appendChild(actions);
+  return row;
+}
+
+function autoFixHealth() {
+  const before = dependencyReport();
+  let enabled = 0;
+  if (before.inactive.length > 0) {
+    enabled = enableAllDependencies().enabled;
+  }
+  repairLoadOrder();
+  const after = dependencyReport();
+  const remaining = after.missing.length + after.inactive.length + after.orderIssues.length;
+  updateHealthBadge();
+  renderHealthModal();
+  renderColumns();
+  if (remaining === 0) {
+    setStatus(t('status.healthAutoFixed', { enabled }), 'success');
+  } else {
+    setStatus(t('status.healthAutoFixedPartial', { enabled, remaining }), 'error');
+  }
+}
+
 function renderHealthModal() {
   if (!healthBody) return;
   healthBody.innerHTML = '';
   const health = computeHealth();
-  const duplicateCopies = health.duplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
-  const unlinkedIssue = health.unlinked.length > 0 && linkedMods.size > 0 ? 1 : 0;
+  const pendingDuplicates = health.duplicates.filter((group) => !group.acknowledged);
+  const duplicateCopies = pendingDuplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
   const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
-  const actionable = duplicateCopies + dependencyIssues
+  const autoCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
+  const count = duplicateCopies + dependencyIssues
     + (health.updates.length > 0 ? 1 : 0)
-    + unlinkedIssue + health.parseErrors.length;
+    + health.parseErrors.length;
 
-  if (actionable === 0 && health.dependency.orderIssues.length === 0 && health.unlinked.length === 0) {
-    const good = document.createElement('div');
-    good.className = 'health-empty';
-    good.textContent = t('health.allGood');
-    healthBody.appendChild(good);
+  const title = document.createElement('div');
+  title.className = 'health-summary-title';
+  if (count > 0) title.textContent = t('health.needsAttention', { count });
+  else if (autoCount > 0) title.textContent = t('health.autoOnly');
+  else title.textContent = t('health.allGoodShort');
+  healthBody.appendChild(title);
+
+  const summary = document.createElement('div');
+  summary.className = 'health-summary';
+  healthBody.appendChild(summary);
+
+  for (const group of pendingDuplicates) {
+    for (const copy of group.shadowed) {
+      const row = healthActionRow({
+        label: t('health.duplicateDecision', { name: group.filename }),
+        detail: t('health.duplicateDecisionDetail', { other: copy.filePath }),
+      });
+      const actions = row.querySelector('.health-inline-actions');
+      actions.appendChild(healthButton(t('health.switchTo'), async () => {
+        await useDuplicateCopy(copy);
+        updateHealthBadge();
+        renderHealthModal();
+      }));
+      actions.appendChild(healthButton(t('health.keepCurrent'), async () => {
+        duplicateAcknowledged[group.key] = group.primary ? group.primary.filePath : '';
+        await persistConfig();
+        updateHealthBadge();
+        renderHealthModal();
+      }));
+      summary.appendChild(row);
+    }
   }
+
+  for (const entry of health.dependency.missing) {
+    const row = healthActionRow({
+      label: t('health.missingDecision', { mod: entry.mod.displayName, dep: entry.dep }),
+      detail: t('deps.status.missing'),
+      onLocate: () => locateFromHealth(entry.mod.filename),
+    });
+    row.querySelector('.health-inline-actions').appendChild(healthButton(
+      t('health.searchWorkshop'),
+      () => {
+        const url = `https://steamcommunity.com/workshop/browse/?appid=233860&searchtext=${encodeURIComponent(entry.dep)}`;
+        window.api.openExternal(url).catch(() => {});
+      },
+    ));
+    summary.appendChild(row);
+  }
+
+  for (const update of health.updates.slice(0, 5)) {
+    const row = healthActionRow({
+      label: t('health.updateDecision', { name: update.title || update.id }),
+      detail: t('health.updateTime', { time: new Date(update.timeUpdated * 1000).toLocaleString() }),
+    });
+    const actions = row.querySelector('.health-inline-actions');
+    actions.appendChild(healthButton(t('health.openWorkshop'), () => {
+      window.api.openExternal(`https://steamcommunity.com/sharedfiles/filedetails/?id=${update.id}`).catch(() => {});
+    }));
+    actions.appendChild(healthButton(t('health.ackUpdate'), () => acknowledgeWorkshopUpdates([update.id])));
+    summary.appendChild(row);
+  }
+
+  for (const mod of health.parseErrors) {
+    const row = healthActionRow({
+      label: t('health.parseDecision', { name: mod.filename }),
+      detail: mod.filePath,
+      onLocate: () => locateFromHealth(mod.filename),
+    });
+    row.querySelector('.health-inline-actions').appendChild(healthButton(
+      t('health.openFolder'),
+      () => window.api.showInFolder(mod.filePath).catch(() => {}),
+    ));
+    summary.appendChild(row);
+  }
+
+  if (health.conflicts && health.conflicts.total > 0) {
+    const row = healthActionRow({
+      label: t('health.conflictDecision', { conflicts: health.conflicts.total, mods: health.conflicts.mods }),
+      detail: t('health.conflictDecisionDetail'),
+    });
+    row.querySelector('.health-inline-actions').appendChild(healthButton(t('health.viewConflicts'), () => {
+      closeHealthModal();
+      switchTab(tabConflicts);
+      renderConflictsTab();
+    }));
+    summary.appendChild(row);
+  }
+
+  if (autoCount > 0) {
+    const row = healthActionRow({
+      label: t('health.autoFixDecision', {
+        deps: health.dependency.inactive.length,
+        order: health.dependency.orderIssues.length,
+      }),
+      detail: t('health.autoFixDetail'),
+    });
+    row.querySelector('.health-inline-actions').appendChild(healthButton(
+      t('health.autoFix'),
+      () => autoFixHealth(),
+    ));
+    summary.appendChild(row);
+  }
+
+  // The long lists stay behind a toggle so the modal opens on decisions only.
+  const toggle = document.createElement('button');
+  toggle.className = 'btn btn-small health-more-toggle';
+  toggle.textContent = t('health.moreInfo');
+  healthBody.appendChild(toggle);
+
+  const details = document.createElement('div');
+  details.className = 'health-details hidden';
+  healthBody.appendChild(details);
 
   const shadowedCopies = [];
   for (const group of health.duplicates) {
@@ -3562,7 +3725,7 @@ function renderHealthModal() {
     main.className = 'health-row-main';
     const label = document.createElement('div');
     label.className = 'health-row-label';
-    label.textContent = group.filename;
+    label.textContent = group.filename + (group.acknowledged ? ` · ${t('health.acknowledged')}` : '');
     const current = document.createElement('div');
     current.className = 'health-row-sub';
     current.textContent = t('health.currentCopy', {
@@ -3591,6 +3754,8 @@ function renderHealthModal() {
   appendDependencySection(health);
   appendUpdateSection(health);
 
+  // Only relevant when the user actually uses the link workflow.
+  if (linkedMods.size > 0) {
   const unlinkedShown = health.unlinked.slice(0, 20);
   healthSection(t('health.unlinked'), unlinkedShown, (mod) => healthRow({
     label: mod.displayName,
@@ -3627,6 +3792,7 @@ function renderHealthModal() {
       lastSection.appendChild(row);
     }
   }
+  }
 
   healthSection(t('health.parseErrors'), health.parseErrors, (mod) => healthRow({
     label: mod.filename,
@@ -3657,6 +3823,19 @@ function renderHealthModal() {
       },
   }));
   healthBody.appendChild(conflictSection);
+
+  // Everything rendered after the toggle belongs to the collapsible details.
+  while (details.nextElementSibling) details.appendChild(details.nextElementSibling);
+  toggle.addEventListener('click', () => {
+    details.classList.toggle('hidden');
+    toggle.textContent = details.classList.contains('hidden')
+      ? t('health.moreInfo')
+      : t('health.lessInfo');
+  });
+  if (details.childElementCount === 0) {
+    toggle.remove();
+    details.remove();
+  }
 }
 
 function locateFromHealth(filename) {
@@ -4163,6 +4342,39 @@ function moveMod(mod, targetCatId, beforeFilename, skipRender) {
 }
 
 // ===== Active/Inactive Toggle =====
+
+// Put `mod` directly before/after another mod for conflict resolution. Moving
+// across categories is allowed; the status message names the target.
+function moveModRelativeTo(mod, otherFilename, after) {
+  const other = mods.find((m) => m.filename === otherFilename && !m.shadowed)
+    || mods.find((m) => m.filename === otherFilename);
+  if (!other || other.filename === mod.filename) return;
+
+  pushUndo();
+  for (const m of mods) {
+    if (m.filename === mod.filename) m.category = other.category;
+  }
+  if (other.category === UNCATEGORIZED) delete modCategories[mod.filename];
+  else modCategories[mod.filename] = other.category;
+
+  for (const key of Object.keys(modOrders)) {
+    modOrders[key] = (modOrders[key] || []).filter((f) => f !== mod.filename);
+  }
+  const list = modOrders[other.category] || (modOrders[other.category] = []);
+  const idx = list.indexOf(other.filename);
+  const insert = idx >= 0 ? idx + (after ? 1 : 0) : list.length;
+  list.splice(insert, 0, mod.filename);
+
+  conflictsStale = true;
+  syncModCategories();
+  persistConfig();
+  renderColumns();
+  renderConflictsTab();
+  setStatus(t('status.conflictOrderAdjusted', {
+    name: mod.displayName,
+    other: other.displayName,
+  }), 'success');
+}
 
 function toggleModActive(mod) {
   pushUndo();
@@ -5516,6 +5728,19 @@ function renderConflictsTab() {
     return;
   }
 
+  if (conflictsStale) {
+    const banner = document.createElement('div');
+    banner.className = 'conflict-stale-banner';
+    const text = document.createElement('span');
+    text.textContent = t('conflicts.staleBanner');
+    const button = document.createElement('button');
+    button.className = 'btn btn-small';
+    button.textContent = t('conflicts.rescan');
+    button.addEventListener('click', () => runConflictCheck());
+    banner.append(text, button);
+    content.appendChild(banner);
+  }
+
   if (!selectedMod) {
     // No mod selected yet: list every mod with conflicts, worst first, so the
     // tab is useful without hunting for a card.
@@ -5587,6 +5812,11 @@ function renderConflictsTab() {
   // Sort by load order
   modNames.sort((a, b) => byMod[a].loadOrder - byMod[b].loadOrder);
 
+  const hint = document.createElement('div');
+  hint.className = 'conflict-solution-hint';
+  hint.textContent = t('conflicts.solutionHint');
+  content.appendChild(hint);
+
   for (const otherMod of modNames) {
     const info = byMod[otherMod];
     const displayName = otherMod.replace(/\.mod$/i, '');
@@ -5624,25 +5854,50 @@ function renderConflictsTab() {
     if (greenConflicts.length > 0) {
       const s = document.createElement('span');
       s.className = 'conflict-mod-winner';
-      s.textContent = `this mod overrides (${greenConflicts.length})`;
+      s.textContent = t('conflicts.overrides', { count: greenConflicts.length });
       statusWrap.appendChild(s);
     }
     if (redConflicts.length > 0) {
       if (statusWrap.childNodes.length > 0) statusWrap.append(' · ');
       const s = document.createElement('span');
       s.className = 'conflict-mod-loser';
-      s.textContent = `overrides this mod (${redConflicts.length})`;
+      s.textContent = t('conflicts.overridden', { count: redConflicts.length });
       statusWrap.appendChild(s);
     }
     if (deadConflicts.length > 0) {
       if (statusWrap.childNodes.length > 0) statusWrap.append(' · ');
       const s = document.createElement('span');
       s.className = 'conflict-mod-dead';
-      s.textContent = `both overridden (${deadConflicts.length})`;
+      s.textContent = t('conflicts.bothOverridden', { count: deadConflicts.length });
       statusWrap.appendChild(s);
     }
 
-    header.append(arrow, nameEl, countEl, statusWrap);
+    const actions = document.createElement('span');
+    actions.className = 'conflict-row-actions';
+    if (redConflicts.length > 0) {
+      const win = document.createElement('button');
+      win.className = 'btn btn-small';
+      win.textContent = t('conflicts.makeSelectedWin');
+      win.title = t('conflicts.makeSelectedWinTip', { other: displayName });
+      win.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveModRelativeTo(selectedMod, otherMod, true);
+      });
+      actions.appendChild(win);
+    }
+    if (greenConflicts.length > 0) {
+      const win = document.createElement('button');
+      win.className = 'btn btn-small';
+      win.textContent = t('conflicts.makeOtherWin', { other: displayName });
+      win.title = t('conflicts.makeOtherWinTip', { other: displayName });
+      win.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveModRelativeTo(selectedMod, otherMod, false);
+      });
+      actions.appendChild(win);
+    }
+
+    header.append(arrow, nameEl, countEl, statusWrap, actions);
 
     // Body (hidden by default)
     const body = document.createElement('div');
@@ -5654,7 +5909,11 @@ function renderConflictsTab() {
       sec.className = 'conflict-sub-section';
       const secTitle = document.createElement('div');
       secTitle.className = 'conflict-mod-winner';
-      secTitle.textContent = `${selectedMod.displayName} overrides ${displayName} on ${greenConflicts.length} properties:`;
+      secTitle.textContent = t('conflicts.modOverrides', {
+        mod1: selectedMod.displayName,
+        mod2: displayName,
+        count: greenConflicts.length,
+      });
       sec.appendChild(secTitle);
       renderPropertyList(sec, greenConflicts);
       body.appendChild(sec);
@@ -5666,7 +5925,11 @@ function renderConflictsTab() {
       sec.className = 'conflict-sub-section';
       const secTitle = document.createElement('div');
       secTitle.className = 'conflict-mod-loser';
-      secTitle.textContent = `${displayName} overrides ${selectedMod.displayName} on ${redConflicts.length} properties:`;
+      secTitle.textContent = t('conflicts.modOverridden', {
+        mod1: selectedMod.displayName,
+        mod2: displayName,
+        count: redConflicts.length,
+      });
       sec.appendChild(secTitle);
       renderPropertyList(sec, redConflicts);
       body.appendChild(sec);
@@ -5686,7 +5949,10 @@ function renderConflictsTab() {
         sec.className = 'conflict-sub-section';
         const secTitle = document.createElement('div');
         secTitle.className = 'conflict-mod-dead';
-        secTitle.textContent = `Both overridden by ${winnerName} on ${conflicts.length} properties:`;
+        secTitle.textContent = t('conflicts.bothOverriddenBy', {
+          winner: winnerName,
+          count: conflicts.length,
+        });
         sec.appendChild(secTitle);
         renderPropertyList(sec, conflicts);
         body.appendChild(sec);
@@ -5919,6 +6185,7 @@ async function init() {
     modOrders = config.modOrders || {};
     modNotes = config.modNotes || {};
     duplicatePrimary = config.duplicatePrimary || {};
+    duplicateAcknowledged = config.duplicateAcknowledged || {};
     if (typeof config.mapZoomSpeed === 'number') mapZoomSpeed = config.mapZoomSpeed;
     if (typeof config.uiScale === 'number') uiScale = config.uiScale;
     if (typeof config.columnWidth === 'number') columnWidth = config.columnWidth;
