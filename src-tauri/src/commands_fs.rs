@@ -44,12 +44,12 @@ pub async fn open_file_dialog(
                     .unwrap_or_default();
                 if !extensions.is_empty() {
                     let refs: Vec<&str> = extensions.clone();
-                    builder = builder.add_filter(name, &refs.as_slice());
+                    builder = builder.add_filter(name, refs.as_slice());
                 }
             }
         }
     } else {
-        builder = builder.add_filter("Text Files", &["txt"].as_slice());
+        builder = builder.add_filter("Text Files", ["txt"].as_slice());
     }
 
     let path = match builder.blocking_pick_file().and_then(dialog_path) {
@@ -68,7 +68,7 @@ pub async fn open_file_dialog(
 #[command]
 pub async fn save_file_dialog(app: tauri::AppHandle, default_name: Option<String>) -> Option<String> {
     let mut builder = app.dialog().file();
-    builder = builder.add_filter("Text Files", &["txt"].as_slice());
+    builder = builder.add_filter("Text Files", ["txt"].as_slice());
     if let Some(name) = default_name {
         builder = builder.set_file_name(name);
     }

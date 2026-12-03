@@ -464,7 +464,7 @@ pub fn detect_conflicts(
         let key_desc = fcs_def
             .as_ref()
             .and_then(|d| d.descriptions.get(&(ctype.to_string(), ckey.to_string())))
-            .map(|s| s.clone())
+            .cloned()
             .unwrap_or_default();
 
         let conflict = json!({
@@ -620,8 +620,8 @@ pub fn detect_conflicts(
 
     // Phase 4: deep-parse .level files for item-level conflicts.
     let mut level_meta: FxHashMap<String, (Arc<str>, Arc<str>, String)> = FxHashMap::default();
-    let mut level_hash_to_mods: OrderedMap<Vec<(usize, String, Option<Arc<Vec<(i32, i32)>>>)>> =
-        OrderedMap::default();
+    type LevelHashToMods = OrderedMap<Vec<(usize, String, Option<Arc<Vec<(i32, i32)>>>)>>;
+    let mut level_hash_to_mods: LevelHashToMods = OrderedMap::default();
     let mut per_mod_edits: OrderedMap<(BTreeMap<String, Value>, BTreeMap<String, Value>)> =
         OrderedMap::default();
 
@@ -1233,7 +1233,7 @@ fn conflict_diff_sector_conflict(
 
     // Overlap = a base object changed by 2+ mods, at least one of them MOVED it.
     let mut overlap: Vec<Value> = Vec::new();
-    for (_id, list) in changed_by.iter() {
+    for list in changed_by.values() {
         if list.len() < 2 {
             continue;
         }

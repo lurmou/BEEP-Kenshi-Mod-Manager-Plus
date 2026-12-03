@@ -337,7 +337,7 @@ fn choose_primary(
             mods[i]
                 .get("filePath")
                 .and_then(|v| v.as_str())
-                .map_or(false, |p| p.eq_ignore_ascii_case(preferred_path))
+                .is_some_and(|p| p.eq_ignore_ascii_case(preferred_path))
         }) {
             return index;
         }

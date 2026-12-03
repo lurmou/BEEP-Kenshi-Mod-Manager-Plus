@@ -62,7 +62,7 @@ pub async fn fetch_workshop_details(
     };
 
     // Form body: itemcount=N&publishedfileids[0]=ID...
-    let mut form = String::from(format!("itemcount={}", workshop_ids.len()));
+    let mut form = format!("itemcount={}", workshop_ids.len());
     for (i, id) in workshop_ids.iter().enumerate() {
         form.push_str(&format!("&publishedfileids[{}]={}", i, id));
     }
