@@ -17,6 +17,11 @@ update.zip
 *.zip
 version.json
 
+# Updater signing key: keep it outside the repository
+.beep-kenshi-updater.key
+*.key
+
+
 # Rust build output
 src-tauri/target/
 
