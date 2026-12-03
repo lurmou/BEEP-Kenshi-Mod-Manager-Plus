@@ -300,7 +300,9 @@ lib/、worker/
 - `renderer/kenshi-map.jpg` 由 Kenshi 游戏内 GUI 地图贴图转换而来，Beep 美术资源来自 Kenshi。二者版权归 **Lo-Fi Games** 所有，不在 MIT 许可范围内，收录用途与原项目一致，均为非商业的玩家用途。
 - Kenshi 是 Lo-Fi Games 的商标。本工具为非官方工具，与 Lo-Fi Games 无隶属关系，亦未获其背书。
 
-开发约定、构建验证与发布步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+第三方归属集中列在 [NOTICE.md](NOTICE.md)。
+
+开发约定、构建验证与发布步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。社区参与适用 [行为准则](CODE_OF_CONDUCT.md)。
 
 ## 许可证
 

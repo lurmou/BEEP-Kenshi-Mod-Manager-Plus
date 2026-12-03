@@ -5,6 +5,7 @@
 - This project is a Windows x64 desktop application. Development requires Node.js 20+, Rust stable and the WebView2 runtime.
 - Kenshi is required for meaningful manual verification. Use a real Steam or GOG installation, but avoid saving or restoring against a game directory you cannot afford to modify.
 - The 1.4 application is the Tauri build. The Electron backend (`main.js`, `preload.js`, `lib/`, `worker/`) is kept for reference and is not the target of new work.
+- By participating, you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 

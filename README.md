@@ -300,7 +300,9 @@ Restore `config.json.bak` from the application data directory, or use **More →
 - `renderer/kenshi-map.jpg` is derived from Kenshi's in-game GUI map texture, and the Beep artwork originates from Kenshi. Both remain the property of **Lo-Fi Games** and are not covered by the MIT license. They are included for the same non-commercial, player-facing purpose as in the original project.
 - Kenshi is a trademark of Lo-Fi Games. This tool is unofficial and is neither affiliated with nor endorsed by Lo-Fi Games.
 
-Development conventions, build verification and release steps are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Third-party attribution is collected in [NOTICE.md](NOTICE.md).
+
+Development conventions, build verification and release steps are in [CONTRIBUTING.md](CONTRIBUTING.md). Community participation is covered by the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
