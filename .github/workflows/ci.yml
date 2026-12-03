@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: Rust checks
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Unit tests
+        working-directory: src-tauri
+        run: cargo test
+
+  build:
+    name: Windows build
+    runs-on: windows-latest
+    needs: check
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: tauri-build
+
+      - name: Install dependencies
+        env:
+          # Electron is only the legacy reference build; its binary is not needed here.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+        run: npm ci
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check renderer/app.js
+          node --check renderer/tauri-adapter.js
+          node --check tools/zip-tauri.js
+
+      - name: Build
+        run: npm run tauri:build
+
+      - name: Stage executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          Copy-Item "src-tauri/target/release/beep-kenshi-mod-manager-plus.exe" "artifact/"
+          $loader = "src-tauri/target/release/WebView2Loader.dll"
+          if (Test-Path $loader) {
+            Copy-Item $loader "artifact/"
+          }
+          Get-ChildItem artifact | Select-Object Name, Length
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: beep-plus-windows-${{ github.sha }}
+          path: artifact/*
+          if-no-files-found: error
+          retention-days: 7

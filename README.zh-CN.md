@@ -2,6 +2,8 @@
 
 [English](README.md) | **简体中文**
 
+[![CI](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/actions/workflows/ci.yml/badge.svg)](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/actions/workflows/ci.yml)
+
 ![BEEP Kenshi Mod Manager Plus 主界面](docs/screenshots/main.png)
 
 BEEP Kenshi Mod Manager Plus 是 [Kenshi](https://store.steampowered.com/app/233860/Kenshi/) 的桌面模组管理器，支持 Steam 与 GOG 安装版本。模组按分类列排布，列的顺序即加载顺序；同时提供列表健康检查、加载顺序备份、多套加载档案、工坊更新与依赖检测、数据与资源冲突复查，以及供 AI 辅助排序使用的清单导出。

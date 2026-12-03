@@ -2,6 +2,8 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
+[![CI](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/actions/workflows/ci.yml/badge.svg)](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/actions/workflows/ci.yml)
+
 ![BEEP Kenshi Mod Manager Plus main window](docs/screenshots/main.png)
 
 BEEP Kenshi Mod Manager Plus is a desktop mod manager for [Kenshi](https://store.steampowered.com/app/233860/Kenshi/), supporting Steam and GOG installations. Mods are organized into category columns whose order determines the load order. The application also checks the health of the list, keeps rotating load-order backups, manages multiple load profiles, detects Workshop updates and dependencies, reviews data and asset conflicts, and prepares mod lists for AI-assisted sorting.

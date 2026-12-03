@@ -167,6 +167,8 @@ Outputs:
 
 `tauri.conf.json` sets `bundle.active: false` on purpose: MSI/NSIS bundling downloads WiX and NSIS from GitHub, which is unreliable on some networks. The release only ships the bare executable plus the WebView2 loader.
 
+CI (`.github/workflows/ci.yml`) runs on `windows-latest`: clippy with warnings denied, `cargo test`, JavaScript syntax checks and a full `tauri build`. The unsigned executable is uploaded as a short-lived build artifact. Signing and publishing remain manual.
+
 For a local package without a signing key, set `BEEP_ALLOW_UNSIGNED=1`. Never publish an unsigned archive.
 
 ## Development constraints and known pitfalls

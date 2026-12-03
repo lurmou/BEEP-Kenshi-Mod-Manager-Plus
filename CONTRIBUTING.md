@@ -43,6 +43,16 @@ Before a release, at minimum:
 5. Switch a profile and confirm `mods.cfg` is not rewritten until Save or Play.
 6. Check the in-app update against the previous release.
 
+## Continuous integration
+
+Every push to `main`, every pull request and every manual run executes `.github/workflows/ci.yml` on `windows-latest`:
+
+- **Rust checks** — `cargo clippy --all-targets -- -D warnings` and `cargo test` in `src-tauri`.
+- **Windows build** — after the checks pass, `npm ci`, JavaScript syntax checks and `npm run tauri:build`.
+- **Artifact** — the unsigned release executable (and `WebView2Loader.dll` when produced by the toolchain) is uploaded as `beep-plus-windows-<sha>` for seven days.
+
+The CI artifact is a build check, not a release. It is not signed and must not be distributed. Publishing a release remains a manual step with the signing key.
+
 ## Commit and release notes
 
 - Commit messages are short English sentences. The body may be Chinese when it adds useful context.
