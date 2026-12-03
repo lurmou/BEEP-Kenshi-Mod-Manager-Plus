@@ -1,5 +1,8 @@
 # 1.4 Tauri Migration Plan
 
+Status: released as 1.4.0 on 2026-12-02. The remaining unchecked items are
+optional parity checks; the release build was smoke-tested end to end.
+
 ## Goal
 
 Replace Electron with Tauri 2 to cut the Windows package from ~116 MB to an
@@ -67,12 +70,12 @@ Port from main.js / lib:
       `update-progress`, throttled to 250 ms like the Electron build).
 - [ ] Test with the "pretend old version" approach from v1.3.11.
 
-## Phase 6 — Packaging and release
+## Phase 6 — Packaging and release (done)
 
-- [ ] Tauri bundle config, icon, version strings.
-- [ ] Verify package size target (< 20 MB).
-- [ ] Keep Electron build available until Tauri build is validated end-to-end.
-- [ ] Release v1.4.0 with formal release notes.
+- [x] Tauri bundle config, icon, version strings.
+- [x] Verify package size target (< 20 MB) — release zip is about 6.4 MB.
+- [x] Keep Electron build available until Tauri build is validated end-to-end.
+- [x] Release v1.4.0 with formal release notes.
 
 ## Environment notes
 
