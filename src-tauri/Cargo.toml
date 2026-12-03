@@ -4,6 +4,8 @@ version = "1.4.0"
 description = "BEEP Kenshi Mod Manager Plus — Tauri rewrite"
 authors = ["lurmou"]
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
