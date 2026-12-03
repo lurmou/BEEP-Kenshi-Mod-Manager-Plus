@@ -3,6 +3,10 @@
 [English](README.md) | **简体中文**
 
 [![CI](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/actions/workflows/ci.yml/badge.svg)](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/lurmou/BEEP-Kenshi-Mod-Manager-Plus?label=release)](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/releases)
+[![License](https://img.shields.io/github/license/lurmou/BEEP-Kenshi-Mod-Manager-Plus)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64-blue)](#下载)
+[![Downloads](https://img.shields.io/github/downloads/lurmou/BEEP-Kenshi-Mod-Manager-Plus/total)](https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/releases)
 
 ![BEEP Kenshi Mod Manager Plus 主界面](docs/screenshots/main.png)
 
