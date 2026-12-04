@@ -205,3 +205,4 @@ Automated tests are intentionally limited. The following checks are performed ag
 - [Health center implementation plan](superpowers/plans/2026-12-01-health-center-and-backups.md)
 - [Tauri migration plan](../PLAN-tauri-migration.md)
 - [Database builder plan](../PLAN-database-builder.md)
+- [Steam Workshop listing guide](WORKSHOP.md)
