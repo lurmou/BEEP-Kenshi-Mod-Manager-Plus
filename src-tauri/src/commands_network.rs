@@ -1,8 +1,11 @@
 //! Port of lib/steam-api.js: Steam Workshop detail fetches via the public Web API.
 //! The HTTP(S) proxy configured in config.json is applied, mirroring lib/network.js.
 
+use futures_util::stream::{self, StreamExt};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::command;
 
@@ -121,4 +124,603 @@ pub async fn fetch_workshop_details(
         }
     }
     Value::Object(result.into_iter().collect())
+}
+
+// ---------------------------------------------------------------------------
+// Missing dependency auto-finder (Steam Workshop RequiredItems + Browse search)
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingDepRequest {
+    pub dep_filename: String,
+    #[serde(default)]
+    pub parent_workshop_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct WorkshopHit {
+    id: String,
+    title: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DepCandidate {
+    id: String,
+    title: String,
+    url: String,
+    steam_url: String,
+    source: &'static str,
+    confidence: &'static str,
+}
+
+fn required_items_cache() -> &'static Mutex<HashMap<String, Vec<WorkshopHit>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Vec<WorkshopHit>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn search_cache() -> &'static Mutex<HashMap<String, Vec<WorkshopHit>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Vec<WorkshopHit>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn percent_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for byte in s.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    out
+}
+
+fn decode_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        if let Some(semi) = rest.find(';') {
+            let entity = &rest[1..semi];
+            let decoded = match entity {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" | "#39" | "#x27" | "#X27" => Some('\''),
+                "nbsp" => Some(' '),
+                _ if entity.starts_with('#') => {
+                    let num = if let Some(hex) = entity
+                        .strip_prefix("#x")
+                        .or_else(|| entity.strip_prefix("#X"))
+                    {
+                        u32::from_str_radix(hex, 16).ok()
+                    } else {
+                        entity[1..].parse::<u32>().ok()
+                    };
+                    num.and_then(char::from_u32)
+                }
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &rest[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn strip_html_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    decode_html_entities(&out).trim().to_string()
+}
+
+fn extract_id_param(s: &str) -> Option<String> {
+    let pos = s.find("?id=").or_else(|| s.find("&id="))?;
+    let digits: String = s[pos + 4..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        Some(digits)
+    }
+}
+
+/// Parse Steam Workshop's `id="RequiredItems"` HTML block into (id, title) pairs.
+fn parse_required_items_html(html: &str) -> Vec<WorkshopHit> {
+    let Some(start) = html
+        .find("id=\"RequiredItems\"")
+        .or_else(|| html.find("id='RequiredItems'"))
+    else {
+        return Vec::new();
+    };
+    let slice = &html[start..];
+    // RequiredItems sits in a sidebar panel; stop at the next panel or script
+    // boundary so we never pick up unrelated links further down the page.
+    let end = slice
+        .find("class=\"panel\"")
+        .or_else(|| slice.find("class=\"rightDetailsBlock\""))
+        .or_else(|| slice.find("<script"))
+        .unwrap_or(slice.len().min(32 * 1024));
+    let block = &slice[..end];
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    let mut cursor = block;
+    while let Some(a_pos) = cursor.find("<a ") {
+        cursor = &cursor[a_pos..];
+        let Some(a_end) = cursor.find("</a>") else {
+            break;
+        };
+        let anchor = &cursor[..a_end + 4];
+        cursor = &cursor[a_end + 4..];
+
+        if !anchor.contains("filedetails/?id=") {
+            continue;
+        }
+        let Some(id) = extract_id_param(anchor) else {
+            continue;
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let title = if let Some(div_pos) = anchor.find("requiredItem") {
+            let after = &anchor[div_pos..];
+            if let Some(gt) = after.find('>') {
+                let inner = &after[gt + 1..];
+                let inner_end = inner.find("</div>").unwrap_or(inner.len());
+                strip_html_tags(&inner[..inner_end])
+            } else {
+                strip_html_tags(anchor)
+            }
+        } else {
+            strip_html_tags(anchor)
+        };
+        if !title.is_empty() {
+            items.push(WorkshopHit { id, title });
+        }
+    }
+    items
+}
+
+/// Parse Steam Workshop browse/search HTML into (id, title) pairs.
+fn parse_workshop_search_html(html: &str) -> Vec<WorkshopHit> {
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    let mut cursor = html;
+    while let Some(item_pos) = cursor.find("class=\"workshopItem\"") {
+        cursor = &cursor[item_pos + 20..];
+        let next_item = cursor
+            .find("class=\"workshopItem\"")
+            .unwrap_or(cursor.len().min(8192));
+        let card = &cursor[..next_item];
+
+        let id = card
+            .find("data-publishedfileid=\"")
+            .and_then(|pos| {
+                let after = &card[pos + 22..];
+                let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if digits.is_empty() {
+                    None
+                } else {
+                    Some(digits)
+                }
+            })
+            .or_else(|| extract_id_param(card));
+
+        let Some(id) = id else {
+            continue;
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+
+        let title = card
+            .find("workshopItemTitle")
+            .and_then(|pos| {
+                let after = &card[pos..];
+                let gt = after.find('>')?;
+                let inner = &after[gt + 1..];
+                let end = inner.find("</div>").unwrap_or(inner.len());
+                Some(strip_html_tags(&inner[..end]))
+            })
+            .unwrap_or_default();
+
+        if !title.is_empty() {
+            items.push(WorkshopHit { id, title });
+            if items.len() >= 10 {
+                break;
+            }
+        }
+    }
+    items
+}
+
+fn dep_stem(dep_filename: &str) -> String {
+    let trimmed = dep_filename.trim();
+    let without_ext = if trimmed.len() >= 4
+        && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".mod")
+    {
+        &trimmed[..trimmed.len() - 4]
+    } else {
+        trimmed
+    };
+    without_ext.replace(['_', '-'], " ").trim().to_string()
+}
+
+fn normalize_tokens(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|tok| !tok.is_empty())
+        .map(|tok| tok.to_string())
+        .collect()
+}
+
+/// Score how well a Workshop item title matches a missing `.mod` filename stem.
+/// Returns 0..=100.
+fn score_match(dep_stem: &str, candidate_title: &str) -> u32 {
+    let norm_dep: String = dep_stem
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    let norm_title: String = candidate_title
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    if norm_dep.is_empty() || norm_title.is_empty() {
+        return 0;
+    }
+    if norm_dep == norm_title {
+        return 100;
+    }
+    if norm_title.contains(&norm_dep) || norm_dep.contains(&norm_title) {
+        return 85;
+    }
+    let dep_tokens: HashSet<String> = normalize_tokens(dep_stem).into_iter().collect();
+    let title_tokens: HashSet<String> = normalize_tokens(candidate_title).into_iter().collect();
+    if dep_tokens.is_empty() || title_tokens.is_empty() {
+        return 0;
+    }
+    let overlap = dep_tokens.intersection(&title_tokens).count();
+    if overlap == 0 {
+        return 0;
+    }
+    let recall = (overlap as f64) / (dep_tokens.len() as f64);
+    let precision = (overlap as f64) / (title_tokens.len() as f64);
+    ((recall * 0.7 + precision * 0.3) * 80.0).round() as u32
+}
+
+fn make_candidate(hit: &WorkshopHit, source: &'static str, confidence: &'static str) -> DepCandidate {
+    DepCandidate {
+        id: hit.id.clone(),
+        title: hit.title.clone(),
+        url: format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", hit.id),
+        steam_url: format!("steam://url/CommunityFilePage/{}", hit.id),
+        source,
+        confidence,
+    }
+}
+
+async fn fetch_required_items(
+    client: &reqwest::Client,
+    parent_id: &str,
+) -> Result<Vec<WorkshopHit>, String> {
+    if let Ok(cache) = required_items_cache().lock() {
+        if let Some(hit) = cache.get(parent_id) {
+            return Ok(hit.clone());
+        }
+    }
+    let url = format!(
+        "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
+        parent_id
+    );
+    let html = client
+        .get(&url)
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let parsed = parse_required_items_html(&html);
+    if let Ok(mut cache) = required_items_cache().lock() {
+        cache.insert(parent_id.to_string(), parsed.clone());
+    }
+    Ok(parsed)
+}
+
+async fn search_workshop_items(
+    client: &reqwest::Client,
+    query: &str,
+) -> Result<Vec<WorkshopHit>, String> {
+    let key = query.to_lowercase();
+    if let Ok(cache) = search_cache().lock() {
+        if let Some(hit) = cache.get(&key) {
+            return Ok(hit.clone());
+        }
+    }
+    let url = format!(
+        "https://steamcommunity.com/workshop/browse/?appid=233860&searchtext={}&browsesort=textsearch&section=readytouseitems",
+        percent_encode_query(query)
+    );
+    let html = client
+        .get(&url)
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let parsed = parse_workshop_search_html(&html);
+    if let Ok(mut cache) = search_cache().lock() {
+        cache.insert(key, parsed.clone());
+    }
+    Ok(parsed)
+}
+
+/// Resolve missing `.mod` dependencies to Steam Workshop pages.
+///
+/// Strategy:
+/// 1. Fetch each parent Workshop mod's page once and parse its author-declared
+///    `RequiredItems` block (highest precision).
+/// 2. Fall back to Steam Workshop text search (`appid=233860`) for dependencies
+///    without a strong RequiredItems match (e.g., local mods or unlisted deps).
+#[command]
+pub async fn find_missing_dependencies(
+    app: tauri::AppHandle,
+    requests: Vec<MissingDepRequest>,
+) -> Value {
+    if requests.is_empty() {
+        return json!({ "results": {}, "error": null });
+    }
+    let client = match build_client(&app) {
+        Ok(c) => c,
+        Err(e) => return json!({ "results": {}, "error": e }),
+    };
+
+    // Deduplicate parent Workshop IDs across all missing dependencies.
+    let mut parent_ids: Vec<String> = Vec::new();
+    let mut seen_parents = HashSet::new();
+    for req in &requests {
+        for pid in &req.parent_workshop_ids {
+            if !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()) && seen_parents.insert(pid.clone()) {
+                parent_ids.push(pid.clone());
+            }
+        }
+    }
+
+    let mut parent_required: HashMap<String, Vec<WorkshopHit>> = HashMap::new();
+    let mut network_error: Option<String> = None;
+
+    let fetched_parents: Vec<(String, Result<Vec<WorkshopHit>, String>)> = stream::iter(parent_ids)
+        .map(|pid| {
+            let client = client.clone();
+            async move {
+                let res = fetch_required_items(&client, &pid).await;
+                (pid, res)
+            }
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
+
+    for (pid, res) in fetched_parents {
+        match res {
+            Ok(items) => {
+                parent_required.insert(pid, items);
+            }
+            Err(e) => {
+                if network_error.is_none() {
+                    network_error = Some(e);
+                }
+            }
+        }
+    }
+
+    // First pass: match against RequiredItems; collect deps that still need search.
+    let mut candidates_by_dep: HashMap<String, Vec<DepCandidate>> = HashMap::new();
+    let mut needs_search: Vec<(String, String)> = Vec::new();
+
+    for req in &requests {
+        let stem = dep_stem(&req.dep_filename);
+        let mut req_hits: Vec<(u32, WorkshopHit)> = Vec::new();
+        let mut seen_ids = HashSet::new();
+        for pid in &req.parent_workshop_ids {
+            if let Some(items) = parent_required.get(pid) {
+                for item in items {
+                    if seen_ids.insert(item.id.clone()) {
+                        let score = score_match(&stem, &item.title);
+                        req_hits.push((score, item.clone()));
+                    }
+                }
+            }
+        }
+        req_hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+
+        let best_score = req_hits.first().map(|(s, _)| *s).unwrap_or(0);
+        let mut list = Vec::new();
+        for (score, hit) in req_hits.into_iter().take(4) {
+            let conf = if score >= 70 {
+                "high"
+            } else if score >= 35 {
+                "medium"
+            } else {
+                "low"
+            };
+            list.push(make_candidate(&hit, "requiredItem", conf));
+        }
+
+        // If no RequiredItem matched strongly, also run a Workshop search.
+        if best_score < 60 && !stem.is_empty() {
+            needs_search.push((req.dep_filename.clone(), stem));
+        }
+        candidates_by_dep.insert(req.dep_filename.clone(), list);
+    }
+
+    let search_results: Vec<(String, String, Result<Vec<WorkshopHit>, String>)> =
+        stream::iter(needs_search)
+            .map(|(dep_filename, stem)| {
+                let client = client.clone();
+                async move {
+                    let res = search_workshop_items(&client, &stem).await;
+                    (dep_filename, stem, res)
+                }
+            })
+            .buffer_unordered(3)
+            .collect()
+            .await;
+
+    for (dep_filename, stem, res) in search_results {
+        match res {
+            Ok(hits) => {
+                let entry = candidates_by_dep.entry(dep_filename).or_default();
+                let mut existing: HashSet<String> = entry.iter().map(|c| c.id.clone()).collect();
+                let mut scored: Vec<(u32, WorkshopHit)> = hits
+                    .into_iter()
+                    .filter(|h| !existing.contains(&h.id))
+                    .map(|h| (score_match(&stem, &h.title), h))
+                    .collect();
+                scored.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+
+                for (score, hit) in scored.into_iter().take(3) {
+                    if score == 0 && !entry.is_empty() {
+                        continue;
+                    }
+                    let conf = if score >= 75 {
+                        "high"
+                    } else if score >= 40 {
+                        "medium"
+                    } else {
+                        "low"
+                    };
+                    if existing.insert(hit.id.clone()) {
+                        entry.push(make_candidate(&hit, "search", conf));
+                    }
+                }
+            }
+            Err(e) => {
+                if network_error.is_none() {
+                    network_error = Some(e);
+                }
+            }
+        }
+    }
+
+    let mut results_map = serde_json::Map::new();
+    let mut any_found = false;
+    for req in &requests {
+        let candidates = candidates_by_dep
+            .remove(&req.dep_filename)
+            .unwrap_or_default();
+        if !candidates.is_empty() {
+            any_found = true;
+        }
+        results_map.insert(
+            req.dep_filename.clone(),
+            json!({
+                "depFilename": req.dep_filename,
+                "candidates": candidates,
+            }),
+        );
+    }
+
+    json!({
+        "results": Value::Object(results_map),
+        "error": if any_found { Value::Null } else { json!(network_error) },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_required_items_block_from_workshop_html() {
+        let html = r#"
+        <div class="rightDetailsBlock">
+          <div class="requiredItemsContainer" id="RequiredItems">
+            <a href="https://steamcommunity.com/workshop/filedetails/?id=1358096888" target="_blank">
+              <div class="requiredItem">Reactive World</div>
+            </a>
+            <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=2142406806">
+              <div class="requiredItem">Universal Wasteland Expansion &amp; Patches</div>
+            </a>
+          </div>
+        </div>
+        <div class="panel">
+          <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=999999">
+            <div class="requiredItem">Unrelated Footer Link</div>
+          </a>
+        </div>
+        "#;
+
+        let items = parse_required_items_html(html);
+        assert_eq!(
+            items,
+            vec![
+                WorkshopHit {
+                    id: "1358096888".into(),
+                    title: "Reactive World".into(),
+                },
+                WorkshopHit {
+                    id: "2142406806".into(),
+                    title: "Universal Wasteland Expansion & Patches".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_workshop_search_results_html() {
+        let html = r#"
+        <div class="workshopItem">
+          <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1691422256&searchtext=dark+ui" class="ugc" data-publishedfileid="1691422256"></a>
+          <div class="workshopItemTitle ellipsis">Dark UI</div>
+        </div>
+        <div class="workshopItem">
+          <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=765190000" data-publishedfileid="765190000"></a>
+          <div class="workshopItemTitle ellipsis">Transparent UI &amp; Dark Theme</div>
+        </div>
+        "#;
+
+        let items = parse_workshop_search_html(html);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "1691422256");
+        assert_eq!(items[0].title, "Dark UI");
+        assert_eq!(items[1].title, "Transparent UI & Dark Theme");
+    }
+
+    #[test]
+    fn scores_mod_filename_against_workshop_titles() {
+        assert_eq!(score_match(&dep_stem("Reactive World.mod"), "Reactive World"), 100);
+        assert!(score_match(&dep_stem("256_Squad_Limit.mod"), "256 Squad Limit") >= 95);
+        assert!(score_match(&dep_stem("Dark UI.mod"), "Dark UI - Updated") >= 80);
+        assert_eq!(score_match(&dep_stem("Reactive World.mod"), "Cute Cat Ears"), 0);
+    }
 }

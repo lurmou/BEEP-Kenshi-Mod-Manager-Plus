@@ -3440,6 +3440,123 @@ function enableDependenciesForDep(dep) {
   renderColumns();
 }
 
+let missingDepResults = {};
+let findingMissingDeps = false;
+
+function extractWorkshopId(mod) {
+  if (!mod || mod.source !== 'steam' || !mod.url) return null;
+  const match = String(mod.url).match(/[?&]id=(\d+)/);
+  return match ? match[1] : null;
+}
+
+async function findMissingDependenciesFor(entries) {
+  if (findingMissingDeps || !entries || entries.length === 0) return;
+  if (!window.api?.findMissingDependencies) {
+    setStatus(t('health.findMissingDepsUnavailable'), 'error');
+    return;
+  }
+
+  const byDep = new Map();
+  for (const entry of entries) {
+    const dep = entry.dep;
+    if (!dep) continue;
+    const key = dep.toLowerCase();
+    if (!byDep.has(key)) {
+      byDep.set(key, { depFilename: dep, parentWorkshopIds: new Set() });
+    }
+    const pid = extractWorkshopId(entry.mod);
+    if (pid) byDep.get(key).parentWorkshopIds.add(pid);
+  }
+  const requests = Array.from(byDep.values()).map((item) => ({
+    depFilename: item.depFilename,
+    parentWorkshopIds: Array.from(item.parentWorkshopIds),
+  }));
+  if (requests.length === 0) return;
+
+  findingMissingDeps = true;
+  renderHealthModal();
+  try {
+    const response = await window.api.findMissingDependencies(requests);
+    const results = response?.results || {};
+    let foundDeps = 0;
+    for (const req of requests) {
+      const record = results[req.depFilename] || { depFilename: req.depFilename, candidates: [] };
+      missingDepResults[req.depFilename.toLowerCase()] = record;
+      if ((record.candidates || []).length > 0) foundDeps += 1;
+    }
+    if (response?.error && foundDeps === 0) {
+      setStatus(t('health.findMissingDepsFailed'), 'error');
+    } else if (foundDeps > 0) {
+      setStatus(
+        t('health.findMissingDepsDone', { found: foundDeps, total: requests.length }),
+        'success',
+      );
+    } else {
+      setStatus(t('health.findMissingDepsNone'), 'info');
+    }
+  } catch {
+    setStatus(t('health.findMissingDepsFailed'), 'error');
+  } finally {
+    findingMissingDeps = false;
+    renderHealthModal();
+  }
+}
+
+function buildMissingDepCandidatesEl(depFilename) {
+  const record = missingDepResults[depFilename.toLowerCase()];
+  if (!record) return null;
+
+  const box = document.createElement('div');
+  box.className = 'health-dep-candidates';
+  const candidates = record.candidates || [];
+  if (candidates.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'health-dep-candidate-empty';
+    empty.textContent = t('health.findMissingDepsEmpty');
+    box.appendChild(empty);
+    return box;
+  }
+
+  for (const item of candidates) {
+    const row = document.createElement('div');
+    row.className = 'health-dep-candidate';
+
+    const info = document.createElement('div');
+    info.className = 'health-dep-candidate-info';
+
+    const badge = document.createElement('span');
+    badge.className = item.source === 'requiredItem'
+      ? 'health-dep-badge health-dep-badge-required'
+      : 'health-dep-badge';
+    badge.textContent = item.source === 'requiredItem'
+      ? t('health.depSourceRequired')
+      : t('health.depSourceSearch');
+    info.appendChild(badge);
+
+    const title = document.createElement('span');
+    title.className = 'health-dep-candidate-title';
+    title.textContent = item.title;
+    title.title = item.title;
+    info.appendChild(title);
+    row.appendChild(info);
+
+    const actions = document.createElement('div');
+    actions.className = 'health-inline-actions';
+    actions.appendChild(healthButton(t('health.openInSteam'), () => {
+      window.api.openExternal(item.steamUrl).catch(() => {
+        window.api.openExternal(item.url).catch(() => {});
+      });
+    }));
+    actions.appendChild(healthButton(t('health.openWorkshop'), () => {
+      window.api.openExternal(item.url).catch(() => {});
+    }));
+    row.appendChild(actions);
+
+    box.appendChild(row);
+  }
+  return box;
+}
+
 function appendDependencySection(health) {
   const report = health.dependency;
   if (!report || report.withDeps.length === 0) return;
@@ -3462,6 +3579,14 @@ function appendDependencySection(health) {
 
   const actions = document.createElement('div');
   actions.className = 'health-row health-row-actions';
+  if (report.missing.length > 0 && window.api?.findMissingDependencies) {
+    const findAllBtn = healthButton(
+      findingMissingDeps ? t('health.findingMissingDeps') : t('health.findMissingDeps'),
+      () => findMissingDependenciesFor(report.missing),
+    );
+    findAllBtn.disabled = findingMissingDeps;
+    actions.appendChild(findAllBtn);
+  }
   if (report.inactive.length > 0) {
     actions.appendChild(healthButton(t('deps.enableAll'), () => {
       enableAllDependencies();
@@ -3626,13 +3751,34 @@ function renderHealthModal() {
     }
   }
 
+  if (health.dependency.missing.length > 1 && window.api?.findMissingDependencies) {
+    const batchRow = document.createElement('div');
+    batchRow.className = 'health-row health-row-actions';
+    const batchBtn = healthButton(
+      findingMissingDeps ? t('health.findingMissingDeps') : t('health.findMissingDeps'),
+      () => findMissingDependenciesFor(health.dependency.missing),
+    );
+    batchBtn.disabled = findingMissingDeps;
+    batchRow.appendChild(batchBtn);
+    summary.appendChild(batchRow);
+  }
+
   for (const entry of health.dependency.missing) {
     const row = healthActionRow({
       label: t('health.missingDecision', { mod: entry.mod.displayName, dep: entry.dep }),
       detail: t('deps.status.missing'),
       onLocate: () => locateFromHealth(entry.mod.filename),
     });
-    row.querySelector('.health-inline-actions').appendChild(healthButton(
+    const inlineActions = row.querySelector('.health-inline-actions');
+    if (window.api?.findMissingDependencies) {
+      const findBtn = healthButton(
+        findingMissingDeps ? t('health.findingMissingDeps') : t('health.findDep'),
+        () => findMissingDependenciesFor([entry]),
+      );
+      findBtn.disabled = findingMissingDeps;
+      inlineActions.appendChild(findBtn);
+    }
+    inlineActions.appendChild(healthButton(
       t('health.searchWorkshop'),
       () => {
         const url = `https://steamcommunity.com/workshop/browse/?appid=233860&searchtext=${encodeURIComponent(entry.dep)}`;
@@ -3640,6 +3786,8 @@ function renderHealthModal() {
       },
     ));
     summary.appendChild(row);
+    const candidatesEl = buildMissingDepCandidatesEl(entry.dep);
+    if (candidatesEl) summary.appendChild(candidatesEl);
   }
 
   for (const update of health.updates.slice(0, 5)) {

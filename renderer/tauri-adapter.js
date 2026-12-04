@@ -78,6 +78,7 @@
 
     detectSteam: () => invoke('detect_steam'),
     fetchWorkshopDetails: (workshopIds) => invoke('fetch_workshop_details', { workshopIds }),
+    findMissingDependencies: (requests) => invoke('find_missing_dependencies', { requests }),
     checkForUpdate: () => invoke('check_for_update'),
     downloadUpdate: (downloadUrl) => invoke('download_update', { downloadUrl }),
     testProxy: (proxy) => invoke('test_proxy', { proxy }),

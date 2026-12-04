@@ -77,6 +77,7 @@ fn main() {
             commands_webview::close_embedded_panel,
             steam::detect_steam,
             commands_network::fetch_workshop_details,
+            commands_network::find_missing_dependencies,
             commands_network::test_proxy,
             updater::check_for_update,
             updater::download_update,
