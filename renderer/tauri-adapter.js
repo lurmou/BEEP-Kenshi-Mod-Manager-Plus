@@ -79,6 +79,31 @@
     detectSteam: () => invoke('detect_steam'),
     fetchWorkshopDetails: (workshopIds) => invoke('fetch_workshop_details', { workshopIds }),
     findMissingDependencies: (requests) => invoke('find_missing_dependencies', { requests }),
+    discoverTranslateProviders: () => invoke('discover_translate_providers'),
+    ensureTranslateProvider: (providerId) => invoke('ensure_translate_provider', { providerId }),
+    openTranslateProviderUi: (providerId, route) => invoke('open_translate_provider_ui', { providerId, route }),
+    ecoTranslatePreview: (providerId, gamePath, mods) => invoke('eco_translate_preview', { providerId, gamePath, mods }),
+    ecoTranslateSync: (providerId, gamePath, mods, options) => invoke('eco_translate_sync', {
+      providerId,
+      gamePath,
+      mods,
+      useMt: options?.useMt,
+      excludeMods: options?.excludeMods,
+    }),
+    ecoTranslateCancel: (providerId, jobId) => invoke('eco_translate_cancel', { providerId, jobId }),
+    onTranslateProgress: (callback) => {
+      const globalTauri = window.__TAURI__;
+      if (globalTauri?.event?.listen) {
+        const unlisten = globalTauri.event.listen('translate-progress', (event) => {
+          callback(event.payload);
+        });
+        if (unlisten && typeof unlisten.then === 'function') {
+          return () => { unlisten.then((fn) => fn()); };
+        }
+        return unlisten;
+      }
+      return subscribable('translateProgress')(callback);
+    },
     checkForUpdate: () => invoke('check_for_update'),
     downloadUpdate: (downloadUrl) => invoke('download_update', { downloadUrl }),
     testProxy: (proxy) => invoke('test_proxy', { proxy }),

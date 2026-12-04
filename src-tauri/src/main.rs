@@ -4,6 +4,7 @@ use tauri::Manager;
 
 mod binary_parser;
 mod commands;
+mod commands_ecosystem;
 mod commands_fs;
 mod commands_launch;
 mod commands_links;
@@ -79,6 +80,12 @@ fn main() {
             commands_network::fetch_workshop_details,
             commands_network::find_missing_dependencies,
             commands_network::test_proxy,
+            commands_ecosystem::discover_translate_providers,
+            commands_ecosystem::ensure_translate_provider,
+            commands_ecosystem::open_translate_provider_ui,
+            commands_ecosystem::eco_translate_preview,
+            commands_ecosystem::eco_translate_sync,
+            commands_ecosystem::eco_translate_cancel,
             updater::check_for_update,
             updater::download_update,
             mods::discover_mods,

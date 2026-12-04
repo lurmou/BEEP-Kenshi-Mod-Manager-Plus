@@ -693,6 +693,33 @@ body.kenshi-theme .workshop-update-badge {
   color: #9ae0b0;
 }
 
+.health-translate-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.health-translate-progress-text {
+  font-size: 11px;
+  color: #c8c8d4;
+}
+
+.health-translate-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #2b2b34;
+  overflow: hidden;
+}
+
+.health-translate-bar-fill {
+  height: 100%;
+  background: #4ea86d;
+  transition: width 0.2s ease;
+}
+
 .health-empty {
   color: #8a8a94;
   font-size: 13px;
