@@ -237,7 +237,7 @@ fn is_workshop_path(path: &std::path::Path) -> bool {
     normalized.contains("\\steamapps\\workshop\\content\\233860\\")
 }
 
-fn is_workshop_install() -> bool {
+pub(crate) fn is_workshop_install() -> bool {
     std::env::current_exe()
         .ok()
         .map(|path| is_workshop_path(&path))

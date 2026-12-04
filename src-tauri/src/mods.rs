@@ -4,9 +4,16 @@
 //! an optional int32 (header >= 17), then four length-prefixed UTF-8 strings
 //! (author, description, dependencies, references).
 
+use crate::commands_links::is_dir_link;
+use rayon::prelude::*;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
+
+/// Guard against corrupted length prefixes allocating huge buffers.
+const MAX_HEADER_STRING_LEN: usize = 4 * 1024 * 1024;
 
 fn skippable(s: &str) -> bool {
     matches!(
@@ -15,16 +22,19 @@ fn skippable(s: &str) -> bool {
     )
 }
 
-struct Reader<'a> {
-    data: &'a [u8],
-    offset: usize,
+struct HeaderReader<R> {
+    inner: R,
 }
 
-impl<'a> Reader<'a> {
+impl<R: Read> HeaderReader<R> {
+    fn new(inner: R) -> Self {
+        Self { inner }
+    }
+
     fn i32(&mut self) -> Option<i32> {
-        let bytes = self.data.get(self.offset..self.offset + 4)?;
-        self.offset += 4;
-        Some(i32::from_le_bytes(bytes.try_into().ok()?))
+        let mut buf = [0u8; 4];
+        self.inner.read_exact(&mut buf).ok()?;
+        Some(i32::from_le_bytes(buf))
     }
 
     fn string(&mut self) -> Option<String> {
@@ -32,24 +42,22 @@ impl<'a> Reader<'a> {
         if len <= 0 {
             return Some(String::new());
         }
-        let start = self.offset;
-        let end = start + len as usize;
-        let bytes = self.data.get(start..end)?;
-        self.offset = end;
-        Some(String::from_utf8_lossy(bytes).into_owned())
+        let len = len as usize;
+        if len > MAX_HEADER_STRING_LEN {
+            return None;
+        }
+        let mut buf = vec![0u8; len];
+        self.inner.read_exact(&mut buf).ok()?;
+        Some(String::from_utf8_lossy(&buf).into_owned())
     }
 }
 
-/// Parse the binary header of a .mod file. Returns metadata or null on failure.
+/// Parse only the binary header of a .mod file without reading the rest of the
+/// file into memory. Large overhaul mods can be 50+ MB while the header is only
+/// a few hundred bytes.
 fn parse_mod_file(path: &Path) -> Option<Value> {
-    let data = fs::read(path).ok()?;
-    if data.len() < 8 {
-        return None;
-    }
-    let mut r = Reader {
-        data: &data,
-        offset: 0,
-    };
+    let file = fs::File::open(path).ok()?;
+    let mut r = HeaderReader::new(BufReader::with_capacity(8192, file));
     let header = r.i32()?;
     if header <= 15 {
         return None;
@@ -123,105 +131,105 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-fn scan_folder(folder: &Path, active: &[String], source: &str) -> Vec<Value> {
-    let mut mods = Vec::new();
-    let entries = match fs::read_dir(folder) {
-        Ok(e) => e,
-        Err(_) => return mods,
+fn build_active_index(active: &[String]) -> HashMap<String, usize> {
+    let mut map = HashMap::with_capacity(active.len());
+    for (idx, name) in active.iter().enumerate() {
+        map.entry(name.to_ascii_lowercase()).or_insert(idx);
+    }
+    map
+}
+
+fn scan_folder(folder: &Path, active_index: &HashMap<String, usize>, source: &str) -> Vec<Value> {
+    let entries: Vec<_> = match fs::read_dir(folder) {
+        Ok(e) => e.flatten().collect(),
+        Err(_) => return Vec::new(),
     };
 
-    for entry in entries.flatten() {
-        let ty = match entry.file_type() {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-        if !ty.is_dir() || ty.is_symlink() {
-            continue;
-        }
-        let dir = entry.path();
-        let mod_file = match fs::read_dir(&dir) {
-            Ok(files) => files.flatten().find_map(|f| {
+    let mut mods: Vec<Value> = entries
+        .into_par_iter()
+        .filter_map(|entry| {
+            let ty = entry.file_type().ok()?;
+            if !ty.is_dir() || is_dir_link(ty) {
+                return None;
+            }
+            let dir = entry.path();
+            let mod_file = fs::read_dir(&dir).ok()?.flatten().find_map(|f| {
                 let name = f.file_name().to_string_lossy().into_owned();
                 if name.to_ascii_lowercase().ends_with(".mod") {
                     Some(name)
                 } else {
                     None
                 }
-            }),
-            Err(_) => continue,
-        };
-        let mod_file = match mod_file {
-            Some(f) => f,
-            None => continue,
-        };
+            })?;
 
-        let mod_path = dir.join(&mod_file);
-        let metadata = parse_mod_file(&mod_path);
-        if metadata.is_none() {
-            log::debug!("could not parse mod header: {}", mod_path.display());
-        }
-        let base = Path::new(&mod_file)
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+            let mod_path = dir.join(&mod_file);
+            let metadata = parse_mod_file(&mod_path);
+            if metadata.is_none() {
+                log::debug!("could not parse mod header: {}", mod_path.display());
+            }
+            let base = Path::new(&mod_file)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
 
-        let img = dir.join(format!("_{}.img", base));
-        let image_path = if img.exists() {
-            Some(img.to_string_lossy().into_owned())
-        } else {
-            None
-        };
+            let img = dir.join(format!("_{}.img", base));
+            let image_path = if img.exists() {
+                Some(img.to_string_lossy().into_owned())
+            } else {
+                None
+            };
 
-        let dir_name = entry.file_name().to_string_lossy().into_owned();
-        let url = if source == "steam" {
-            format!(
-                "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
-                dir_name
-            )
-        } else {
-            format!(
-                "https://www.nexusmods.com/kenshi/search/?gsearch={}",
-                percent_encode(&base)
-            )
-        };
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            let url = if source == "steam" {
+                format!(
+                    "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
+                    dir_name
+                )
+            } else {
+                format!(
+                    "https://www.nexusmods.com/kenshi/search/?gsearch={}",
+                    percent_encode(&base)
+                )
+            };
 
-        let order_index = active.iter().position(|f| f == &mod_file);
-        let get_str = |key: &str| -> String {
-            metadata
-                .as_ref()
-                .and_then(|m| m.get(key))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string()
-        };
-        let get_arr = |key: &str| -> Value {
-            metadata
-                .as_ref()
-                .and_then(|m| m.get(key))
-                .cloned()
-                .unwrap_or_else(|| json!([]))
-        };
+            let order_index = active_index.get(&mod_file.to_ascii_lowercase()).copied();
+            let get_str = |key: &str| -> String {
+                metadata
+                    .as_ref()
+                    .and_then(|m| m.get(key))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let get_arr = |key: &str| -> Value {
+                metadata
+                    .as_ref()
+                    .and_then(|m| m.get(key))
+                    .cloned()
+                    .unwrap_or_else(|| json!([]))
+            };
 
-        mods.push(json!({
-            "filename": mod_file,
-            "displayName": base,
-            "filePath": mod_path.to_string_lossy(),
-            "imagePath": image_path,
-            "url": url,
-            "author": get_str("author"),
-            "description": get_str("description"),
-            "version": metadata.as_ref().and_then(|m| m.get("version")).cloned().unwrap_or(json!(0)),
-            "dependencies": get_arr("dependencies"),
-            "references": get_arr("references"),
-            "source": source,
-            "active": order_index.is_some(),
-            "order": order_index.map(|i| i as i64).unwrap_or(-1),
-            "parseError": metadata.is_none(),
-        }));
-    }
-    // read_dir order is filesystem-specific; sort so duplicate resolution and
-    // tie-breaking between identically named mods are stable across runs.
+            Some(json!({
+                "filename": mod_file,
+                "displayName": base,
+                "filePath": mod_path.to_string_lossy(),
+                "imagePath": image_path,
+                "url": url,
+                "author": get_str("author"),
+                "description": get_str("description"),
+                "version": metadata.as_ref().and_then(|m| m.get("version")).cloned().unwrap_or(json!(0)),
+                "dependencies": get_arr("dependencies"),
+                "references": get_arr("references"),
+                "source": source,
+                "active": order_index.is_some(),
+                "order": order_index.map(|i| i as i64).unwrap_or(-1),
+                "parseError": metadata.is_none(),
+            }))
+        })
+        .collect();
+    // read_dir + parallel scan order is nondeterministic; sort so duplicate
+    // resolution and tie-breaking between identically named mods stay stable.
     mods.sort_by(|a, b| {
         let pa = a.get("filePath").and_then(|v| v.as_str()).unwrap_or("");
         let pb = b.get("filePath").and_then(|v| v.as_str()).unwrap_or("");
@@ -356,7 +364,7 @@ fn link_target(mods_dir: &Path, filename: &str) -> Option<PathBuf> {
     let stem = Path::new(filename).file_stem()?;
     let link = mods_dir.join(stem);
     let meta = fs::symlink_metadata(&link).ok()?;
-    if !meta.file_type().is_symlink() {
+    if !is_dir_link(meta.file_type()) {
         return None;
     }
     let target = fs::read_link(&link).ok()?;
@@ -384,10 +392,11 @@ fn discover_mods_blocking(config: Value) -> Value {
 
     let game = Path::new(game_path);
     let active = read_mods_cfg(game);
-    let local = scan_folder(&resolve_dir(game, "Mods"), &active, "local");
+    let active_index = build_active_index(&active);
+    let local = scan_folder(&resolve_dir(game, "Mods"), &active_index, "local");
 
     let steam = if !steam_path.is_empty() && steam_path != "NONE" {
-        scan_folder(Path::new(steam_path), &active, "steam")
+        scan_folder(Path::new(steam_path), &active_index, "steam")
     } else {
         Vec::new()
     };
@@ -405,4 +414,109 @@ fn discover_mods_blocking(config: Value) -> Value {
     all.extend(steam);
     mark_duplicates(&mut all, &preferred, &game.join("Mods"));
     json!(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn encode_mod_header(
+        header: i32,
+        version: i32,
+        author: &str,
+        description: &str,
+        deps: &str,
+        refs: &str,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&header.to_le_bytes());
+        out.extend_from_slice(&version.to_le_bytes());
+        if header >= 17 {
+            out.extend_from_slice(&0i32.to_le_bytes());
+        }
+        for s in [author, description, deps, refs] {
+            out.extend_from_slice(&(s.len() as i32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        }
+        out
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "beep-mods-test-{tag}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn parses_mod_header_without_needing_full_body() {
+        let dir = temp_dir("header");
+        let path = dir.join("Sample.mod");
+        let mut bytes = encode_mod_header(
+            17,
+            42,
+            "Beep",
+            "Cyber Beep",
+            "gamedata.base,Rebirth.mod,BaseLib.mod",
+            "Dialogue.mod,RefMod.mod",
+        );
+        // Append trailing payload to ensure streaming stops after header.
+        bytes.extend(std::iter::repeat_n(0xABu8, 64 * 1024));
+        fs::write(&path, bytes).unwrap();
+
+        let meta = parse_mod_file(&path).expect("header should parse");
+        assert_eq!(meta["version"], 42);
+        assert_eq!(meta["author"], "Beep");
+        assert_eq!(meta["description"], "Cyber Beep");
+        assert_eq!(meta["dependencies"], json!(["BaseLib.mod"]));
+        assert_eq!(meta["references"], json!(["RefMod.mod"]));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_invalid_or_oversized_mod_headers() {
+        let dir = temp_dir("invalid");
+        let old_hdr = dir.join("Old.mod");
+        fs::write(&old_hdr, encode_mod_header(15, 1, "a", "b", "", "")).unwrap();
+        assert!(parse_mod_file(&old_hdr).is_none());
+
+        let corrupt = dir.join("Corrupt.mod");
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&17i32.to_le_bytes());
+        bytes.extend_from_slice(&1i32.to_le_bytes());
+        bytes.extend_from_slice(&0i32.to_le_bytes());
+        bytes.extend_from_slice(&(i32::MAX).to_le_bytes());
+        fs::write(&corrupt, bytes).unwrap();
+        assert!(parse_mod_file(&corrupt).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_matches_mods_cfg_case_insensitively() {
+        let dir = temp_dir("scan");
+        let mod_dir = dir.join("MyMod");
+        fs::create_dir_all(&mod_dir).unwrap();
+        fs::write(
+            mod_dir.join("MyMod.mod"),
+            encode_mod_header(16, 3, "Author", "Desc", "", ""),
+        )
+        .unwrap();
+
+        let active_index = build_active_index(&["other.mod".to_string(), "mymod.mod".to_string()]);
+        let found = scan_folder(&dir, &active_index, "local");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["active"], true);
+        assert_eq!(found[0]["order"], 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

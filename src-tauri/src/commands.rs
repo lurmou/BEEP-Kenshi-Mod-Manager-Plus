@@ -31,20 +31,91 @@ pub fn save_config(app: tauri::AppHandle, config: Value) -> Result<(), String> {
         let _ = fs::copy(&path, path.with_file_name("config.json.bak"));
     }
     let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| e.to_string())?;
+    write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())?;
     state::set_config(&app, config);
     Ok(())
 }
 
 /// Portable data folder: next to the executable, matching Electron's
 /// `app.isPackaged ? path.dirname(app.getPath('exe')) : __dirname`.
+/// Steam Workshop copies are managed by Steam, so writing user modpacks or
+/// databases into the Workshop folder risks losing them on Workshop updates;
+/// redirect those installs to the per-user AppData directory instead.
 fn portable_dir(app: &tauri::AppHandle) -> PathBuf {
+    if crate::updater::is_workshop_install() {
+        return state::user_data_dir(app);
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
             return parent.to_path_buf();
         }
     }
     state::user_data_dir(app)
+}
+
+fn legacy_pack_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Sanitize a modpack name into a safe cross-platform filename while preserving
+/// Unicode characters (so non-ASCII names like Chinese/Japanese packs do not
+/// collapse into identical `____.json` files).
+fn sanitize_pack_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        return "unnamed".to_string();
+    }
+    if is_windows_reserved_name(trimmed) {
+        return format!("_{trimmed}");
+    }
+    trimmed.to_string()
 }
 
 /// Port of config-store.js loadPacks / savePack / deletePack.
@@ -72,28 +143,41 @@ pub fn get_packs(app: tauri::AppHandle) -> Value {
 pub fn save_pack(app: tauri::AppHandle, pack: Value) -> Result<(), String> {
     let dir = portable_dir(&app).join("modpacks");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let name = pack
+    let raw_name = pack
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("unnamed")
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
-        .collect::<String>();
+        .unwrap_or("unnamed");
+    let name = sanitize_pack_filename(raw_name);
     let text = serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?;
-    fs::write(dir.join(format!("{}.json", name)), text).map_err(|e| e.to_string())
+    write_atomic(&dir.join(format!("{}.json", name)), text.as_bytes()).map_err(|e| e.to_string())
+}
+
+fn delete_pack_in_dir(dir: &Path, pack_name: &str) -> Result<(), String> {
+    let safe = sanitize_pack_filename(pack_name);
+    let path = dir.join(format!("{}.json", safe));
+    if path.exists() {
+        return fs::remove_file(path).map_err(|e| e.to_string());
+    }
+    // Fall back to legacy ASCII-only filenames created before Unicode support,
+    // but only when the file's stored name matches to avoid deleting a sibling.
+    let legacy = legacy_pack_filename(pack_name);
+    if legacy != safe {
+        let legacy_path = dir.join(format!("{}.json", legacy));
+        if let Ok(text) = fs::read_to_string(&legacy_path) {
+            if let Ok(val) = serde_json::from_str::<Value>(&text) {
+                if val.get("name").and_then(|v| v.as_str()) == Some(pack_name) {
+                    return fs::remove_file(legacy_path).map_err(|e| e.to_string());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn delete_pack(app: tauri::AppHandle, pack_name: String) -> Result<(), String> {
-    let safe = pack_name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
-        .collect::<String>();
-    let path = portable_dir(&app).join("modpacks").join(format!("{}.json", safe));
-    if path.exists() {
-        fs::remove_file(path).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let dir = portable_dir(&app).join("modpacks");
+    delete_pack_in_dir(&dir, &pack_name)
 }
 
 /// Port of the mod-database handlers in main.js:181-200.
@@ -376,6 +460,36 @@ mod tests {
         write_atomic(&path, b"new").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert!(!dir.join("mods.cfg.tmp").exists());
+    }
+
+    #[test]
+    fn sanitize_pack_filename_preserves_unicode_and_blocks_unsafe_names() {
+        assert_eq!(sanitize_pack_filename("战斗增强"), "战斗增强");
+        assert_eq!(sanitize_pack_filename("画质优化"), "画质优化");
+        assert_ne!(
+            sanitize_pack_filename("战斗增强"),
+            sanitize_pack_filename("画质优化")
+        );
+        assert_eq!(sanitize_pack_filename("../evil:pack*"), "_evil_pack_");
+        assert_eq!(sanitize_pack_filename("CON"), "_CON");
+        assert_eq!(sanitize_pack_filename("   ...  "), "unnamed");
+    }
+
+    #[test]
+    fn delete_pack_handles_unicode_and_legacy_files_safely() {
+        let dir = temp_data_dir("packs");
+        let legacy = dir.join("____.json");
+        fs::write(&legacy, r#"{"name":"战斗增强"}"#).unwrap();
+
+        // Deleting a different 4-char CJK pack must NOT remove the legacy file.
+        delete_pack_in_dir(&dir, "画质优化").unwrap();
+        assert!(legacy.exists());
+
+        // Deleting the matching legacy pack removes it cleanly.
+        delete_pack_in_dir(&dir, "战斗增强").unwrap();
+        assert!(!legacy.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn write_load_order_for_test(dir: &Path, content: &str) -> bool {
