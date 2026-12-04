@@ -228,9 +228,38 @@ fn remember_resolved(info: &Value) {
     }
 }
 
+/// Workshop copies are updated by Steam. Letting the in-app updater replace the
+/// executable would fight the Steam client and could be overwritten on the next
+/// Workshop update, so updates are disabled when the executable lives under
+/// `steamapps/workshop/content/233860/`.
+fn is_workshop_path(path: &std::path::Path) -> bool {
+    let normalized = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    normalized.contains("\\steamapps\\workshop\\content\\233860\\")
+}
+
+fn is_workshop_install() -> bool {
+    std::env::current_exe()
+        .ok()
+        .map(|path| is_workshop_path(&path))
+        .unwrap_or(false)
+}
+
 /// Look for a newer version. Custom manifests win; GitHub is the fallback.
 #[command]
 pub async fn check_for_update(app: tauri::AppHandle) -> Value {
+    if is_workshop_install() {
+        return json!({
+            "hasUpdate": false,
+            "currentVersion": app_version(),
+            "latestVersion": app_version(),
+            "downloadUrl": null,
+            "releaseUrl": format!("https://github.com/{}/releases/latest", GITHUB_REPO),
+            "releaseName": "",
+            "body": "",
+            "source": "steam-workshop",
+            "managedBySteam": true,
+        });
+    }
     for url in CUSTOM_SOURCES {
         if let Some(result) = check_custom_source(&app, url).await {
             remember_resolved(&result);
@@ -265,6 +294,9 @@ pub async fn download_update(
     app: tauri::AppHandle,
     download_url: String,
 ) -> Value {
+    if is_workshop_install() {
+        return json!({ "success": false, "error": "Updates for the Steam Workshop copy are managed by Steam." });
+    }
     if !cfg!(windows) {
         return json!({ "success": false, "error": "Automatic install is only supported on Windows. Please download the update manually." });
     }
@@ -473,4 +505,26 @@ fn find_app_root(dir: &Path, exe_name: &str) -> PathBuf {
         }
     }
     dir.to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_workshop_path;
+    use std::path::Path;
+
+    #[test]
+    fn detects_workshop_install_paths() {
+        assert!(is_workshop_path(Path::new(
+            r"C:\Program Files (x86)\Steam\steamapps\workshop\content\233860\3618459884\beep.exe"
+        )));
+        assert!(is_workshop_path(Path::new(
+            "D:/SteamLibrary/steamapps/workshop/content/233860/123/beep.exe"
+        )));
+        assert!(!is_workshop_path(Path::new(
+            r"C:\SteamLibrary\steamapps\common\Kenshi\beep.exe"
+        )));
+        assert!(!is_workshop_path(Path::new(
+            r"C:\SteamLibrary\steamapps\workshop\content\2338600\beep.exe"
+        )));
+    }
 }

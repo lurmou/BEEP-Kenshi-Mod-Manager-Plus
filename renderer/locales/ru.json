@@ -226,6 +226,7 @@
   "status.checkingUpdate": "Проверка обновлений...",
   "status.updateCheckFailed": "Не удалось проверить обновления.",
   "status.upToDate": "У вас последняя версия (v{version}).",
+  "status.updateManagedBySteam": "Эта копия обновляется через Мастерскую Steam. Проверяйте новые версии в Steam.",
   "status.updateAvailable": "Доступно обновление v{version}! Скачайте вручную с GitHub.",
   "status.updateCancelled": "Обновление отменено.",
   "status.downloading": "Скачивание v{version}...",

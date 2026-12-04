@@ -456,6 +456,7 @@
   "status.updateCheckFailed": "Could not check for updates.",
   "status.updateCheckFailedManual": "Could not reach the update server (GitHub may be blocked). Opening the download page — grab the latest .zip from there.",
   "status.upToDate": "You're on the latest version (v{version}).",
+  "status.updateManagedBySteam": "This copy is updated by Steam Workshop. Check Steam for new versions.",
   "status.updateAvailable": "Update v{version} available! Download manually from GitHub.",
   "status.updateCancelled": "Update cancelled.",
   "status.downloading": "Downloading v{version}...",

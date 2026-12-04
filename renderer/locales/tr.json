@@ -226,6 +226,7 @@
   "status.checkingUpdate": "Güncellemeler kontrol ediliyor...",
   "status.updateCheckFailed": "Güncellemeler kontrol edilemedi.",
   "status.upToDate": "En son sürümü kullanıyorsunuz (v{version}).",
+  "status.updateManagedBySteam": "Bu kopya Steam Atölyesi tarafından güncellenir. Yeni sürümler için Steam'i kontrol edin.",
   "status.updateAvailable": "v{version} güncellemesi mevcut! GitHub'dan elle indirin.",
   "status.updateCancelled": "Güncelleme iptal edildi.",
   "status.downloading": "v{version} indiriliyor...",

@@ -226,6 +226,7 @@
   "status.checkingUpdate": "Vérification des mises à jour...",
   "status.updateCheckFailed": "Impossible de vérifier les mises à jour.",
   "status.upToDate": "Vous êtes à jour (v{version}).",
+  "status.updateManagedBySteam": "Cette copie est mise à jour via le Steam Workshop. Vérifiez les nouvelles versions dans Steam.",
   "status.updateAvailable": "Mise à jour v{version} disponible ! Téléchargez-la manuellement depuis GitHub.",
   "status.updateCancelled": "Mise à jour annulée.",
   "status.downloading": "Téléchargement de v{version}...",

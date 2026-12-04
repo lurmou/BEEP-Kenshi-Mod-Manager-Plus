@@ -1,27 +1,92 @@
-# Steam Workshop listing
+# Steam Workshop distribution
 
-BEEP Plus is a desktop application, not a gameplay mod. The Workshop listing is a **discovery page**, following the approach used by the original BEEP manager: the item description says that subscribing does nothing and points players to GitHub Releases for the actual download.
+BEEP Plus is a desktop application, not a gameplay mod. Two Workshop patterns are in use for Kenshi tools:
 
-Do **not** upload the executable or `WebView2Loader.dll` as Workshop content. Steam would manage those files as game content, the in-app updater and Steam would compete for the same executable, and a standalone tool is not what the Workshop is designed to distribute.
+1. **Discovery only** — the original BEEP manager (Workshop ID `3704937622`) publishes a placeholder mod and tells players to download from GitHub. Its description says that subscribing does nothing.
+2. **Full delivery** — KenshiFixer (Workshop ID `3618459884`) puts a Windows executable inside a Workshop item and tells subscribers to open it from `steamapps/workshop/content/233860/<id>/`. Steam distributes and updates the files. It has several hundred subscribers and is actively maintained.
 
-## Create the placeholder item
+BEEP Plus supports the second pattern. The application detects when its executable is running from a Workshop content directory and disables the built-in GitHub updater, so Steam remains the only update source for that copy.
 
-1. Launch Kenshi through Steam and choose **Launch Modding Tool** (FCS). Uploading requires the Steam context; running the FCS executable directly is not enough.
-2. In FCS, choose **Create new mod file** and name it:
+## Full delivery
+
+### 1. Build the portable files
+
+```bash
+npm run tauri:build
+```
+
+The executable is written to `src-tauri/target/release/beep-kenshi-mod-manager-plus.exe`. On the GNU toolchain, copy `WebView2Loader.dll` from the same directory as well; the MSVC build is self-contained.
+
+Do not copy `config.json`, logs, mod databases or any personal configuration into the Workshop folder.
+
+### 2. Create the placeholder mod
+
+1. Launch Kenshi through Steam and choose **Launch Modding Tool** (FCS). The upload requires the Steam context; starting the FCS executable directly is not enough.
+2. Choose **Create new mod file** and name it:
    ```text
    BEEP Kenshi Mod Manager Plus
    ```
-3. Save, then exit FCS. This creates:
+3. Save and exit. FCS creates:
    ```text
    Kenshi/mods/BEEP Kenshi Mod Manager Plus/BEEP Kenshi Mod Manager Plus.mod
    ```
-4. Optionally add a short `README.txt` to that folder. Do not add the application binaries.
-5. Launch FCS through Steam again, open the placeholder mod and confirm it is **ACTIVE**.
-6. Click **Steam Workshop** in the FCS toolbar.
-7. Set the title, description and preview image (see below), choose the **GUI** tag, and upload.
-8. On the published Workshop page, set the visibility to public and add or adjust the preview image if the upload dialog did not include it.
 
-## Suggested listing
+### 3. Assemble the item
+
+Put these files next to the `.mod`:
+
+```text
+BEEP Kenshi Mod Manager Plus/
+  BEEP Kenshi Mod Manager Plus.mod   ← created by FCS
+  beep-kenshi-mod-manager-plus.exe
+  WebView2Loader.dll                 ← only when the build needs it
+  README.txt
+  Launch BEEP Plus.bat
+```
+
+`Launch BEEP Plus.bat`:
+
+```bat
+@echo off
+start "" "%~dp0beep-kenshi-mod-manager-plus.exe"
+```
+
+The placeholder mod appears in Kenshi's mod list, but enabling it has no effect. Say so in the description.
+
+### 4. Upload
+
+1. Launch FCS through Steam again, open the placeholder mod and confirm it is **ACTIVE**.
+2. Click **Steam Workshop** in the FCS toolbar.
+3. Set the title, description and preview image, choose the **GUI** tag, and upload.
+4. On the published Workshop page, set visibility to public and add or adjust the preview image if needed.
+5. Tell players how to launch it:
+   ```text
+   Steam → Library → Kenshi → Workshop → Browse local files → Launch BEEP Plus.bat
+   ```
+   Recommend creating a desktop shortcut to the executable.
+
+### 5. Publish updates
+
+1. Replace the executable and `WebView2Loader.dll` in the mod folder.
+2. Update the **Version** section of the Workshop description and the changelog.
+3. Open FCS, select the placeholder mod as **ACTIVE**, click **Steam Workshop**, and update the same item.
+4. Steam delivers the new files to subscribers on its next update.
+
+## Update behavior
+
+When the running executable is under:
+
+```text
+...\steamapps\workshop\content\233860\<id>\
+```
+
+the backend returns `managedBySteam: true` from the update check. The frontend shows "This copy is updated by Steam Workshop" instead of checking GitHub, and the download command refuses to replace the executable. Steam therefore remains the only writer of that directory.
+
+If a player copies the executable outside the Workshop directory, the built-in GitHub updater works normally again. Such a copy is no longer managed by Steam, so that behaviour is intentional.
+
+Unit tests in `src-tauri/src/updater.rs` cover the path detection, including forward-slash paths and the `2338600` prefix trap.
+
+## Suggested listing — full delivery
 
 **Title**
 
@@ -45,12 +110,20 @@ Use `docs/screenshots/main.png`, or a newer screenshot of the main window. A wid
 [h1]BEEP Kenshi Mod Manager Plus[/h1]
 [i]Beep Enhances Every Playthrough[/i]
 
-[b]This is a discovery page, not a gameplay mod.[/b]
-Subscribing does nothing, and enabling it in Kenshi has no effect.
-Download the Windows build from GitHub Releases:
-[url=https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/releases]github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/releases[/url]
+[b]This is a desktop tool delivered through the Workshop, not a gameplay mod.[/b]
+Enabling it in Kenshi does nothing.
 
-Source, documentation and issue tracker:
+[b]How to launch[/b]
+[list]
+[*] Subscribe to this item and wait for Steam to finish downloading it.
+[*] Open Steam → Library → Kenshi → Workshop → Browse local files.
+[*] Run [b]Launch BEEP Plus.bat[/b] or [b]beep-kenshi-mod-manager-plus.exe[/b].
+[*] Create a desktop shortcut if you use it often.
+[/list]
+
+Updates are delivered by Steam. The application disables its GitHub updater when it runs from the Workshop folder.
+
+Source, issue tracker and manual downloads:
 [url=https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus]github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus[/url]
 
 [h2]What it does[/h2]
@@ -68,21 +141,21 @@ Source, documentation and issue tracker:
 [/list]
 
 [h2]Version[/h2]
-1.4.0. See GitHub Releases for the signed package and changelog.
+1.4.0. Steam updates the Workshop copy; GitHub Releases contains the signed standalone package.
 
 [h2]中文说明[/h2]
-本条目仅用于让玩家更容易找到 BEEP Plus，不是游戏模组。订阅或启用都不会改变 Kenshi。请从 GitHub Releases 下载 Windows 版本。
+本条目是桌面工具，不是游戏模组。订阅后在 Steam 库 → Kenshi → 创意工坊 → 浏览本地文件，运行 Launch BEEP Plus.bat。更新由 Steam 负责。
 
 [i]Based on BEEP Kenshi Mod Manager by Derthi (MIT). Kenshi is a trademark of Lo-Fi Games; this tool is unofficial.[/i]
 ```
 
-## Updating the listing
+## Discovery-only alternative
 
-- Change the description, preview image and version text directly on the Workshop page. The placeholder mod does not need to be re-uploaded for a text-only update.
-- When the application version changes, update the **Version** section and the GitHub link if the release URL changes.
-- Keep the first two lines explicit: the item does nothing in game and the download is on GitHub.
-- Do not attach the executable to the Workshop item. Use the signed GitHub release instead.
+If you prefer not to distribute the executable through Steam, use the original BEEP pattern instead:
 
-## After publishing
+- Create the same placeholder mod.
+- Do not add the executable, DLL or launcher.
+- Write in the description that subscribing does nothing and link to GitHub Releases.
+- Update only the description and preview image.
 
-Add the Workshop URL to both READMEs next to the download links. The existing `README.md` and `README.zh-CN.md` use the GitHub Releases URL as the primary download, which should remain the source of truth.
+This has the least policy and update risk, but players need two steps: subscribe for discovery, then download from GitHub.

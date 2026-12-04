@@ -1129,6 +1129,12 @@ updateBtn.addEventListener('click', async () => {
     return;
   }
 
+  if (info.managedBySteam) {
+    setStatus(t('status.updateManagedBySteam'), 'success');
+    updateBtn.disabled = false;
+    return;
+  }
+
   if (!info.hasUpdate) {
     setStatus(t('status.upToDate', { version: info.currentVersion }), 'success');
     updateBtn.disabled = false;
@@ -1207,7 +1213,7 @@ async function autoCheckForUpdate() {
   } catch {
     return; // offline is normal, never surface it on startup
   }
-  if (!info || !info.hasUpdate) return;
+  if (!info || info.managedBySteam || !info.hasUpdate) return;
 
   // A modal on every launch is noise — the user opened the app to sort mods, not to
   // update. Mark the toolbar entry and raise a toast; the full dialog is one click away.

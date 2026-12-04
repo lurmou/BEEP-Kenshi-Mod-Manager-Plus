@@ -226,6 +226,7 @@
   "status.checkingUpdate": "アップデートを確認中...",
   "status.updateCheckFailed": "アップデートを確認できませんでした。",
   "status.upToDate": "最新バージョンです（v{version}）。",
+  "status.updateManagedBySteam": "このコピーは Steam ワークショップによって更新されます。新しいバージョンは Steam で確認してください。",
   "status.updateAvailable": "アップデート v{version} が利用可能です！GitHub から手動でダウンロードしてください。",
   "status.updateCancelled": "アップデートがキャンセルされました。",
   "status.downloading": "v{version} をダウンロード中...",

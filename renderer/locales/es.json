@@ -226,6 +226,7 @@
   "status.checkingUpdate": "Buscando actualizaciones...",
   "status.updateCheckFailed": "No se pudo buscar actualizaciones.",
   "status.upToDate": "Tienes la última versión (v{version}).",
+  "status.updateManagedBySteam": "Esta copia se actualiza mediante Steam Workshop. Comprueba en Steam si hay nuevas versiones.",
   "status.updateAvailable": "¡Actualización v{version} disponible! Descárgala manualmente desde GitHub.",
   "status.updateCancelled": "Actualización cancelada.",
   "status.downloading": "Descargando v{version}...",

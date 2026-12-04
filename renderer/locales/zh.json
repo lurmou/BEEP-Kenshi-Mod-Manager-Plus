@@ -510,6 +510,7 @@
   "status.updateCheckFailed": "无法检查更新。",
   "status.updateCheckFailedManual": "无法连接更新服务器（GitHub 可能被屏蔽）。已为你打开下载页面，请在那里下载最新的 .zip。",
   "status.upToDate": "你已使用最新版本（v{version}）。",
+  "status.updateManagedBySteam": "此副本由 Steam 创意工坊更新，请通过 Steam 检查新版本。",
   "status.updateAvailable": "有可用更新 v{version}！请从 GitHub 手动下载。",
   "status.updateCancelled": "更新已取消。",
   "status.downloading": "正在下载 v{version}...",
