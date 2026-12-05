@@ -23,7 +23,7 @@ const CUSTOM_SOURCES: &[&str] = &[];
 
 /// Minisign public key for update archives (generated with `tauri signer generate`).
 /// Releases must publish `<zip>.sig`; an unsigned update is refused.
-const UPDATE_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI1QUIxRUIyODM1RUFEMTEKUldRUnJWNkRzaDZySmVjSjNTTTkzUUt4ZWpzVjB2NzNvZGp3UkI1RFNLREJvZEs5Nms0ZFcwV04K";
+const UPDATE_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBOUI5RkJCQTIwNkMyRDQKUldUVXdnYWl1NStiU25oV0JaelZKejNjRUhKOWk0NGxmTmNQc3B0bjFMMTRCSGlNZU9NNXVuWEgK";
 
 /// Last result returned by `check_for_update`: (downloadUrl, fromCustomSource).
 /// Used to decide whether a download URL came from a source we control, which
