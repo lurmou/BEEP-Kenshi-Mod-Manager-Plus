@@ -234,11 +234,74 @@ fn uses_non_latin_script(target_lang: &str) -> bool {
 pub fn text_matches_target_script(text: &str, target_lang: &str) -> bool {
     match canonical_target_lang(target_lang).as_str() {
         "zh-CN" | "zh-TW" => contains_cjk(text),
-        "ja" => contains_kana(text) || contains_cjk(text),
+        "ja" => contains_kana(text),
         "ko" => contains_hangul(text),
         "ru" | "uk" => contains_cyrillic(text),
         _ => false,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModScriptProfile {
+    Japanese,
+    Chinese,
+    Korean,
+    Cyrillic,
+    LatinOrOther,
+}
+
+fn classify_mod_profile(entries: &[KenshiStringEntry]) -> ModScriptProfile {
+    if entries.is_empty() {
+        return ModScriptProfile::LatinOrOther;
+    }
+    let total = entries.len();
+    let mut kana = 0usize;
+    let mut cjk = 0usize;
+    let mut hangul = 0usize;
+    let mut cyrillic = 0usize;
+    for e in entries {
+        if contains_kana(&e.text) {
+            kana += 1;
+        }
+        if contains_cjk(&e.text) {
+            cjk += 1;
+        }
+        if contains_hangul(&e.text) {
+            hangul += 1;
+        }
+        if contains_cyrillic(&e.text) {
+            cyrillic += 1;
+        }
+    }
+    if kana > 0 && (kana * 10 >= total || kana >= 3) {
+        ModScriptProfile::Japanese
+    } else if hangul > 0 && (hangul * 10 >= total || hangul >= 3) {
+        ModScriptProfile::Korean
+    } else if cyrillic > 0 && (cyrillic * 10 >= total || cyrillic >= 3) {
+        ModScriptProfile::Cyrillic
+    } else if cjk > 0 && (cjk * 10 >= total || cjk >= 3) {
+        ModScriptProfile::Chinese
+    } else {
+        ModScriptProfile::LatinOrOther
+    }
+}
+
+fn is_other_unilang_patch(mod_id: &str, active_patch_filename: &str) -> bool {
+    let lower = mod_id.to_ascii_lowercase();
+    lower.starts_with("unilang_")
+        && lower.ends_with("_patch.mod")
+        && !mod_id.eq_ignore_ascii_case(active_patch_filename)
+}
+
+fn is_foreign_non_latin_patch(profile: ModScriptProfile, target_lang: &str) -> bool {
+    !matches!(
+        (profile, canonical_target_lang(target_lang).as_str()),
+        (ModScriptProfile::Chinese, "zh-CN" | "zh-TW")
+            | (ModScriptProfile::Japanese, "ja")
+            | (ModScriptProfile::Korean, "ko")
+            | (ModScriptProfile::Cyrillic, "ru" | "uk")
+            | (ModScriptProfile::LatinOrOther, _)
+    )
 }
 
 fn is_translatable_name_type(item_type: i32) -> bool {
@@ -623,6 +686,7 @@ pub fn analyze_load_order_for_lang(
     let non_latin = uses_non_latin_script(&target_lang);
 
     let mut parsed_by_mod: Vec<(usize, Vec<KenshiStringEntry>)> = Vec::new();
+    let mut mod_profiles: Vec<ModScriptProfile> = vec![ModScriptProfile::LatinOrOther; mods.len()];
     let mut summaries: Vec<KenshiModSummary> = Vec::with_capacity(mods.len());
     let mut winners: HashMap<(i32, String, KenshiField), (usize, String)> = HashMap::new();
     let mut patch_entries: HashMap<(i32, String, KenshiField), String> = HashMap::new();
@@ -639,6 +703,19 @@ pub fn analyze_load_order_for_lang(
                 missing_chars: 0,
                 skipped: true,
                 reason: Some("disabled".into()),
+            });
+            continue;
+        }
+        if is_other_unilang_patch(&m.id, &patch_filename) {
+            summaries.push(KenshiModSummary {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                total_units: 0,
+                translated_units: 0,
+                missing_units: 0,
+                missing_chars: 0,
+                skipped: true,
+                reason: Some("other_lang_unilang_patch".into()),
             });
             continue;
         }
@@ -685,6 +762,24 @@ pub fn analyze_load_order_for_lang(
 
         match parse_kenshi_mod_strings(&m.path, &m.id, &m.name) {
             Ok(entries) => {
+                let profile = classify_mod_profile(&entries);
+                mod_profiles[idx] = profile;
+                // Skip foreign non-Latin translation mods (e.g. third-party Chinese mods
+                // when translating to Japanese) so we extract the true underlying English
+                // source instead of doing relay translation (EN -> ZH -> JA).
+                if is_foreign_non_latin_patch(profile, &target_lang) {
+                    summaries.push(KenshiModSummary {
+                        id: m.id.clone(),
+                        name: m.name.clone(),
+                        total_units: entries.len(),
+                        translated_units: 0,
+                        missing_units: 0,
+                        missing_chars: 0,
+                        skipped: true,
+                        reason: Some("foreign_translation_mod".into()),
+                    });
+                    continue;
+                }
                 for e in &entries {
                     winners.insert(
                         (e.item_type, e.string_id.clone(), e.field.clone()),
@@ -734,7 +829,22 @@ pub fn analyze_load_order_for_lang(
             let Some((winner_idx, winner_text)) = winners.get(&key) else {
                 continue;
             };
-            if non_latin && text_matches_target_script(winner_text, &target_lang) {
+            let winner_is_target_script = if non_latin {
+                if text_matches_target_script(winner_text, &target_lang) {
+                    true
+                } else if target_lang == "ja"
+                    && contains_cjk(winner_text)
+                    && mod_profiles[*winner_idx] == ModScriptProfile::Japanese
+                {
+                    // Pure-Kanji terms (e.g. `刀`, `聖国`) inherit the Japanese mod's corpus profile.
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if winner_is_target_script {
                 translated += 1;
             } else if *winner_idx == idx {
                 if let (Some(p_idx), Some(localized)) = (patch_idx, patch_entries.get(&key)) {
@@ -1233,6 +1343,65 @@ msgstr "落日"
         assert!(!looks_like_translatable_text("v1.2.3"));
         assert!(looks_like_translatable_text("Desert Katana"));
         assert!(looks_like_translatable_text("MK-II"));
+
+        // Japanese scan ignores Unilang_ZH_Patch.mod and third-party Chinese mods,
+        // while still respecting pure-Kanji terms inside genuine Japanese mods.
+        let zh_patch = dir.join("Unilang_ZH_Patch.mod");
+        let zh_third = dir.join("Base_CHS.mod");
+        let ja_mod = dir.join("Base_JP.mod");
+        let en_base = dir.join("EnBase.mod");
+        write_sample_mod(&en_base, 16, "Desert Katana", "A sharp desert blade.");
+        write_sample_mod(&zh_third, 16, "沙漠武士刀", "一把锋利的沙漠之刃。");
+        write_sample_mod(&zh_patch, 16, "沙漠武士刀", "一把锋利的沙漠之刃。");
+        write_sample_mod(&ja_mod, 16, "聖国", "砂漠の砂で鍛えられた鋭い刀。");
+
+        let ja_with_zh_enabled = analyze_load_order_for_lang(
+            &[
+                KenshiModInput {
+                    id: "EnBase.mod".into(),
+                    name: "EnBase".into(),
+                    path: en_base.clone(),
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: "Base_CHS.mod".into(),
+                    name: "Base_CHS".into(),
+                    path: zh_third,
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: "Unilang_ZH_Patch.mod".into(),
+                    name: "Unilang_ZH_Patch".into(),
+                    path: zh_patch,
+                    enabled: true,
+                },
+            ],
+            &[],
+            "ja",
+        );
+        assert_eq!(ja_with_zh_enabled.total_missing_units, 2);
+        assert_eq!(ja_with_zh_enabled.missing[0].text, "Desert Katana");
+
+        let ja_native = analyze_load_order_for_lang(
+            &[
+                KenshiModInput {
+                    id: "EnBase.mod".into(),
+                    name: "EnBase".into(),
+                    path: en_base,
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: "Base_JP.mod".into(),
+                    name: "Base_JP".into(),
+                    path: ja_mod,
+                    enabled: true,
+                },
+            ],
+            &[],
+            "ja",
+        );
+        // Both pure-Kanji `聖国` and Kana description are recognized as Japanese!
+        assert_eq!(ja_native.total_missing_units, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

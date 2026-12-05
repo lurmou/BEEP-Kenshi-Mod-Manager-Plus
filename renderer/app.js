@@ -4066,15 +4066,40 @@ function appendTranslateSection(container = healthBody) {
       : t('health.translatePatchCovered', { covered });
     return `${base} · ${suffix}`;
   })();
-  const row = healthActionRow({
-    label: `${provider.name} · ${statusText}`,
-    detail: previewDetail,
-  });
-  const actions = row.querySelector('.health-inline-actions');
+  const card = document.createElement('div');
+  card.className = 'ext-card';
 
+  const head = document.createElement('div');
+  head.className = 'ext-card-head';
+  const infoWrap = document.createElement('div');
+  infoWrap.className = 'ext-card-info';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'ext-card-title';
+  titleEl.textContent = `${provider.name} · ${statusText}`;
+  const detailEl = document.createElement('div');
+  detailEl.className = 'ext-card-detail';
+  detailEl.textContent = previewDetail;
+  infoWrap.append(titleEl, detailEl);
+  head.appendChild(infoWrap);
+
+  if (provider.hasUi) {
+    head.appendChild(healthButton(t('health.translateOpenUi'), () => {
+      const route = translatePreview && !translatePreview.hasEngine ? '#/engines' : '#/?game=kenshi';
+      window.api.openTranslateProviderUi(provider.id, route).catch(() => {});
+    }));
+  }
+  card.appendChild(head);
+
+  const footer = document.createElement('div');
+  footer.className = 'ext-card-footer';
+
+  const langWrap = document.createElement('label');
+  langWrap.className = 'ext-lang-wrap';
+  const langLabel = document.createElement('span');
+  langLabel.className = 'ext-lang-label';
+  langLabel.textContent = `${t('health.translateTargetLang')}:`;
   const langSelect = document.createElement('select');
-  langSelect.className = 'health-inline-btn';
-  langSelect.style.paddingRight = '6px';
+  langSelect.className = 'ext-lang-select';
   langSelect.title = t('health.translateTargetLang');
   langSelect.disabled = translateBusy;
   const activeLang = currentTranslateTargetLang();
@@ -4086,7 +4111,11 @@ function appendTranslateSection(container = healthBody) {
     langSelect.appendChild(opt);
   }
   langSelect.addEventListener('change', () => setTranslateTargetLang(langSelect.value));
-  actions.appendChild(langSelect);
+  langWrap.append(langLabel, langSelect);
+  footer.appendChild(langWrap);
+
+  const actions = document.createElement('div');
+  actions.className = 'ext-card-actions';
 
   const previewBtn = healthButton(
     translateBusy && !translateJob ? t('health.findingMissingDeps') : t('health.translatePreview'),
@@ -4098,23 +4127,20 @@ function appendTranslateSection(container = healthBody) {
   const coveredUnits = Number(translatePreview?.patchCoveredUnits || 0);
   const missingUnits = Number(translatePreview?.totalMissingUnits || 0);
   const patchName = translatePreview?.patchFilename || 'Unilang_ZH_Patch.mod';
-  const syncLabel = !translatePreview || coveredUnits === 0
+  const langBadge = activeLang.toUpperCase();
+  const baseSyncLabel = !translatePreview || coveredUnits === 0
     ? t('health.translateSync')
     : (missingUnits === 0 ? t('health.translateSyncRefresh') : t('health.translateSyncIncremental'));
-  const syncBtn = healthButton(syncLabel, () => runTranslateSync(provider));
+  const syncBtn = healthButton(`${baseSyncLabel} (${langBadge})`, () => runTranslateSync(provider));
   syncBtn.title = coveredUnits > 0
     ? t('health.translateSyncIncrementalHint', { patch: patchName })
     : t('health.translateSyncCreateHint', { patch: patchName });
   syncBtn.disabled = translateBusy || (translatePreview && translatePreview.runningGame);
   actions.appendChild(syncBtn);
 
-  if (provider.hasUi) {
-    actions.appendChild(healthButton(t('health.translateOpenUi'), () => {
-      const route = translatePreview && !translatePreview.hasEngine ? '#/engines' : '#/?game=kenshi';
-      window.api.openTranslateProviderUi(provider.id, route).catch(() => {});
-    }));
-  }
-  section.appendChild(row);
+  footer.appendChild(actions);
+  card.appendChild(footer);
+  section.appendChild(card);
 
   if (translatePreview && translatePreview.runningGame) {
     const warn = document.createElement('div');
@@ -4985,13 +5011,22 @@ function updateProfileLabel() {
   }
 }
 
+let openProfileActionId = null;
+
 function renderProfileMenu() {
   const list = document.getElementById('profile-list');
   if (!list || !config.profiles) return;
   list.innerHTML = '';
   const entries = Object.values(config.profiles)
     .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const canDelete = entries.length > 1;
   for (const profile of entries) {
+    const wrap = document.createElement('div');
+    wrap.className = 'profile-row-wrap';
+
+    const row = document.createElement('div');
+    row.className = 'profile-row';
+
     const item = document.createElement('button');
     const active = profile.id === config.activeProfileId;
     item.className = 'dropdown-item profile-item' + (active ? ' active' : '');
@@ -5004,8 +5039,55 @@ function renderProfileMenu() {
     name.className = 'profile-item-name';
     name.textContent = profile.name;
     item.append(check, name);
-    item.addEventListener('click', () => switchProfile(profile.id));
-    list.appendChild(item);
+    item.addEventListener('click', () => {
+      openProfileActionId = null;
+      switchProfile(profile.id);
+    });
+
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'profile-more-btn' + (openProfileActionId === profile.id ? ' open' : '');
+    moreBtn.textContent = '⋯';
+    moreBtn.title = `${t('profiles.rename')} / ${t('profiles.delete')}`;
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openProfileActionId = openProfileActionId === profile.id ? null : profile.id;
+      renderProfileMenu();
+    });
+
+    row.append(item, moreBtn);
+    wrap.appendChild(row);
+
+    if (openProfileActionId === profile.id) {
+      const actionsBar = document.createElement('div');
+      actionsBar.className = 'profile-row-actions';
+      const ren = document.createElement('button');
+      ren.type = 'button';
+      ren.className = 'profile-row-action';
+      ren.textContent = t('profiles.rename');
+      ren.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openProfileActionId = null;
+        renameProfileById(profile.id);
+      });
+      actionsBar.appendChild(ren);
+
+      if (canDelete) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'profile-row-action danger';
+        del.textContent = t('profiles.delete');
+        del.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openProfileActionId = null;
+          deleteProfileById(profile.id);
+        });
+        actionsBar.appendChild(del);
+      }
+      wrap.appendChild(actionsBar);
+    }
+
+    list.appendChild(wrap);
   }
 }
 
@@ -5056,9 +5138,9 @@ async function createProfile() {
   setStatus(t('status.profileCreated', { name: trimmed }), 'success');
 }
 
-async function renameProfile() {
+async function renameProfileById(targetId) {
   closeDropdowns();
-  const profile = currentProfile();
+  const profile = config.profiles?.[targetId];
   if (!profile) return;
   const name = await showInputModal(t('profiles.renamePrompt'), profile.name);
   const trimmed = (name || '').trim();
@@ -5069,9 +5151,9 @@ async function renameProfile() {
   setStatus(t('status.profileRenamed', { name: trimmed }), 'success');
 }
 
-async function deleteProfile() {
+async function deleteProfileById(targetId) {
   closeDropdowns();
-  const profile = currentProfile();
+  const profile = config.profiles?.[targetId];
   if (!profile) return;
   if (Object.keys(config.profiles).length <= 1) {
     setStatus(t('status.profileLast'), 'error');
@@ -5079,14 +5161,17 @@ async function deleteProfile() {
   }
   const confirmed = await showConfirmModal(t('profiles.deleteConfirm', { name: profile.name }), true);
   if (!confirmed) return;
-  delete config.profiles[config.activeProfileId];
-  config.activeProfileId = Object.keys(config.profiles)[0];
-  loadProfileIntoWorking(currentProfile());
-  applyCategoriesToMods();
-  applyProfileActiveMods(currentProfile());
-  sanitizeModOrders();
-  undoStack.length = 0;
-  conflictData = null;
+  const deletingActive = targetId === config.activeProfileId;
+  delete config.profiles[targetId];
+  if (deletingActive) {
+    config.activeProfileId = Object.keys(config.profiles)[0];
+    loadProfileIntoWorking(currentProfile());
+    applyCategoriesToMods();
+    applyProfileActiveMods(currentProfile());
+    sanitizeModOrders();
+    undoStack.length = 0;
+    conflictData = null;
+  }
   await persistConfig();
   updateProfileLabel();
   renderColumns();
@@ -5117,8 +5202,6 @@ async function initProfiles() {
 
 document.getElementById('profile-new-btn').addEventListener('click', createProfile);
 document.getElementById('profile-import-collection-btn')?.addEventListener('click', openCollectionModal);
-document.getElementById('profile-rename-btn').addEventListener('click', renameProfile);
-document.getElementById('profile-delete-btn').addEventListener('click', deleteProfile);
 
 // ===== Steam Workshop Collection Import =====
 const collectionModal = document.getElementById('collection-modal');
@@ -6565,6 +6648,90 @@ if (detailNoteInput) {
   });
 }
 
+const detailBackStack = [];
+
+function resolveInstalledModByDep(depName) {
+  const lower = String(depName || '').toLowerCase();
+  if (!lower) return null;
+  const candidates = mods.filter(
+    (m) => m.filename.toLowerCase() === lower || m.filename.toLowerCase().includes(lower),
+  );
+  if (candidates.length === 0) return null;
+  // Deterministic priority: exact match > substring; active & !shadowed > !shadowed > shadowed.
+  candidates.sort((a, b) => {
+    const exactA = a.filename.toLowerCase() === lower ? 0 : 1;
+    const exactB = b.filename.toLowerCase() === lower ? 0 : 1;
+    if (exactA !== exactB) return exactA - exactB;
+    const score = (m) => (m.active && !m.shadowed ? 0 : !m.shadowed ? 1 : 2);
+    return score(a) - score(b);
+  });
+  return candidates[0];
+}
+
+function renderDetailBackBar() {
+  const bar = document.getElementById('detail-back-bar');
+  if (!bar) return;
+  if (detailBackStack.length === 0) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  const prev = detailBackStack[detailBackStack.length - 1];
+  bar.classList.remove('hidden');
+  bar.innerHTML = '';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'detail-back-btn';
+  btn.textContent = `← ${prev.displayName || prev.filename}`;
+  btn.addEventListener('click', () => {
+    const target = detailBackStack.pop();
+    if (target) locateAndSelectMod(target, false);
+  });
+  bar.appendChild(btn);
+}
+
+function locateAndSelectMod(targetMod, pushHistory = true) {
+  if (!targetMod) return;
+  if (pushHistory && selectedMod && selectedMod.filename !== targetMod.filename) {
+    detailBackStack.push(selectedMod);
+    if (detailBackStack.length > 20) detailBackStack.shift();
+  }
+
+  let needRender = false;
+  // Auto-expand collapsed target category so the card is visible in DOM.
+  if (targetMod.category && targetMod.category !== UNCATEGORIZED) {
+    const cat = categories.find((c) => c.id === targetMod.category);
+    if (cat && cat.collapsed) {
+      cat.collapsed = false;
+      needRender = true;
+    }
+  }
+  // If search filter is hiding the card, clear it so scrolling works cleanly.
+  if (typeof searchInput !== 'undefined' && searchInput && searchInput.value.trim()) {
+    const q = searchInput.value.trim().toLowerCase();
+    const hay = `${targetMod.displayName || ''} ${targetMod.filename || ''}`.toLowerCase();
+    if (!hay.includes(q)) {
+      searchInput.value = '';
+      needRender = true;
+    }
+  }
+  if (needRender) renderColumns();
+
+  selectMod(targetMod);
+  renderDetailBackBar();
+
+  requestAnimationFrame(() => {
+    const cards = Array.from(document.querySelectorAll('.mod-card'));
+    const card = cards.find((el) => el.dataset.filename === targetMod.filename);
+    if (card) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      card.classList.remove('jump-highlight');
+      void card.offsetWidth;
+      card.classList.add('jump-highlight');
+    }
+  });
+}
+
 function updateDetailPanel() {
   const placeholder = detailPanel.querySelector('.detail-placeholder');
 
@@ -6620,18 +6787,24 @@ function updateDetailPanel() {
     selectedMod.__noteShown = Boolean(savedNote.trim());
   }
 
+  renderDetailBackBar();
+
   const depsRow = document.getElementById('detail-deps-row');
   const depsEl = document.getElementById('detail-deps');
   if (selectedMod.dependencies && selectedMod.dependencies.length > 0) {
     depsRow.classList.remove('hidden');
     depsEl.innerHTML = '';
     for (const dep of selectedMod.dependencies) {
-      const installed = isDepInstalled(dep);
+      const targetMod = resolveInstalledModByDep(dep);
       const span = document.createElement('span');
       span.textContent = dep;
-      if (!installed) {
+      if (!targetMod) {
         span.className = 'dep-missing';
         span.title = t('deps.notInstalledTooltip');
+      } else {
+        span.className = 'dep-link' + (targetMod.active ? '' : ' dep-inactive');
+        span.title = targetMod.displayName || targetMod.filename;
+        span.addEventListener('click', () => locateAndSelectMod(targetMod, true));
       }
       if (depsEl.childNodes.length > 0) depsEl.appendChild(document.createTextNode(', '));
       depsEl.appendChild(span);
@@ -6646,12 +6819,16 @@ function updateDetailPanel() {
     refsRow.classList.remove('hidden');
     refsEl.innerHTML = '';
     for (const ref of selectedMod.references) {
-      const installed = isDepInstalled(ref);
+      const targetMod = resolveInstalledModByDep(ref);
       const span = document.createElement('span');
       span.textContent = ref;
-      if (!installed) {
+      if (!targetMod) {
         span.className = 'dep-missing';
         span.title = t('deps.notInstalledTooltip');
+      } else {
+        span.className = 'dep-link' + (targetMod.active ? '' : ' dep-inactive');
+        span.title = targetMod.displayName || targetMod.filename;
+        span.addEventListener('click', () => locateAndSelectMod(targetMod, true));
       }
       if (refsEl.childNodes.length > 0) refsEl.appendChild(document.createTextNode(', '));
       refsEl.appendChild(span);
@@ -6672,7 +6849,7 @@ function updateDetailPanel() {
     missingRow.classList.add('hidden');
   }
 
-  // "Needed by" — mods that depend on the selected mod
+  // "Needed by" — mods that depend on the selected mod (clickable jump!)
   const neededByRow = document.getElementById('detail-needed-by-row');
   const neededByEl = document.getElementById('detail-needed-by');
   const selLower = selectedMod.filename.toLowerCase();
@@ -6682,7 +6859,16 @@ function updateDetailPanel() {
   });
   if (dependents.length > 0) {
     neededByRow.classList.remove('hidden');
-    neededByEl.textContent = dependents.map((m) => m.displayName).join(', ');
+    neededByEl.innerHTML = '';
+    for (const depMod of dependents) {
+      const span = document.createElement('span');
+      span.textContent = depMod.displayName || depMod.filename;
+      span.className = 'dep-link' + (depMod.active ? '' : ' dep-inactive');
+      span.title = depMod.filename;
+      span.addEventListener('click', () => locateAndSelectMod(depMod, true));
+      if (neededByEl.childNodes.length > 0) neededByEl.appendChild(document.createTextNode(', '));
+      neededByEl.appendChild(span);
+    }
   } else {
     neededByRow.classList.add('hidden');
   }

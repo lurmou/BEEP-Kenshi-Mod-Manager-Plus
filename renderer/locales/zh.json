@@ -162,7 +162,7 @@
   "health.translateOffline": "已发现（将后台静默拉起）",
   "health.translateReadyHint": "按当前加载顺序扫描缺译条目，自动跳过已有第三方汉化覆盖的内容。",
   "health.translatePreview": "检查缺译",
-  "health.translateSync": "一键生成汉化包",
+  "health.translateSync": "一键生成翻译包",
   "health.translateOpenUi": "打开界面",
   "health.translatePreviewSummary": "待翻译 {units} 条（约 {chars} 字）",
   "health.translateGameRunning": "检测到 Kenshi 正在运行，请先退出游戏再生成汉化补丁。",
