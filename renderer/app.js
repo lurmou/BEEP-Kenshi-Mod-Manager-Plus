@@ -3930,6 +3930,48 @@ function appendTranslateSection() {
     section.appendChild(warn);
   }
 
+function formatTranslatePhaseMessage(job, pct) {
+  if (!job) return `${pct}%`;
+  const d = job.phaseData || {};
+  switch (job.phase) {
+    case 'parsing':
+      return t('health.translatePhaseParsing');
+    case 'translating':
+      return t('health.translatePhaseTranslating', {
+        done: d.done ?? job.done ?? 0,
+        total: d.total ?? job.total ?? 0,
+        pct: d.pct ?? pct,
+      });
+    case 'succeeded':
+      return t('health.translatePhaseSucceeded', {
+        patch: d.patch || job.patchFilename || 'Unilang_ZH_Patch.mod',
+        records: d.records ?? 0,
+        entries: d.entries ?? 0,
+      });
+    case 'succeeded_covered':
+      return t('health.translatePhaseCovered', {
+        patch: d.patch || job.patchFilename || 'Unilang_ZH_Patch.mod',
+        covered: d.covered ?? 0,
+      });
+    case 'succeeded_none':
+      return t('health.translatePhaseNone');
+    case 'cancelled_saved':
+      return t('health.translatePhaseCancelledSaved', {
+        done: d.done ?? job.done ?? 0,
+        total: d.total ?? job.total ?? 0,
+        saved: d.saved ?? 0,
+        patch: d.patch || job.patchFilename || 'Unilang_ZH_Patch.mod',
+      });
+    case 'cancelled':
+      return t('health.translatePhaseCancelled', {
+        done: d.done ?? job.done ?? 0,
+        total: d.total ?? job.total ?? 0,
+      });
+    default:
+      return job.message || `${pct}%`;
+  }
+}
+
   if (translateJob && ['queued', 'running', 'cancelling'].includes(translateJob.state)) {
     const progRow = document.createElement('div');
     progRow.className = 'health-translate-progress';
@@ -3937,7 +3979,7 @@ function appendTranslateSection() {
       ? Math.min(100, Math.round((translateJob.done / translateJob.total) * 100))
       : 0;
 
-    const headParts = [translateJob.message || `${pct}%`];
+    const headParts = [formatTranslatePhaseMessage(translateJob, pct)];
     if (translateJob.concurrencyLimit > 1) {
       headParts.push(t('health.translateConcurrency', {
         cur: translateJob.concurrency || 1,

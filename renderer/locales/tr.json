@@ -318,5 +318,12 @@
   "health.translateStatsReusedMt": "TM yeniden kullanım {reused} · YZ {mt}",
   "health.translateStatsDedup": "Tekilleştirme {saved} kazandırdı",
   "health.translateSample": "Son: {source} → {target}",
-  "health.translateCancelling": "İptal ediliyor..."
+  "health.translateCancelling": "İptal ediliyor...",
+  "health.translatePhaseParsing": "Etkin modlar taranıyor...",
+  "health.translatePhaseTranslating": "Çevriliyor · {done} / {total} ({pct}%)",
+  "health.translatePhaseSucceeded": "{patch} oluşturuldu ({records} kayıt, {entries} girdi)",
+  "health.translatePhaseCovered": "Tümü kapsandı ({patch} içinde {covered} girdi korundu)",
+  "health.translatePhaseNone": "Tüm etkin modlar zaten çevrilmiş",
+  "health.translatePhaseCancelledSaved": "İptal edildi ({done}/{total}; {saved} girdi {patch} içine kaydedildi)",
+  "health.translatePhaseCancelled": "İptal edildi ({done}/{total}; ilerleme Unilang TM içine kaydedildi)"
 }

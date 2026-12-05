@@ -602,5 +602,12 @@
   "health.translateStatsReusedMt": "主库/TM 复用 {reused} 条 · 引擎新译 {mt} 条",
   "health.translateStatsDedup": "跨 Mod 去重省下 {saved} 条",
   "health.translateSample": "最新译文：{source} → {target}",
-  "health.translateCancelling": "正在取消..."
+  "health.translateCancelling": "正在取消...",
+  "health.translatePhaseParsing": "正在本地解析启用模组...",
+  "health.translatePhaseTranslating": "正在翻译 · {done} / {total} ({pct}%)",
+  "health.translatePhaseSucceeded": "已生成 {patch}（{records} 条记录覆盖，共 {entries} 处译文）",
+  "health.translatePhaseCovered": "所有启用模组均已完成（已保留 {patch} 中的 {covered} 处译文）",
+  "health.translatePhaseNone": "所有启用模组均已覆盖，无需额外翻译",
+  "health.translatePhaseCancelledSaved": "已取消（完成 {done}/{total}，已将 {saved} 处译文写入 {patch}）",
+  "health.translatePhaseCancelled": "已取消（完成 {done}/{total}，进度已保存至 Unilang 主库）"
 }

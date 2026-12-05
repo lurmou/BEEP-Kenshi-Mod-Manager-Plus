@@ -318,5 +318,12 @@
   "health.translateStatsReusedMt": "TM 재사용 {reused}건 · 신규 번역 {mt}건",
   "health.translateStatsDedup": "중복 제거로 {saved}건 절약",
   "health.translateSample": "최근: {source} → {target}",
-  "health.translateCancelling": "취소 중..."
+  "health.translateCancelling": "취소 중...",
+  "health.translatePhaseParsing": "활성화된 모드 분석 중...",
+  "health.translatePhaseTranslating": "번역 중 · {done} / {total} ({pct}%)",
+  "health.translatePhaseSucceeded": "{patch} 생성 완료 ({records}개 레코드, {entries}개 항목)",
+  "health.translatePhaseCovered": "모두 번역됨 ({patch}의 {covered}개 항목 유지)",
+  "health.translatePhaseNone": "추가로 번역할 항목이 없습니다",
+  "health.translatePhaseCancelledSaved": "취소됨 ({done}/{total} 완료 · {saved}개 항목을 {patch}에 저장)",
+  "health.translatePhaseCancelled": "취소됨 ({done}/{total} 완료 · Unilang TM에 저장됨)"
 }

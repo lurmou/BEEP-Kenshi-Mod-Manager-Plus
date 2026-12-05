@@ -318,5 +318,12 @@
   "health.translateStatsReusedMt": "TM再利用 {reused} 件・新規翻訳 {mt} 件",
   "health.translateStatsDedup": "重複除外 {saved} 件節約",
   "health.translateSample": "最新：{source} → {target}",
-  "health.translateCancelling": "キャンセル中..."
+  "health.translateCancelling": "キャンセル中...",
+  "health.translatePhaseParsing": "有効なMODを解析中...",
+  "health.translatePhaseTranslating": "翻訳中 · {done} / {total} ({pct}%)",
+  "health.translatePhaseSucceeded": "{patch} を生成しました（{records} 件・{entries} 箇所）",
+  "health.translatePhaseCovered": "すべて翻訳済み（{patch} の {covered} 箇所を保持）",
+  "health.translatePhaseNone": "翻訳が必要な項目はありません",
+  "health.translatePhaseCancelledSaved": "キャンセル済み（{done}/{total} 完了・{saved} 件を {patch} に保存）",
+  "health.translatePhaseCancelled": "キャンセル済み（{done}/{total} 完了・TMに保存済み）"
 }

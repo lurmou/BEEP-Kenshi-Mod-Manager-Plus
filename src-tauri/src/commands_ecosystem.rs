@@ -762,16 +762,20 @@ async fn run_units_stream_sync(
     let patch_filename = patch_filename_for_lang(&target_lang);
     let started = Instant::now();
     let emit_simple = |state: &str,
+                       phase: &str,
                        done: usize,
                        total: usize,
                        message: String,
                        patch: Option<String>,
-                       error: Option<String>| {
+                       error: Option<String>,
+                       extra: Value| {
         let _ = app.emit(
             "translate-progress",
             &json!({
                 "jobId": job_id,
                 "state": state,
+                "phase": phase,
+                "phaseData": extra,
                 "done": done,
                 "total": total,
                 "concurrency": UNITS_CONCURRENCY_INIT,
@@ -784,7 +788,16 @@ async fn run_units_stream_sync(
         );
     };
 
-    emit_simple("running", 0, 0, "正在本地解析启用模组...".into(), None, None);
+    emit_simple(
+        "running",
+        "parsing",
+        0,
+        0,
+        "Scanning enabled mods...".into(),
+        None,
+        None,
+        json!({}),
+    );
 
     let lang_for_scan = target_lang.clone();
     let analysis = match tokio::task::spawn_blocking(move || {
@@ -797,11 +810,13 @@ async fn run_units_stream_sync(
             finish_local_job(&job_id);
             emit_simple(
                 "failed",
+                "failed",
                 0,
                 0,
-                format!("解析模组失败：{e}"),
+                format!("Failed to parse mods: {e}"),
                 None,
                 Some(e.to_string()),
+                json!({}),
             );
             return;
         }
@@ -824,27 +839,37 @@ async fn run_units_stream_sync(
             finish_local_job(&job_id);
             emit_simple(
                 "failed",
+                "failed",
                 0,
                 0,
-                format!("写出翻译补丁失败：{err}"),
+                format!("Failed to write patch: {err}"),
                 None,
                 Some(err),
+                json!({}),
             );
             return;
         }
         finish_local_job(&job_id);
-        let msg = if covered_count > 0 {
-            format!("所有启用模组均已完成（已保留 {patch_filename} 中的 {covered_count} 处译文）")
+        let (phase, msg) = if covered_count > 0 {
+            (
+                "succeeded_covered",
+                format!("All enabled mods are covered ({covered_count} entries preserved in {patch_filename})"),
+            )
         } else {
-            "所有启用模组均已覆盖，无需额外翻译".into()
+            (
+                "succeeded_none",
+                "All enabled mods are already localized.".into(),
+            )
         };
         emit_simple(
             "succeeded",
+            phase,
             0,
             0,
             msg,
             Some(out_path.to_string_lossy().into_owned()),
             None,
+            json!({ "covered": covered_count, "patch": patch_filename }),
         );
         return;
     }
@@ -966,7 +991,7 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         Ok(c) => c,
         Err(e) => {
             finish_local_job(&job_id);
-            emit_simple("failed", 0, unique_total, e.clone(), None, Some(e));
+            emit_simple("failed", "failed", 0, unique_total, e.clone(), None, Some(e), json!({}));
             return;
         }
     };
@@ -1015,6 +1040,8 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
             &json!({
                 "jobId": job_id,
                 "state": state,
+                "phase": "translating",
+                "phaseData": { "done": st_guard.done, "total": unique_total, "pct": pct },
                 "done": st_guard.done,
                 "total": unique_total,
                 "concurrency": st_guard.active_mods.len().max(1),
@@ -1029,7 +1056,7 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                     "mtNew": st_guard.mt_new,
                 },
                 "sample": sample,
-                "message": format!("正在翻译 · {} / {} ({}%)", st_guard.done, unique_total, pct),
+                "message": format!("Translating · {} / {} ({}%)", st_guard.done, unique_total, pct),
                 "patchFilename": patch_filename,
                 "patchPath": Value::Null,
                 "error": Value::Null,
@@ -1293,21 +1320,76 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
     };
 
     if cancel.load(Ordering::Relaxed) {
+        let mut saved_patch: Option<String> = None;
+        let mut saved_units = 0usize;
+        if !translated_by_norm.is_empty() {
+            let mut partial_pairs: Vec<(KenshiStringEntry, String)> =
+                Vec::with_capacity(covered_by_patch.len() + all_missing.len());
+            partial_pairs.extend(covered_by_patch);
+            for entry in all_missing {
+                let norm = normalize_source_text(&entry.text);
+                if let Some(zh) = translated_by_norm.get(&norm) {
+                    partial_pairs.push((entry, zh.clone()));
+                }
+            }
+            let mut deps_seen = HashSet::new();
+            let mut deps = Vec::new();
+            for (entry, _) in &partial_pairs {
+                if deps_seen.insert(entry.mod_id.clone()) {
+                    deps.push(entry.mod_id.clone());
+                }
+            }
+            let overrides = build_override_records(&partial_pairs);
+            let out_path = patch_path_for_lang(Path::new(&game_path), &target_lang);
+            if write_kenshi_patch_mod(&out_path, &deps, &overrides).is_ok() {
+                saved_units = partial_pairs.len();
+                saved_patch = Some(out_path.to_string_lossy().into_owned());
+            }
+        }
         finish_local_job(&job_id);
+        let (phase, msg) = if saved_patch.is_some() {
+            (
+                "cancelled_saved",
+                format!(
+                    "Cancelled ({done}/{unique_total} done; saved {saved_units} entries to {patch_filename})"
+                ),
+            )
+        } else {
+            (
+                "cancelled",
+                format!("Cancelled ({done}/{unique_total} done; progress saved in Unilang TM)"),
+            )
+        };
         emit_simple(
             "cancelled",
+            phase,
             done,
             unique_total,
-            format!("已取消（已完成 {done}/{unique_total} 条，均已保存至 Unilang 主库，下次可无缝续翻）"),
+            msg,
+            saved_patch,
             None,
-            None,
+            json!({
+                "done": done,
+                "total": unique_total,
+                "saved": saved_units,
+                "patch": patch_filename,
+            }),
         );
         return;
     }
 
     if let Some(err) = first_error {
         finish_local_job(&job_id);
-        emit_simple("failed", done, unique_total, err.clone(), None, Some(err));
+        emit_simple(
+            "failed",
+            "failed",
+            done,
+            unique_total,
+            err.clone(),
+            None,
+            Some(err),
+            json!({}),
+        );
         return;
     }
 
@@ -1338,11 +1420,13 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         finish_local_job(&job_id);
         emit_simple(
             "failed",
+            "failed",
             done,
             total,
-            format!("写入翻译补丁失败：{err}"),
+            format!("Failed to write patch: {err}"),
             None,
             Some(err),
+            json!({}),
         );
         return;
     }
@@ -1350,14 +1434,20 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
     finish_local_job(&job_id);
     emit_simple(
         "succeeded",
+        "succeeded",
         done,
         total,
         format!(
-            "已生成 {patch_filename}（{override_count} 条记录覆盖，共 {} 处译文）",
+            "Generated {patch_filename} ({override_count} records, {} entries)",
             translated_pairs.len()
         ),
         Some(out_path.to_string_lossy().into_owned()),
         None,
+        json!({
+            "patch": patch_filename,
+            "records": override_count,
+            "entries": translated_pairs.len(),
+        }),
     );
 }
 

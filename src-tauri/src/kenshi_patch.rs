@@ -280,9 +280,40 @@ fn is_translatable_prop_key(key: &str) -> bool {
     false
 }
 
+fn looks_like_internal_identifier(trimmed: &str) -> bool {
+    // Pure snake_case / SCREAMING_SNAKE_CASE code IDs without spaces (e.g. `armour_plate_01`, `NPC_01`).
+    if !trimmed.contains(' ')
+        && trimmed.contains('_')
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return true;
+    }
+    // Pure version tags like `v1.0`, `v2.3.1`, `V1.0b`.
+    if let Some(rest) = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+    {
+        if !rest.is_empty()
+            && rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c.is_ascii_alphabetic())
+            && rest.chars().filter(|c| c.is_ascii_alphabetic()).count() <= 1
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn looks_like_translatable_text(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_alphabetic()) {
+        return false;
+    }
+    if looks_like_internal_identifier(trimmed) {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -1195,6 +1226,13 @@ msgstr "落日"
         assert_eq!(analysis.total_missing_units, 0);
         assert_eq!(analysis.covered_by_patch.len(), 2);
         assert_eq!(analysis.patch_kept_original_units, 1);
+
+        // Internal code identifiers and pure version strings are filtered out.
+        assert!(!looks_like_translatable_text("armour_plate_01"));
+        assert!(!looks_like_translatable_text("NPC_GUARD_02"));
+        assert!(!looks_like_translatable_text("v1.2.3"));
+        assert!(looks_like_translatable_text("Desert Katana"));
+        assert!(looks_like_translatable_text("MK-II"));
 
         let _ = fs::remove_dir_all(&dir);
     }

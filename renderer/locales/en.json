@@ -602,5 +602,12 @@
   "health.translateStatsReusedMt": "TM/store reused {reused} · MT {mt}",
   "health.translateStatsDedup": "Dedup saved {saved}",
   "health.translateSample": "Latest: {source} → {target}",
-  "health.translateCancelling": "Cancelling..."
+  "health.translateCancelling": "Cancelling...",
+  "health.translatePhaseParsing": "Scanning enabled mods...",
+  "health.translatePhaseTranslating": "Translating · {done} / {total} ({pct}%)",
+  "health.translatePhaseSucceeded": "Generated {patch} ({records} records, {entries} entries)",
+  "health.translatePhaseCovered": "All enabled mods covered ({covered} entries preserved in {patch})",
+  "health.translatePhaseNone": "All enabled mods are already localized",
+  "health.translatePhaseCancelledSaved": "Cancelled ({done}/{total} done; saved {saved} entries to {patch})",
+  "health.translatePhaseCancelled": "Cancelled ({done}/{total} done; progress saved in Unilang TM)"
 }

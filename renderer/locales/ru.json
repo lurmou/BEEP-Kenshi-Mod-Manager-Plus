@@ -318,5 +318,12 @@
   "health.translateStatsReusedMt": "Из TM {reused} · ИИ {mt}",
   "health.translateStatsDedup": "Дедупликация сэкономила {saved}",
   "health.translateSample": "Последнее: {source} → {target}",
-  "health.translateCancelling": "Отмена..."
+  "health.translateCancelling": "Отмена...",
+  "health.translatePhaseParsing": "Анализ активных модов...",
+  "health.translatePhaseTranslating": "Перевод · {done} / {total} ({pct}%)",
+  "health.translatePhaseSucceeded": "Создан {patch} ({records} записей, {entries} строк)",
+  "health.translatePhaseCovered": "Всё покрыто (сохранено {covered} строк в {patch})",
+  "health.translatePhaseNone": "Все активные моды уже переведены",
+  "health.translatePhaseCancelledSaved": "Отменено ({done}/{total}; {saved} строк сохранено в {patch})",
+  "health.translatePhaseCancelled": "Отменено ({done}/{total}; прогресс сохранён в Unilang TM)"
 }

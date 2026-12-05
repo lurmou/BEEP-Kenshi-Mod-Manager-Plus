@@ -318,5 +318,12 @@
   "health.translateStatsReusedMt": "TM reutilizadas {reused} · IA {mt}",
   "health.translateStatsDedup": "Duplicados ahorrados {saved}",
   "health.translateSample": "Última: {source} → {target}",
-  "health.translateCancelling": "Cancelando..."
+  "health.translateCancelling": "Cancelando...",
+  "health.translatePhaseParsing": "Analizando mods activos...",
+  "health.translatePhaseTranslating": "Traduciendo · {done} / {total} ({pct}%)",
+  "health.translatePhaseSucceeded": "{patch} generado ({records} registros, {entries} entradas)",
+  "health.translatePhaseCovered": "Todo cubierto ({covered} entradas conservadas en {patch})",
+  "health.translatePhaseNone": "Todos los mods ya están traducidos",
+  "health.translatePhaseCancelledSaved": "Cancelado ({done}/{total}; {saved} entradas guardadas en {patch})",
+  "health.translatePhaseCancelled": "Cancelado ({done}/{total}; progreso guardado en Unilang TM)"
 }
