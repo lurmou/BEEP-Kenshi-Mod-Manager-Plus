@@ -6450,6 +6450,80 @@ function buildCurrentSortSection(sortedCats) {
   return s;
 }
 
+function buildConflictSummarySection(focusFilenames = null) {
+  if (!conflictData || !conflictData.modConflicts) return '';
+  const allConflicts = uniqueConflictList();
+  if (allConflicts.length === 0) return '';
+
+  const focusSet = focusFilenames ? new Set(focusFilenames) : null;
+
+  // 1. Fully overridden ("dead") active mods
+  const deadList = deadConflictMods().filter((fn) => !focusSet || focusSet.has(fn));
+
+  // 2. Pairwise conflict aggregation: "a|b" -> { a, b, count, winsA, winsB, types }
+  const pairMap = new Map();
+  for (const c of allConflicts) {
+    const involved = (c.allMods || []).map((m) => m.filename).filter(Boolean);
+    if (involved.length < 2) continue;
+    const winner = c.winner || involved[involved.length - 1];
+    for (let i = 0; i < involved.length; i++) {
+      for (let j = i + 1; j < involved.length; j++) {
+        const x = involved[i];
+        const y = involved[j];
+        if (focusSet && !focusSet.has(x) && !focusSet.has(y)) continue;
+        const [a, b] = x < y ? [x, y] : [y, x];
+        const key = `${a}|${b}`;
+        let entry = pairMap.get(key);
+        if (!entry) {
+          entry = { a, b, count: 0, winsA: 0, winsB: 0, types: new Set() };
+          pairMap.set(key, entry);
+        }
+        entry.count += 1;
+        if (winner === a) entry.winsA += 1;
+        else if (winner === b) entry.winsB += 1;
+        if (c.type) entry.types.add(c.type);
+      }
+    }
+  }
+
+  const pairs = [...pairMap.values()]
+    .sort((p1, p2) => p2.count - p1.count)
+    .slice(0, 40);
+
+  if (deadList.length === 0 && pairs.length === 0) return '';
+
+  let s = '=== DETECTED BINARY CONFLICTS (real record overlaps from conflict scan) ===\n';
+  s += 'In Kenshi, mods loaded LATER overwrite earlier mods on overlapping records.\n';
+  s += 'Use this conflict data together with each mod\'s description to decide the intentional winner:\n';
+  s += '- Compatibility patches, fixes, and translations MUST load AFTER the mods they patch.\n';
+  s += '- If a feature mod is completely overridden ("dead") unintentionally, move it AFTER the mod overriding it.\n\n';
+
+  if (deadList.length > 0) {
+    s += `Completely overridden (0 winning records) mods (${deadList.length}):\n`;
+    for (const fn of deadList.slice(0, 20)) {
+      const winners = new Set();
+      for (const c of conflictData.modConflicts[fn] || []) {
+        if (c.winner && c.winner !== fn) winners.add(c.winner);
+      }
+      const total = (conflictData.modConflicts[fn] || []).length;
+      s += `- ${fn} (${total} overridden records; currently overwritten by: ${[...winners].slice(0, 4).join(', ')})\n`;
+    }
+    s += '\n';
+  }
+
+  if (pairs.length > 0) {
+    s += `Top overlapping mod pairs (showing ${pairs.length} of ${pairMap.size}):\n`;
+    for (const p of pairs) {
+      const curWinner = p.winsA >= p.winsB ? p.a : p.b;
+      const typeList = [...p.types].slice(0, 4).join(', ');
+      s += `- ${p.a} <-> ${p.b}: ${p.count} overlapping records (${typeList}); currently ${curWinner} wins\n`;
+    }
+    s += '\n';
+  }
+
+  return s;
+}
+
 aiExportBtn.addEventListener('click', async () => {
   const activeMods = activePrimaryMods();
   if (activeMods.length === 0) {
@@ -6477,6 +6551,15 @@ aiExportBtn.addEventListener('click', async () => {
   setBusy(t('status.fetchingSteam', { count: modsToDescribe.length }));
 
   try {
+    // Ensure fresh binary conflict data so AI can make informed conflict-resolution decisions.
+    if (!conflictData || conflictsStale) {
+      try {
+        await runConflictCheck();
+      } catch {
+        // Non-fatal: still allow AI prompt export if conflict scan fails or is cancelled.
+      }
+    }
+
     const workshopIds = modsToDescribe
     .filter((m) => m.source === 'steam')
     .map(getWorkshopId)
@@ -6508,8 +6591,9 @@ aiExportBtn.addEventListener('click', async () => {
       const batch = batches[i];
       let output = buildPromptHeader(catNames);
 
-      // Always include current sort context
+      // Always include current sort context + real binary conflict summary for this batch
       output += buildCurrentSortSection(sortedCats);
+      output += buildConflictSummarySection(batch.map((m) => m.filename));
 
       output += `=== UNSORTED MODS — BATCH ${i + 1} of ${batches.length} (place these into the right categories) ===\n\n`;
 
@@ -6533,6 +6617,7 @@ aiExportBtn.addEventListener('click', async () => {
       output += 'I need you to place ONLY the unsorted mods into the right categories.\n';
       output += 'Each unsorted mod line has: filename | Steam tags | short description.\n\n';
       output += buildCurrentSortSection(sortedCats);
+      output += buildConflictSummarySection(uncatMods.map((m) => m.filename));
       output += '=== UNSORTED MODS (place these into the right categories) ===\n\n';
       for (const mod of uncatMods) {
         output += buildModEntryCompact(mod, workshopDetails);
@@ -6545,6 +6630,7 @@ aiExportBtn.addEventListener('click', async () => {
     } else if (choice === 'compact') {
       output += 'Sort ALL of these mods from scratch.\n';
       output += 'Each line below has: filename | Steam tags | short description.\n\n';
+      output += buildConflictSummarySection();
       for (const mod of activeMods) {
         output += buildModEntryCompact(mod, workshopDetails);
       }
@@ -6552,6 +6638,7 @@ aiExportBtn.addEventListener('click', async () => {
       output += buildPromptFooter(activeMods.length);
     } else if (choice === 'all') {
       output += 'Sort ALL of these mods from scratch:\n\n';
+      output += buildConflictSummarySection();
       for (const mod of activeMods) {
         output += buildModEntry(mod, workshopDetails);
       }
@@ -6560,6 +6647,7 @@ aiExportBtn.addEventListener('click', async () => {
       output += 'I already have some mods sorted. Keep them in their current categories and positions.\n';
       output += 'I need you to place ONLY the unsorted mods into the right categories.\n\n';
       output += buildCurrentSortSection(sortedCats);
+      output += buildConflictSummarySection(uncatMods.map((m) => m.filename));
       output += '=== UNSORTED MODS (place these into the right categories) ===\n\n';
       for (const mod of uncatMods) {
         output += buildModEntry(mod, workshopDetails);
