@@ -3717,6 +3717,58 @@ async function autoEnqueueTranslationPatch(patchFilename) {
   updateHealthBadge();
 }
 
+const TRANSLATE_TARGET_LANGS = [
+  { code: 'zh-CN', label: '简体中文 (zh-CN)' },
+  { code: 'zh-TW', label: '繁體中文 (zh-TW)' },
+  { code: 'ja', label: '日本語 (ja)' },
+  { code: 'ko', label: '한국어 (ko)' },
+  { code: 'es', label: 'Español (es)' },
+  { code: 'fr', label: 'Français (fr)' },
+  { code: 'de', label: 'Deutsch (de)' },
+  { code: 'pt-BR', label: 'Português (pt-BR)' },
+  { code: 'ru', label: 'Русский (ru)' },
+  { code: 'pl', label: 'Polski (pl)' },
+  { code: 'tr', label: 'Türkçe (tr)' },
+];
+
+function getDefaultTranslateTargetLang() {
+  try {
+    const saved = localStorage.getItem('beep.translate.targetLang');
+    if (saved && TRANSLATE_TARGET_LANGS.some((l) => l.code === saved)) return saved;
+  } catch (_) {}
+  const ui = String(config?.language || 'zh').toLowerCase();
+  if (ui.startsWith('zh-tw') || ui.startsWith('zh-hant')) return 'zh-TW';
+  if (ui.startsWith('zh')) return 'zh-CN';
+  if (ui.startsWith('ja')) return 'ja';
+  if (ui.startsWith('ko')) return 'ko';
+  if (ui.startsWith('es')) return 'es';
+  if (ui.startsWith('fr')) return 'fr';
+  if (ui.startsWith('de')) return 'de';
+  if (ui.startsWith('pt')) return 'pt-BR';
+  if (ui.startsWith('ru')) return 'ru';
+  if (ui.startsWith('pl')) return 'pl';
+  if (ui.startsWith('tr')) return 'tr';
+  return 'zh-CN';
+}
+
+let translateTargetLang = null;
+
+function currentTranslateTargetLang() {
+  if (!translateTargetLang) {
+    translateTargetLang = getDefaultTranslateTargetLang();
+  }
+  return translateTargetLang;
+}
+
+function setTranslateTargetLang(code) {
+  translateTargetLang = code;
+  translatePreview = null;
+  try {
+    localStorage.setItem('beep.translate.targetLang', code);
+  } catch (_) {}
+  renderHealthModal();
+}
+
 async function runTranslatePreview(provider) {
   if (translateBusy || !provider) return;
   translateBusy = true;
@@ -3724,7 +3776,8 @@ async function runTranslatePreview(provider) {
   renderHealthModal();
   try {
     const mods = buildOrderedTranslateMods();
-    const res = await window.api.ecoTranslatePreview(provider.id, config.gamePath || '', mods);
+    const targetLang = currentTranslateTargetLang();
+    const res = await window.api.ecoTranslatePreview(provider.id, config.gamePath || '', mods, targetLang);
     if (res?.ok && res.data) {
       translatePreview = res.data;
       await refreshTranslateProviders();
@@ -3747,11 +3800,12 @@ async function runTranslateSync(provider) {
   renderHealthModal();
   try {
     const mods = buildOrderedTranslateMods();
+    const targetLang = currentTranslateTargetLang();
     const res = await window.api.ecoTranslateSync(
       provider.id,
       config.gamePath || '',
       mods,
-      { useMt: true, excludeMods: [] },
+      { useMt: true, excludeMods: [], targetLang },
     );
     if (!res?.ok) {
       translateBusy = false;
@@ -3818,6 +3872,22 @@ function appendTranslateSection() {
     detail: previewDetail,
   });
   const actions = row.querySelector('.health-inline-actions');
+
+  const langSelect = document.createElement('select');
+  langSelect.className = 'health-inline-btn';
+  langSelect.style.paddingRight = '6px';
+  langSelect.title = '目标翻译语言 / Target Language';
+  langSelect.disabled = translateBusy;
+  const activeLang = currentTranslateTargetLang();
+  for (const item of TRANSLATE_TARGET_LANGS) {
+    const opt = document.createElement('option');
+    opt.value = item.code;
+    opt.textContent = item.label;
+    if (item.code === activeLang) opt.selected = true;
+    langSelect.appendChild(opt);
+  }
+  langSelect.addEventListener('change', () => setTranslateTargetLang(langSelect.value));
+  actions.appendChild(langSelect);
 
   const previewBtn = healthButton(
     translateBusy && !translateJob ? t('health.findingMissingDeps') : t('health.translatePreview'),

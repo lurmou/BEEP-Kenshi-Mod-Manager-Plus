@@ -82,13 +82,14 @@
     discoverTranslateProviders: () => invoke('discover_translate_providers'),
     ensureTranslateProvider: (providerId) => invoke('ensure_translate_provider', { providerId }),
     openTranslateProviderUi: (providerId, route) => invoke('open_translate_provider_ui', { providerId, route }),
-    ecoTranslatePreview: (providerId, gamePath, mods) => invoke('eco_translate_preview', { providerId, gamePath, mods }),
+    ecoTranslatePreview: (providerId, gamePath, mods, targetLang) => invoke('eco_translate_preview', { providerId, gamePath, mods, targetLang }),
     ecoTranslateSync: (providerId, gamePath, mods, options) => invoke('eco_translate_sync', {
       providerId,
       gamePath,
       mods,
       useMt: options?.useMt,
       excludeMods: options?.excludeMods,
+      targetLang: options?.targetLang,
     }),
     ecoTranslateCancel: (providerId, jobId) => invoke('eco_translate_cancel', { providerId, jobId }),
     onTranslateProgress: (callback) => {

@@ -6,8 +6,9 @@
 //! bridges the 5 `mod.translate.v1` endpoints to the renderer.
 
 use crate::kenshi_patch::{
-    KenshiModInput, KenshiStringEntry, PATCH_FILENAME, analyze_load_order, build_override_records,
-    extract_official_kenshi_terms, is_kenshi_running, patch_path, write_kenshi_patch_mod,
+    KenshiModInput, KenshiStringEntry, analyze_load_order_for_lang, build_override_records,
+    canonical_target_lang, extract_official_kenshi_terms_for_lang, is_kenshi_running,
+    patch_filename_for_lang, patch_path_for_lang, write_kenshi_patch_mod,
 };
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
@@ -470,7 +471,10 @@ pub async fn eco_translate_preview(
     provider_id: String,
     game_path: String,
     mods: Vec<Value>,
+    target_lang: Option<String>,
 ) -> Value {
+    let target_lang = canonical_target_lang(target_lang.as_deref().unwrap_or("zh-CN"));
+    let patch_filename = patch_filename_for_lang(&target_lang);
     let Some(card) = find_card(&provider_id) else {
         return json!({ "ok": false, "error": format!("未找到翻译扩展：{provider_id}") });
     };
@@ -483,8 +487,11 @@ pub async fn eco_translate_preview(
     // files locally without coupling Unilang to Kenshi's binary format.
     if supports_units_v1(&card) {
         let inputs = parse_mod_inputs(&mods);
-        let analysis = match tokio::task::spawn_blocking(move || analyze_load_order(&inputs, &[]))
-            .await
+        let lang_clone = target_lang.clone();
+        let analysis = match tokio::task::spawn_blocking(move || {
+            analyze_load_order_for_lang(&inputs, &[], &lang_clone)
+        })
+        .await
         {
             Ok(a) => a,
             Err(e) => return json!({ "ok": false, "error": e.to_string() }),
@@ -511,11 +518,11 @@ pub async fn eco_translate_preview(
             "ok": true,
             "data": {
                 "game": "kenshi",
-                "targetLang": "zh-CN",
+                "targetLang": target_lang,
                 "mode": "units.translate.v1",
                 "hasEngine": has_engine,
                 "runningGame": running_game,
-                "patchFilename": PATCH_FILENAME,
+                "patchFilename": patch_filename,
                 "patchCoveredUnits": analysis.covered_by_patch.len(),
                 "patchKeptOriginalUnits": analysis.patch_kept_original_units,
                 "totalMissingUnits": analysis.total_missing_units,
@@ -566,7 +573,9 @@ pub async fn eco_translate_sync(
     mods: Vec<Value>,
     use_mt: Option<bool>,
     exclude_mods: Option<Vec<String>>,
+    target_lang: Option<String>,
 ) -> Value {
+    let target_lang = canonical_target_lang(target_lang.as_deref().unwrap_or("zh-CN"));
     let Some(card) = find_card(&provider_id) else {
         return json!({ "ok": false, "error": format!("未找到翻译扩展：{provider_id}") });
     };
@@ -586,7 +595,11 @@ pub async fn eco_translate_sync(
             });
         }
 
-        let dedup_key = format!("kenshi::{}", game_path.trim().to_ascii_lowercase());
+        let dedup_key = format!(
+            "kenshi::{}::{}",
+            game_path.trim().to_ascii_lowercase(),
+            target_lang.to_ascii_lowercase()
+        );
         let (job_id, cancel_flag, cancel_notify, deduplicated) = {
             let mut active = match local_jobs().active.lock() {
                 Ok(g) => g,
@@ -630,12 +643,14 @@ pub async fn eco_translate_sync(
         let excludes = exclude_mods.unwrap_or_default();
         let use_mt_flag = use_mt.unwrap_or(true);
         let job_clone = job_id.clone();
+        let lang_clone = target_lang.clone();
         tauri::async_runtime::spawn(async move {
             run_units_stream_sync(
                 app,
                 ep,
                 job_clone,
                 game_path,
+                lang_clone,
                 inputs,
                 excludes,
                 use_mt_flag,
@@ -661,7 +676,7 @@ pub async fn eco_translate_sync(
         .json(&json!({
             "game": "kenshi",
             "gamePath": game_path,
-            "targetLang": "zh-CN",
+            "targetLang": target_lang,
             "mods": mods,
             "options": {
                 "useMt": use_mt.unwrap_or(true),
@@ -737,12 +752,14 @@ async fn run_units_stream_sync(
     ep: ResolvedEndpoint,
     job_id: String,
     game_path: String,
+    target_lang: String,
     inputs: Vec<KenshiModInput>,
     excludes: Vec<String>,
     use_mt: bool,
     cancel: Arc<AtomicBool>,
     cancel_notify: Arc<Notify>,
 ) {
+    let patch_filename = patch_filename_for_lang(&target_lang);
     let started = Instant::now();
     let emit_simple = |state: &str,
                        done: usize,
@@ -760,7 +777,7 @@ async fn run_units_stream_sync(
                 "concurrency": UNITS_CONCURRENCY_INIT,
                 "elapsedSecs": started.elapsed().as_secs(),
                 "message": message,
-                "patchFilename": PATCH_FILENAME,
+                "patchFilename": patch_filename,
                 "patchPath": patch,
                 "error": error,
             }),
@@ -769,8 +786,11 @@ async fn run_units_stream_sync(
 
     emit_simple("running", 0, 0, "正在本地解析启用模组...".into(), None, None);
 
-    let analysis = match tokio::task::spawn_blocking(move || analyze_load_order(&inputs, &excludes))
-        .await
+    let lang_for_scan = target_lang.clone();
+    let analysis = match tokio::task::spawn_blocking(move || {
+        analyze_load_order_for_lang(&inputs, &excludes, &lang_for_scan)
+    })
+    .await
     {
         Ok(a) => a,
         Err(e) => {
@@ -790,7 +810,7 @@ async fn run_units_stream_sync(
     let covered_by_patch = analysis.covered_by_patch;
     let total = analysis.missing.len();
     if total == 0 {
-        let out_path = patch_path(Path::new(&game_path));
+        let out_path = patch_path_for_lang(Path::new(&game_path), &target_lang);
         let mut deps_seen = HashSet::new();
         let mut deps = Vec::new();
         for (entry, _) in &covered_by_patch {
@@ -806,7 +826,7 @@ async fn run_units_stream_sync(
                 "failed",
                 0,
                 0,
-                format!("写出汉化补丁失败：{err}"),
+                format!("写出翻译补丁失败：{err}"),
                 None,
                 Some(err),
             );
@@ -814,9 +834,9 @@ async fn run_units_stream_sync(
         }
         finish_local_job(&job_id);
         let msg = if covered_count > 0 {
-            format!("所有启用模组均已汉化（已保留 {PATCH_FILENAME} 中的 {covered_count} 处译文）")
+            format!("所有启用模组均已完成（已保留 {patch_filename} 中的 {covered_count} 处译文）")
         } else {
-            "所有启用模组均已汉化，无需额外翻译".into()
+            "所有启用模组均已覆盖，无需额外翻译".into()
         };
         emit_simple(
             "succeeded",
@@ -838,16 +858,24 @@ async fn seed_official_kenshi_terms_once(
     client: &reqwest::Client,
     ep: &ResolvedEndpoint,
     game_dir: &Path,
+    target_lang: &str,
 ) {
-    let key = game_dir.to_string_lossy().to_ascii_lowercase();
+    let key = format!(
+        "{}::{}",
+        game_dir.to_string_lossy().to_ascii_lowercase(),
+        target_lang.to_ascii_lowercase()
+    );
     if let Ok(guard) = seeded_official_games().lock() {
         if guard.contains(&key) {
             return;
         }
     }
     let dir_owned = game_dir.to_path_buf();
-    let terms = match tokio::task::spawn_blocking(move || extract_official_kenshi_terms(&dir_owned))
-        .await
+    let lang_owned = target_lang.to_string();
+    let terms = match tokio::task::spawn_blocking(move || {
+        extract_official_kenshi_terms_for_lang(&dir_owned, &lang_owned)
+    })
+    .await
     {
         Ok(t) if !t.is_empty() => t,
         _ => return,
@@ -860,7 +888,7 @@ async fn seed_official_kenshi_terms_once(
         .post(format!("{}/api/v1/terms/import", ep.base_url))
         .json(&json!({
             "game": "kenshi",
-            "targetLang": "zh-CN",
+            "targetLang": target_lang,
             "terms": payload_terms,
         }));
     if !ep.token.is_empty() {
@@ -943,9 +971,9 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         }
     };
 
-    // Best-effort seed official Kenshi terminology (from locale/zh_CN/gamedata.po only)
-    // into Unilang's game:kenshi glossary once per session.
-    seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path)).await;
+    // Best-effort seed official Kenshi terminology (from locale/<lang>/gamedata.po only)
+    // into Unilang's game:kenshi glossary once per session & target language.
+    seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path), &target_lang).await;
 
     let shared = Arc::new(Mutex::new(StreamProgressState {
         dedup_saved,
@@ -1002,7 +1030,7 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                 },
                 "sample": sample,
                 "message": format!("正在翻译 · {} / {} ({}%)", st_guard.done, unique_total, pct),
-                "patchFilename": PATCH_FILENAME,
+                "patchFilename": patch_filename,
                 "patchPath": Value::Null,
                 "error": Value::Null,
             }),
@@ -1046,6 +1074,7 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
             }
 
             let siblings_ref = Arc::clone(&entity_siblings);
+            let target_lang_req = target_lang.clone();
             in_flight.push(async move {
                 if cancel.load(Ordering::Relaxed) {
                     return BatchOutcome::Cancelled;
@@ -1083,7 +1112,7 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                         "game": "kenshi",
                         "modKey": batch.mod_id,
                         "modName": batch.mod_name,
-                        "targetLang": "zh-CN",
+                        "targetLang": target_lang_req,
                         "units": units_payload,
                         "options": { "useMt": use_mt },
                     }));
@@ -1304,14 +1333,14 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
 
     let overrides = build_override_records(&translated_pairs);
     let override_count = overrides.len();
-    let out_path = patch_path(Path::new(&game_path));
+    let out_path = patch_path_for_lang(Path::new(&game_path), &target_lang);
     if let Err(err) = write_kenshi_patch_mod(&out_path, &deps, &overrides) {
         finish_local_job(&job_id);
         emit_simple(
             "failed",
             done,
             total,
-            format!("写入汉化补丁失败：{err}"),
+            format!("写入翻译补丁失败：{err}"),
             None,
             Some(err),
         );
@@ -1324,7 +1353,7 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         done,
         total,
         format!(
-            "已生成 {PATCH_FILENAME}（{override_count} 条记录覆盖，共 {} 处译文）",
+            "已生成 {patch_filename}（{override_count} 条记录覆盖，共 {} 处译文）",
             translated_pairs.len()
         ),
         Some(out_path.to_string_lossy().into_owned()),

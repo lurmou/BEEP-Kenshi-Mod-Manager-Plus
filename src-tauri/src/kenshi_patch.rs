@@ -14,14 +14,69 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub const PATCH_FOLDER: &str = "Unilang_ZH_Patch";
+#[cfg(test)]
 pub const PATCH_FILENAME: &str = "Unilang_ZH_Patch.mod";
 
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_COUNT: i32 = 1_000_000;
 const MAX_STRING_BYTES: i32 = 16 * 1024 * 1024;
 
-pub fn patch_path(game_dir: &Path) -> PathBuf {
-    game_dir.join("Mods").join(PATCH_FOLDER).join(PATCH_FILENAME)
+pub fn canonical_target_lang(raw: &str) -> String {
+    let norm = raw.trim().to_ascii_lowercase().replace('_', "-");
+    match norm.as_str() {
+        "" | "zh" | "zh-cn" | "zh-hans" | "zh-sg" => "zh-CN".into(),
+        "zh-tw" | "zh-hk" | "zh-hant" => "zh-TW".into(),
+        "ja" | "ja-jp" => "ja".into(),
+        "ko" | "ko-kr" => "ko".into(),
+        "es" | "es-es" | "es-mx" | "es-419" => "es".into(),
+        "fr" | "fr-fr" => "fr".into(),
+        "de" | "de-de" => "de".into(),
+        "pt" | "pt-br" | "pt-pt" => "pt-BR".into(),
+        "ru" | "ru-ru" => "ru".into(),
+        "pl" | "pl-pl" => "pl".into(),
+        "tr" | "tr-tr" => "tr".into(),
+        "it" | "it-it" => "it".into(),
+        "uk" | "uk-ua" => "uk".into(),
+        _ => norm,
+    }
+}
+
+pub fn patch_folder_for_lang(target_lang: &str) -> String {
+    match canonical_target_lang(target_lang).as_str() {
+        "zh-CN" => PATCH_FOLDER.into(),
+        "zh-TW" => "Unilang_ZHTW_Patch".into(),
+        "ja" => "Unilang_JA_Patch".into(),
+        "ko" => "Unilang_KO_Patch".into(),
+        "es" => "Unilang_ES_Patch".into(),
+        "fr" => "Unilang_FR_Patch".into(),
+        "de" => "Unilang_DE_Patch".into(),
+        "pt-BR" => "Unilang_PTBR_Patch".into(),
+        "ru" => "Unilang_RU_Patch".into(),
+        "pl" => "Unilang_PL_Patch".into(),
+        "tr" => "Unilang_TR_Patch".into(),
+        other => {
+            let tag: String = other
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_uppercase())
+                .collect();
+            if tag.is_empty() {
+                PATCH_FOLDER.into()
+            } else {
+                format!("Unilang_{tag}_Patch")
+            }
+        }
+    }
+}
+
+pub fn patch_filename_for_lang(target_lang: &str) -> String {
+    format!("{}.mod", patch_folder_for_lang(target_lang))
+}
+
+pub fn patch_path_for_lang(game_dir: &Path, target_lang: &str) -> PathBuf {
+    let folder = patch_folder_for_lang(target_lang);
+    let file = format!("{folder}.mod");
+    game_dir.join("Mods").join(folder).join(file)
 }
 
 /// Check whether Kenshi is currently running (best-effort, zero extra deps).
@@ -153,6 +208,37 @@ pub fn contains_cjk(text: &str) -> bool {
             0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF
         )
     })
+}
+
+pub fn contains_kana(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c as u32, 0x3040..=0x309F | 0x30A0..=0x30FF | 0xFF66..=0xFF9F))
+}
+
+pub fn contains_hangul(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c as u32, 0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F))
+}
+
+pub fn contains_cyrillic(text: &str) -> bool {
+    text.chars().any(|c| matches!(c as u32, 0x0400..=0x052F))
+}
+
+/// Returns `true` if `target_lang` uses a non-Latin script distinct from English,
+/// allowing script-based coverage detection across third-party localization mods.
+fn uses_non_latin_script(target_lang: &str) -> bool {
+    let lang = canonical_target_lang(target_lang);
+    matches!(lang.as_str(), "zh-CN" | "zh-TW" | "ja" | "ko" | "ru" | "uk")
+}
+
+pub fn text_matches_target_script(text: &str, target_lang: &str) -> bool {
+    match canonical_target_lang(target_lang).as_str() {
+        "zh-CN" | "zh-TW" => contains_cjk(text),
+        "ja" => contains_kana(text) || contains_cjk(text),
+        "ko" => contains_hangul(text),
+        "ru" | "uk" => contains_cyrillic(text),
+        _ => false,
+    }
 }
 
 fn is_translatable_name_type(item_type: i32) -> bool {
@@ -488,10 +574,23 @@ pub fn build_override_records(
     grouped.into_values().collect()
 }
 
+#[cfg(test)]
 pub fn analyze_load_order(
     mods: &[KenshiModInput],
     exclude_ids: &[String],
 ) -> KenshiOrderAnalysis {
+    analyze_load_order_for_lang(mods, exclude_ids, "zh-CN")
+}
+
+pub fn analyze_load_order_for_lang(
+    mods: &[KenshiModInput],
+    exclude_ids: &[String],
+    target_lang: &str,
+) -> KenshiOrderAnalysis {
+    let target_lang = canonical_target_lang(target_lang);
+    let patch_filename = patch_filename_for_lang(&target_lang);
+    let non_latin = uses_non_latin_script(&target_lang);
+
     let mut parsed_by_mod: Vec<(usize, Vec<KenshiStringEntry>)> = Vec::new();
     let mut summaries: Vec<KenshiModSummary> = Vec::with_capacity(mods.len());
     let mut winners: HashMap<(i32, String, KenshiField), (usize, String)> = HashMap::new();
@@ -512,13 +611,13 @@ pub fn analyze_load_order(
             });
             continue;
         }
-        if m.id.eq_ignore_ascii_case(PATCH_FILENAME) {
+        if m.id.eq_ignore_ascii_case(&patch_filename) {
             if let Ok(entries) = parse_kenshi_mod_strings(&m.path, &m.id, &m.name) {
                 patch_idx = Some(idx);
                 for e in entries {
-                    // Any non-empty entry already written to Unilang_ZH_Patch.mod has been
-                    // processed (including short proper nouns / codes intentionally kept in
-                    // Latin script like "MK-II"), so count it as covered to avoid infinite loops.
+                    // Any non-empty entry already written to our Unilang patch has been
+                    // processed (including short proper nouns / codes intentionally kept
+                    // verbatim like "MK-II"), so count it as covered to avoid infinite loops.
                     if !e.text.trim().is_empty() {
                         patch_entries.insert((e.item_type, e.string_id, e.field), e.text);
                     }
@@ -604,16 +703,21 @@ pub fn analyze_load_order(
             let Some((winner_idx, winner_text)) = winners.get(&key) else {
                 continue;
             };
-            if contains_cjk(winner_text) {
+            if non_latin && text_matches_target_script(winner_text, &target_lang) {
                 translated += 1;
             } else if *winner_idx == idx {
-                if let (Some(p_idx), Some(zh)) = (patch_idx, patch_entries.get(&key)) {
+                if let (Some(p_idx), Some(localized)) = (patch_idx, patch_entries.get(&key)) {
                     if p_idx > idx {
                         translated += 1;
-                        if !contains_cjk(zh) {
+                        let is_kept_original = if non_latin {
+                            !text_matches_target_script(localized, &target_lang)
+                        } else {
+                            localized.trim().eq_ignore_ascii_case(e.text.trim())
+                        };
+                        if is_kept_original {
                             patch_kept_original_units += 1;
                         }
-                        covered_by_patch.push((e, zh.clone()));
+                        covered_by_patch.push((e, localized.clone()));
                         continue;
                     }
                 }
@@ -684,21 +788,50 @@ fn is_official_glossary_record_type(record_type: &str) -> bool {
     )
 }
 
-/// Extract authoritative Chinese terminology strictly from Kenshi's official
-/// `locale/zh_CN/gamedata.po` (never from third-party fan-translation mods).
-///
-/// Only short name entries (`msgctxt "<TYPE>,<NAME>,"` with empty field suffix)
-/// for core entity types (factions, towns, races, weapons, armour, items,
-/// buildings, research, crossbows, animals) are included.
-pub fn extract_official_kenshi_terms(game_dir: &Path) -> Vec<(String, String, String)> {
-    let po_path = game_dir.join("locale").join("zh_CN").join("gamedata.po");
+fn official_kenshi_locale_dir(target_lang: &str) -> Option<&'static str> {
+    match canonical_target_lang(target_lang).as_str() {
+        "zh-CN" => Some("zh_CN"),
+        "ja" => Some("ja_JP"),
+        "ko" => Some("ko_KR"),
+        "es" => Some("es_ES"),
+        "fr" => Some("fr_FR"),
+        "de" => Some("de_DE"),
+        "pt-BR" => Some("pt_BR"),
+        "ru" => Some("ru_RU"),
+        _ => None,
+    }
+}
+
+/// Extract authoritative terminology strictly from Kenshi's official
+/// `locale/<lang>/gamedata.po` (never from third-party fan-translation mods).
+pub fn extract_official_kenshi_terms_for_lang(
+    game_dir: &Path,
+    target_lang: &str,
+) -> Vec<(String, String, String)> {
+    let Some(locale_dir) = official_kenshi_locale_dir(target_lang) else {
+        return Vec::new();
+    };
+    let po_path = game_dir
+        .join("locale")
+        .join(locale_dir)
+        .join("gamedata.po");
     let Ok(content) = fs::read_to_string(&po_path) else {
         return Vec::new();
     };
-    parse_official_kenshi_po_terms(&content)
+    parse_official_kenshi_po_terms_for_lang(&content, target_lang)
 }
 
+#[cfg(test)]
 pub fn parse_official_kenshi_po_terms(content: &str) -> Vec<(String, String, String)> {
+    parse_official_kenshi_po_terms_for_lang(content, "zh-CN")
+}
+
+pub fn parse_official_kenshi_po_terms_for_lang(
+    content: &str,
+    target_lang: &str,
+) -> Vec<(String, String, String)> {
+    let target_lang = canonical_target_lang(target_lang);
+    let non_latin = uses_non_latin_script(&target_lang);
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Field {
         None,
@@ -726,13 +859,18 @@ pub fn parse_official_kenshi_po_terms(content: &str) -> Vec<(String, String, Str
         if ctx.ends_with(',') {
             if let Some(rec_type) = ctx.split(',').next() {
                 let src_len = src.chars().count();
+                let script_ok = if non_latin {
+                    text_matches_target_script(tgt, &target_lang)
+                } else {
+                    !tgt.eq_ignore_ascii_case(src)
+                };
                 if is_official_glossary_record_type(rec_type)
                     && (3..=48).contains(&src_len)
                     && !src.contains('\n')
                     && !tgt.is_empty()
                     && !tgt.contains('\n')
                     && src != tgt
-                    && contains_cjk(tgt)
+                    && script_ok
                     && src.chars().any(|c| c.is_ascii_alphabetic())
                 {
                     let key = src.to_ascii_lowercase();
@@ -1021,5 +1159,43 @@ msgstr "落日"
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn multi_language_patch_names_and_latin_script_coverage() {
+        assert_eq!(patch_filename_for_lang("zh-CN"), "Unilang_ZH_Patch.mod");
+        assert_eq!(patch_filename_for_lang("ja"), "Unilang_JA_Patch.mod");
+        assert_eq!(patch_filename_for_lang("ko"), "Unilang_KO_Patch.mod");
+        assert_eq!(patch_filename_for_lang("es"), "Unilang_ES_Patch.mod");
+
+        let dir = temp_dir("es-coverage");
+        let base = dir.join("Base.mod");
+        let es_patch = dir.join("Unilang_ES_Patch.mod");
+        write_sample_mod(&base, 16, "MK-II", "A sharp desert blade.");
+        write_sample_mod(&es_patch, 16, "MK-II", "Una hoja afilada del desierto.");
+
+        let analysis = analyze_load_order_for_lang(
+            &[
+                KenshiModInput {
+                    id: "Base.mod".into(),
+                    name: "Base".into(),
+                    path: base,
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: "Unilang_ES_Patch.mod".into(),
+                    name: "Unilang_ES_Patch".into(),
+                    path: es_patch,
+                    enabled: true,
+                },
+            ],
+            &[],
+            "es",
+        );
+        assert_eq!(analysis.total_missing_units, 0);
+        assert_eq!(analysis.covered_by_patch.len(), 2);
+        assert_eq!(analysis.patch_kept_original_units, 1);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
