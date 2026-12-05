@@ -5072,18 +5072,23 @@ function renderProfileMenu() {
       });
       actionsBar.appendChild(ren);
 
-      if (canDelete) {
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'profile-row-action danger';
-        del.textContent = t('profiles.delete');
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'profile-row-action danger';
+      del.textContent = t('profiles.delete');
+      if (!canDelete) {
+        del.disabled = true;
+        del.title = (currentLang || '').startsWith('zh')
+          ? '至少保留一个档案'
+          : 'At least one profile must remain';
+      } else {
         del.addEventListener('click', (e) => {
           e.stopPropagation();
           openProfileActionId = null;
           deleteProfileById(profile.id);
         });
-        actionsBar.appendChild(del);
       }
+      actionsBar.appendChild(del);
       wrap.appendChild(actionsBar);
     }
 
@@ -6697,39 +6702,120 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
     if (detailBackStack.length > 20) detailBackStack.shift();
   }
 
-  let needRender = false;
-  // Auto-expand collapsed target category so the card is visible in DOM.
-  if (targetMod.category && targetMod.category !== UNCATEGORIZED) {
-    const cat = categories.find((c) => c.id === targetMod.category);
-    if (cat && cat.collapsed) {
-      cat.collapsed = false;
-      needRender = true;
-    }
+  // Auto-expand minimized target category so the card is visible in DOM.
+  const catId = targetMod.category || UNCATEGORIZED;
+  if (minimizedCategories.has(catId)) {
+    minimizedCategories.delete(catId);
   }
-  // If search filter is hiding the card, clear it so scrolling works cleanly.
-  if (typeof searchInput !== 'undefined' && searchInput && searchInput.value.trim()) {
-    const q = searchInput.value.trim().toLowerCase();
-    const hay = `${targetMod.displayName || ''} ${targetMod.filename || ''}`.toLowerCase();
-    if (!hay.includes(q)) {
-      searchInput.value = '';
-      needRender = true;
-    }
-  }
-  if (needRender) renderColumns();
 
-  selectMod(targetMod);
+  // Clear blocking search filters if they hide the target mod.
+  const qTarget = `${targetMod.displayName || ''} ${targetMod.filename || ''}`.toLowerCase();
+  for (const input of [
+    document.getElementById('search-input'),
+    document.querySelector('#pinned-uncat-panel input[type="text"]'),
+  ]) {
+    if (input && input.value.trim() && !qTarget.includes(input.value.trim().toLowerCase())) {
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+    }
+  }
+
+  selectedMod = targetMod;
+  selectedMods = new Set([targetMod.filename]);
+  lastClickedMod = targetMod;
+  renderColumns();
+  switchTab(tabDetails);
   renderDetailBackBar();
 
+  // Wait two frames so renderColumns()'s single-rAF scroll restoration runs first,
+  // then explicitly center BOTH the category column and the target mod card.
   requestAnimationFrame(() => {
-    const cards = Array.from(document.querySelectorAll('.mod-card'));
-    const card = cards.find((el) => el.dataset.filename === targetMod.filename);
-    if (card) {
-      card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+    requestAnimationFrame(() => {
+      const matches = Array.from(document.querySelectorAll('.mod-card')).filter(
+        (el) => el.dataset.filename === targetMod.filename,
+      );
+      const card =
+        matches.find((el) => !el.classList.contains('mod-shadowed')) || matches[0];
+      if (!card) return;
+
+      const col = card.closest('.category-column');
+      const modsList = card.closest('.column-mods');
+
+      // 1. Bring the category column into view on the horizontal/vertical board.
+      if (col && columnsContainer && columnsContainer.contains(col)) {
+        if (verticalLayout) {
+          const targetTop =
+            col.offsetTop - Math.max(0, (columnsContainer.clientHeight - col.clientHeight) / 2);
+          columnsContainer.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+        } else {
+          const targetLeft =
+            col.offsetLeft - Math.max(0, (columnsContainer.clientWidth - col.clientWidth) / 2);
+          columnsContainer.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+        }
+      }
+
+      // 2. Center the card vertically inside its column mod list.
+      if (modsList) {
+        const listRect = modsList.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const deltaTop =
+          cardRect.top - listRect.top - (modsList.clientHeight - card.clientHeight) / 2;
+        modsList.scrollTo({
+          top: Math.max(0, modsList.scrollTop + deltaTop),
+          behavior: 'smooth',
+        });
+      } else {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      }
+
+      // 3. Play unmistakable pulse highlight on both the card and its column header.
       card.classList.remove('jump-highlight');
       void card.offsetWidth;
       card.classList.add('jump-highlight');
-    }
+      card.addEventListener('animationend', () => card.classList.remove('jump-highlight'), {
+        once: true,
+      });
+
+      if (col) {
+        col.classList.remove('jump-col-highlight');
+        void col.offsetWidth;
+        col.classList.add('jump-col-highlight');
+        setTimeout(() => col.classList.remove('jump-col-highlight'), 1800);
+      }
+    });
   });
+}
+
+function renderCollapsibleDepList(container, items, renderItem, limit = 6) {
+  container.innerHTML = '';
+  let expanded = false;
+  const draw = () => {
+    container.innerHTML = '';
+    const visible = expanded ? items : items.slice(0, limit);
+    for (const item of visible) {
+      if (container.childNodes.length > 0) {
+        container.appendChild(document.createTextNode(', '));
+      }
+      container.appendChild(renderItem(item));
+    }
+    if (items.length > limit) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'dep-toggle-btn';
+      const isZh = (currentLang || '').startsWith('zh');
+      toggle.textContent = expanded
+        ? (isZh ? '收起 ▴' : 'Show less ▴')
+        : (isZh ? `展开全部 (共 ${items.length} 项) ▾` : `Show all (${items.length}) ▾`);
+      toggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        expanded = !expanded;
+        draw();
+      });
+      container.appendChild(document.createTextNode(' '));
+      container.appendChild(toggle);
+    }
+  };
+  draw();
 }
 
 function updateDetailPanel() {
@@ -6789,26 +6875,35 @@ function updateDetailPanel() {
 
   renderDetailBackBar();
 
+  const renderDepSpan = (depName) => {
+    const targetMod = resolveInstalledModByDep(depName);
+    const span = document.createElement('span');
+    span.textContent = depName;
+    if (!targetMod) {
+      span.className = 'dep-missing';
+      span.title = t('deps.notInstalledTooltip');
+    } else {
+      span.className = 'dep-link' + (targetMod.active ? '' : ' dep-inactive');
+      span.title = targetMod.displayName || targetMod.filename;
+      span.addEventListener('click', () => locateAndSelectMod(targetMod, true));
+    }
+    return span;
+  };
+
+  const sortDepsProblemFirst = (list) =>
+    [...list].sort((a, b) => {
+      const ma = resolveInstalledModByDep(a);
+      const mb = resolveInstalledModByDep(b);
+      const sa = !ma ? 0 : !ma.active ? 1 : 2;
+      const sb = !mb ? 0 : !mb.active ? 1 : 2;
+      return sa - sb;
+    });
+
   const depsRow = document.getElementById('detail-deps-row');
   const depsEl = document.getElementById('detail-deps');
   if (selectedMod.dependencies && selectedMod.dependencies.length > 0) {
     depsRow.classList.remove('hidden');
-    depsEl.innerHTML = '';
-    for (const dep of selectedMod.dependencies) {
-      const targetMod = resolveInstalledModByDep(dep);
-      const span = document.createElement('span');
-      span.textContent = dep;
-      if (!targetMod) {
-        span.className = 'dep-missing';
-        span.title = t('deps.notInstalledTooltip');
-      } else {
-        span.className = 'dep-link' + (targetMod.active ? '' : ' dep-inactive');
-        span.title = targetMod.displayName || targetMod.filename;
-        span.addEventListener('click', () => locateAndSelectMod(targetMod, true));
-      }
-      if (depsEl.childNodes.length > 0) depsEl.appendChild(document.createTextNode(', '));
-      depsEl.appendChild(span);
-    }
+    renderCollapsibleDepList(depsEl, sortDepsProblemFirst(selectedMod.dependencies), renderDepSpan);
   } else {
     depsRow.classList.add('hidden');
   }
@@ -6817,34 +6912,32 @@ function updateDetailPanel() {
   const refsEl = document.getElementById('detail-refs');
   if (selectedMod.references && selectedMod.references.length > 0) {
     refsRow.classList.remove('hidden');
-    refsEl.innerHTML = '';
-    for (const ref of selectedMod.references) {
-      const targetMod = resolveInstalledModByDep(ref);
-      const span = document.createElement('span');
-      span.textContent = ref;
-      if (!targetMod) {
-        span.className = 'dep-missing';
-        span.title = t('deps.notInstalledTooltip');
-      } else {
-        span.className = 'dep-link' + (targetMod.active ? '' : ' dep-inactive');
-        span.title = targetMod.displayName || targetMod.filename;
-        span.addEventListener('click', () => locateAndSelectMod(targetMod, true));
-      }
-      if (refsEl.childNodes.length > 0) refsEl.appendChild(document.createTextNode(', '));
-      refsEl.appendChild(span);
-    }
+    renderCollapsibleDepList(refsEl, sortDepsProblemFirst(selectedMod.references), renderDepSpan);
   } else {
     refsRow.classList.add('hidden');
   }
 
-  // Missing dependencies warning
+  // Missing dependencies warning (clickable if installed but currently disabled!)
   const allDeps = (selectedMod.dependencies || []).concat(selectedMod.references || []);
   const missingDeps = allDeps.filter((dep) => !isDepInstalled(dep));
   const missingRow = document.getElementById('detail-missing-row');
   const missingEl = document.getElementById('detail-missing');
   if (missingDeps.length > 0) {
     missingRow.classList.remove('hidden');
-    missingEl.textContent = missingDeps.join(', ');
+    renderCollapsibleDepList(missingEl, missingDeps, (dep) => {
+      const targetMod = resolveInstalledModByDep(dep);
+      const span = document.createElement('span');
+      span.textContent = dep;
+      if (targetMod) {
+        span.className = 'dep-link dep-missing-clickable';
+        span.title = targetMod.displayName || targetMod.filename;
+        span.addEventListener('click', () => locateAndSelectMod(targetMod, true));
+      } else {
+        span.className = 'dep-missing';
+        span.title = t('deps.notInstalledTooltip');
+      }
+      return span;
+    });
   } else {
     missingRow.classList.add('hidden');
   }
@@ -6859,16 +6952,15 @@ function updateDetailPanel() {
   });
   if (dependents.length > 0) {
     neededByRow.classList.remove('hidden');
-    neededByEl.innerHTML = '';
-    for (const depMod of dependents) {
+    const sortedDependents = [...dependents].sort((a, b) => Number(b.active) - Number(a.active));
+    renderCollapsibleDepList(neededByEl, sortedDependents, (depMod) => {
       const span = document.createElement('span');
       span.textContent = depMod.displayName || depMod.filename;
       span.className = 'dep-link' + (depMod.active ? '' : ' dep-inactive');
       span.title = depMod.filename;
       span.addEventListener('click', () => locateAndSelectMod(depMod, true));
-      if (neededByEl.childNodes.length > 0) neededByEl.appendChild(document.createTextNode(', '));
-      neededByEl.appendChild(span);
-    }
+      return span;
+    });
   } else {
     neededByRow.classList.add('hidden');
   }

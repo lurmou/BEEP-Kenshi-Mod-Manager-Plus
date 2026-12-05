@@ -596,11 +596,19 @@ pub fn write_kenshi_patch_mod(
     write_i32(&mut out, 16);
     write_i32(&mut out, 1);
     write_string(&mut out, "Unilang");
-    write_string(
-        &mut out,
-        "Auto-generated Chinese translation patch via Unilang. Place at the bottom of your load order.",
-    );
-    write_string(&mut out, &dependencies.join(","));
+    let desc = if dependencies.is_empty() {
+        "Auto-generated translation patch via Unilang. Place at the bottom of your load order."
+            .to_string()
+    } else {
+        format!(
+            "Auto-generated translation patch via Unilang (covers {} mods). Place at the bottom of your load order.",
+            dependencies.len()
+        )
+    };
+    write_string(&mut out, &desc);
+    // Keep header dependencies & references empty so disabling any individual mod
+    // never triggers false "missing dependency" errors on the unified translation patch.
+    write_string(&mut out, "");
     write_string(&mut out, "");
     write_i32(&mut out, 0);
     write_i32(&mut out, overrides.len() as i32);
