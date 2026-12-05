@@ -4067,6 +4067,8 @@ function renderHealthModal() {
   }
 
   // The long lists stay behind a toggle so the modal opens on decisions only.
+  appendTranslateSection();
+
   const toggle = document.createElement('button');
   toggle.className = 'btn btn-small health-more-toggle';
   toggle.textContent = t('health.moreInfo');
@@ -4114,7 +4116,6 @@ function renderHealthModal() {
   });
 
   appendDependencySection(health);
-  appendTranslateSection();
   appendUpdateSection(health);
 
   // Only relevant when the user actually uses the link workflow.
