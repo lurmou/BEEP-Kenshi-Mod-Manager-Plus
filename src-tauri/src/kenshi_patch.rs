@@ -78,6 +78,33 @@ impl KenshiStringEntry {
             }
         }
     }
+
+    /// Concise semantic field hint for LLM disambiguation (e.g. `weapon.name`, `faction.description`).
+    pub fn field_type_hint(&self) -> String {
+        let kind = match self.item_type {
+            0 => "building",
+            1 => "character",
+            2 => "weapon",
+            3 => "armour",
+            4 => "item",
+            7 => "race",
+            10 => "faction",
+            13 => "town",
+            21 => "research",
+            46 => "container",
+            52 | 77 => "squad",
+            64 => "game_start",
+            76 => "animal",
+            78 => "faction_template",
+            97 => "farm",
+            107 => "crossbow",
+            _ => "record",
+        };
+        match &self.field {
+            KenshiField::Name => format!("{kind}.name"),
+            KenshiField::Prop(prop) => format!("{kind}.{}", prop.to_ascii_lowercase()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -673,7 +700,9 @@ mod tests {
         let extracted = parse_kenshi_mod_strings(&src, "Sample.mod", "Sample").unwrap();
         assert_eq!(extracted.len(), 2);
         assert_eq!(extracted[0].unit_key(), "2:100-Sample.mod:name");
+        assert_eq!(extracted[0].field_type_hint(), "weapon.name");
         assert_eq!(extracted[1].unit_key(), "2:100-Sample.mod:prop:description");
+        assert_eq!(extracted[1].field_type_hint(), "weapon.description");
 
         let translated = vec![
             (extracted[0].clone(), "沙漠武士刀".to_string()),

@@ -982,6 +982,7 @@ async fn run_units_stream_sync(
                         json!({
                             "key": e.unit_key(),
                             "source": e.text,
+                            "fieldType": e.field_type_hint(),
                             "existingTarget": Value::Null,
                         })
                     })
