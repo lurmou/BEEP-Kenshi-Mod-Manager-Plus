@@ -331,5 +331,21 @@
   "extensions.tooltip": "Yerel uzantıları yönet (mod çevirisi vb.)",
   "extensions.refresh": "Yenile",
   "extensions.openPanel": "Uzantıları aç",
-  "health.translateSection": "Mod Çevirisi"
+  "health.translateSection": "Mod Çevirisi",
+  "collection.menuEntry": "Steam Koleksiyonundan İçe Aktar…",
+  "collection.title": "Steam Atölye Koleksiyonunu İçe Aktar",
+  "collection.placeholder": "Steam Atölye koleksiyon URL veya ID yapıştır...",
+  "collection.fetch": "Getir",
+  "collection.fetching": "Steam koleksiyonu getiriliyor...",
+  "collection.hint": "Yüklü ve eksik modları karşılaştırmak ve yeni profil olarak uygulamak için koleksiyon bağlantısını yapıştırın.",
+  "collection.fetchFailed": "Koleksiyon alınamadı",
+  "collection.summary": "{total} mod · {installed} yüklü · {missing} eksik",
+  "collection.applyNewProfile": "Yeni Profil Olarak Uygula",
+  "collection.enableCurrent": "Mevcut Profilde Etkinleştir",
+  "collection.openPage": "Koleksiyon Sayfasını Aç",
+  "collection.installed": "Yüklü",
+  "collection.missing": "Yüklü değil",
+  "collection.subscribe": "Abone Ol",
+  "collection.appliedNewProfile": "\"{name}\" profili oluşturuldu ve {count} mod etkinleştirildi",
+  "collection.enabledCurrent": "Koleksiyondaki {count} yüklü mod etkinleştirildi"
 }

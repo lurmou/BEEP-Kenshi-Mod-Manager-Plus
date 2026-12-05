@@ -331,5 +331,21 @@
   "extensions.tooltip": "로컬 확장 기능 관리 (모드 번역 등)",
   "extensions.refresh": "새로고침",
   "extensions.openPanel": "확장 열기",
-  "health.translateSection": "모드 번역"
+  "health.translateSection": "모드 번역",
+  "collection.menuEntry": "Steam 컬렉션에서 가져오기…",
+  "collection.title": "Steam 창작마당 컬렉션 가져오기",
+  "collection.placeholder": "Steam 창작마당 컬렉션 URL 또는 ID 붙여넣기...",
+  "collection.fetch": "불러오기",
+  "collection.fetching": "Steam에서 컬렉션 불러오는 중...",
+  "collection.hint": "Steam 컬렉션 URL을 붙여넣으면 설치됨/미설치 모드를 비교하고 새 프로필로 바로 적용할 수 있습니다.",
+  "collection.fetchFailed": "컬렉션을 불러오지 못했습니다",
+  "collection.summary": "총 {total}개 · 설치됨 {installed}개 · 미설치 {missing}개",
+  "collection.applyNewProfile": "새 프로필로 적용",
+  "collection.enableCurrent": "현재 프로필에서 활성화",
+  "collection.openPage": "컬렉션 페이지 열기",
+  "collection.installed": "설치됨",
+  "collection.missing": "미설치",
+  "collection.subscribe": "구독하기",
+  "collection.appliedNewProfile": "\"{name}\" 프로필을 생성하고 {count}개 모드를 활성화했습니다",
+  "collection.enabledCurrent": "컬렉션의 설치된 모드 {count}개를 활성화했습니다"
 }

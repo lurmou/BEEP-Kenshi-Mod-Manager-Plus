@@ -331,5 +331,21 @@
   "extensions.tooltip": "Administrar extensiones locales (traducción de mods, etc.)",
   "extensions.refresh": "Actualizar",
   "extensions.openPanel": "Abrir extensiones",
-  "health.translateSection": "Traducción de mods"
+  "health.translateSection": "Traducción de mods",
+  "collection.menuEntry": "Importar colección de Steam…",
+  "collection.title": "Importar colección de Steam Workshop",
+  "collection.placeholder": "Pega la URL o ID de la colección de Steam...",
+  "collection.fetch": "Obtener",
+  "collection.fetching": "Obteniendo colección de Steam...",
+  "collection.hint": "Pega una URL de colección para comparar mods instalados y faltantes, y aplicarla como nuevo perfil.",
+  "collection.fetchFailed": "No se pudo obtener la colección",
+  "collection.summary": "{total} mods · {installed} instalados · {missing} faltantes",
+  "collection.applyNewProfile": "Aplicar como nuevo perfil",
+  "collection.enableCurrent": "Activar en actual",
+  "collection.openPage": "Abrir página de colección",
+  "collection.installed": "Instalado",
+  "collection.missing": "Faltante",
+  "collection.subscribe": "Suscribirse",
+  "collection.appliedNewProfile": "Perfil \"{name}\" creado con {count} mods activos",
+  "collection.enabledCurrent": "{count} mods instalados de la colección activados"
 }

@@ -331,5 +331,21 @@
   "extensions.tooltip": "ローカル拡張機能（MOD翻訳など）を管理",
   "extensions.refresh": "更新",
   "extensions.openPanel": "拡張機能を開く",
-  "health.translateSection": "MOD 翻訳"
+  "health.translateSection": "MOD 翻訳",
+  "collection.menuEntry": "Steam コレクションからインポート…",
+  "collection.title": "Steam ワークショップコレクションをインポート",
+  "collection.placeholder": "Steam コレクションのURLまたはIDを貼り付け...",
+  "collection.fetch": "取得",
+  "collection.fetching": "Steam からコレクションを取得中...",
+  "collection.hint": "Steam コレクションURLを貼り付けると、導入済み/未導入MODを比較し、新しいプロファイルとして適用できます。",
+  "collection.fetchFailed": "コレクションの取得に失敗しました",
+  "collection.summary": "計 {total} 件 · 導入済み {installed} 件 · 未導入 {missing} 件",
+  "collection.applyNewProfile": "新規プロファイルとして適用",
+  "collection.enableCurrent": "現在のプロファイルで有効化",
+  "collection.openPage": "コレクションページを開く",
+  "collection.installed": "導入済み",
+  "collection.missing": "未導入",
+  "collection.subscribe": "サブスクライブ",
+  "collection.appliedNewProfile": "プロファイル「{name}」を作成し {count} 件のMODを有効化しました",
+  "collection.enabledCurrent": "コレクション内の導入済みMOD {count} 件を有効化しました"
 }

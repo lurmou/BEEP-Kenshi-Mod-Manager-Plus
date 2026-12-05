@@ -78,6 +78,7 @@
 
     detectSteam: () => invoke('detect_steam'),
     fetchWorkshopDetails: (workshopIds) => invoke('fetch_workshop_details', { workshopIds }),
+    fetchSteamCollection: (input) => invoke('fetch_steam_collection', { input }),
     findMissingDependencies: (requests) => invoke('find_missing_dependencies', { requests }),
     discoverTranslateProviders: () => invoke('discover_translate_providers'),
     ensureTranslateProvider: (providerId) => invoke('ensure_translate_provider', { providerId }),

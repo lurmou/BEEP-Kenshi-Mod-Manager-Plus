@@ -92,6 +92,7 @@
             <div id="profile-list" class="profile-list"></div>
             <div class="dropdown-sep"></div>
             <button id="profile-new-btn" class="dropdown-item" data-i18n="profiles.new">New profile…</button>
+            <button id="profile-import-collection-btn" class="dropdown-item" data-i18n="collection.menuEntry">Import Steam Collection…</button>
             <button id="profile-rename-btn" class="dropdown-item" data-i18n="profiles.rename">Rename…</button>
             <button id="profile-delete-btn" class="dropdown-item" data-i18n="profiles.delete">Delete profile</button>
           </div>
@@ -752,6 +753,23 @@ Test.mod</pre>
       <div class="modal-buttons">
         <button id="extensions-refresh-btn" class="btn" data-i18n="extensions.refresh">Refresh</button>
         <button id="extensions-close-btn" class="btn btn-primary" data-i18n="health.close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Steam Collection Import Modal -->
+  <div id="collection-modal" class="modal-overlay hidden">
+    <div class="modal-box health-modal">
+      <div class="modal-title" data-i18n="collection.title">Import Steam Workshop Collection</div>
+      <div class="health-body" id="collection-body">
+        <div class="path-picker" style="margin-bottom: 10px;">
+          <input type="text" id="collection-url-input" data-i18n-placeholder="collection.placeholder" placeholder="Paste Steam Workshop collection URL or ID...">
+          <button id="collection-fetch-btn" class="btn btn-primary" data-i18n="collection.fetch">Fetch</button>
+        </div>
+        <div id="collection-result"></div>
+      </div>
+      <div class="modal-buttons">
+        <button id="collection-close-btn" class="btn" data-i18n="health.close">Close</button>
       </div>
     </div>
   </div>

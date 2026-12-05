@@ -4930,8 +4930,194 @@ async function initProfiles() {
 }
 
 document.getElementById('profile-new-btn').addEventListener('click', createProfile);
+document.getElementById('profile-import-collection-btn')?.addEventListener('click', openCollectionModal);
 document.getElementById('profile-rename-btn').addEventListener('click', renameProfile);
 document.getElementById('profile-delete-btn').addEventListener('click', deleteProfile);
+
+// ===== Steam Workshop Collection Import =====
+const collectionModal = document.getElementById('collection-modal');
+const collectionUrlInput = document.getElementById('collection-url-input');
+const collectionFetchBtn = document.getElementById('collection-fetch-btn');
+const collectionResultEl = document.getElementById('collection-result');
+let fetchedCollection = null;
+let fetchingCollection = false;
+
+function openCollectionModal() {
+  closeDropdowns();
+  if (collectionResultEl && !fetchedCollection) {
+    collectionResultEl.innerHTML = `<div class="health-row health-row-more">${t('collection.hint')}</div>`;
+  }
+  collectionModal?.classList.remove('hidden');
+  collectionUrlInput?.focus();
+}
+
+function closeCollectionModal() {
+  collectionModal?.classList.add('hidden');
+}
+
+function buildLocalWorkshopMap() {
+  const map = new Map();
+  for (const m of mods) {
+    if (m.shadowed) continue;
+    const wid = getWorkshopId(m);
+    if (wid && !map.has(wid)) {
+      map.set(wid, m);
+    }
+  }
+  return map;
+}
+
+function renderCollectionResult() {
+  if (!collectionResultEl) return;
+  collectionResultEl.innerHTML = '';
+  if (fetchingCollection) {
+    collectionResultEl.innerHTML = `<div class="health-row health-row-more">${t('collection.fetching')}</div>`;
+    return;
+  }
+  if (!fetchedCollection) {
+    collectionResultEl.innerHTML = `<div class="health-row health-row-more">${t('collection.hint')}</div>`;
+    return;
+  }
+  if (!fetchedCollection.ok) {
+    const err = document.createElement('div');
+    err.className = 'health-row health-row-more';
+    err.textContent = fetchedCollection.error || t('collection.fetchFailed');
+    collectionResultEl.appendChild(err);
+    return;
+  }
+
+  const localMap = buildLocalWorkshopMap();
+  const items = fetchedCollection.items || [];
+  const installed = [];
+  const missing = [];
+  for (const it of items) {
+    const localMod = localMap.get(String(it.workshopId));
+    if (localMod) installed.push({ item: it, mod: localMod });
+    else missing.push(it);
+  }
+
+  const summaryRow = healthActionRow({
+    label: fetchedCollection.title || `Collection #${fetchedCollection.collectionId}`,
+    detail: t('collection.summary', {
+      total: items.length,
+      installed: installed.length,
+      missing: missing.length,
+    }),
+  });
+  const actions = summaryRow.querySelector('.health-inline-actions');
+
+  if (installed.length > 0) {
+    actions.appendChild(healthButton(t('collection.applyNewProfile'), () => applyCollectionAsNewProfile(installed)));
+    actions.appendChild(healthButton(t('collection.enableCurrent'), () => enableCollectionInCurrentProfile(installed)));
+  }
+  if (missing.length > 0 && fetchedCollection.url) {
+    actions.appendChild(healthButton(t('collection.openPage'), () => {
+      window.api.openExternal(fetchedCollection.url);
+    }));
+  }
+  collectionResultEl.appendChild(summaryRow);
+
+  const listWrap = document.createElement('div');
+  listWrap.style.maxHeight = '320px';
+  listWrap.style.overflowY = 'auto';
+  listWrap.style.marginTop = '8px';
+  items.forEach((it, idx) => {
+    const localMod = localMap.get(String(it.workshopId));
+    const row = document.createElement('div');
+    row.className = 'health-row';
+    const left = document.createElement('div');
+    left.className = 'health-row-text';
+    const lbl = document.createElement('div');
+    lbl.className = 'health-row-label';
+    lbl.textContent = `${idx + 1}. ${it.title}`;
+    const det = document.createElement('div');
+    det.className = 'health-row-detail';
+    det.textContent = localMod
+      ? `${t('collection.installed')} · ${localMod.filename}`
+      : `${t('collection.missing')} · #${it.workshopId}`;
+    left.appendChild(lbl);
+    left.appendChild(det);
+    row.appendChild(left);
+    if (!localMod && it.url) {
+      row.appendChild(healthButton(t('collection.subscribe'), () => window.api.openExternal(it.url)));
+    }
+    listWrap.appendChild(row);
+  });
+  collectionResultEl.appendChild(listWrap);
+}
+
+async function fetchCollection() {
+  const raw = (collectionUrlInput?.value || '').trim();
+  if (!raw || fetchingCollection || !window.api?.fetchSteamCollection) return;
+  fetchingCollection = true;
+  if (collectionFetchBtn) collectionFetchBtn.disabled = true;
+  renderCollectionResult();
+  try {
+    fetchedCollection = await window.api.fetchSteamCollection(raw);
+  } catch (e) {
+    fetchedCollection = { ok: false, error: String(e?.message || e) };
+  } finally {
+    fetchingCollection = false;
+    if (collectionFetchBtn) collectionFetchBtn.disabled = false;
+    renderCollectionResult();
+  }
+}
+
+async function applyCollectionAsNewProfile(installedList) {
+  if (!installedList.length) return;
+  const baseName = (fetchedCollection?.title || 'Steam Collection').slice(0, 48).trim();
+  await persistConfig();
+  const id = `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const activeSet = new Set(installedList.map((x) => x.mod.filename));
+  const catId = `cat-col-${Date.now().toString(36)}`;
+  const newCat = { id: catId, name: baseName, color: '#4ea8de', collapsed: false };
+  const newAssignments = {};
+  const newOrder = {};
+  installedList.forEach((x, idx) => {
+    newAssignments[x.mod.filename] = catId;
+    newOrder[x.mod.filename] = idx;
+  });
+  config.profiles[id] = {
+    id,
+    name: baseName,
+    categories: [newCat],
+    modAssignments: newAssignments,
+    modOrder: newOrder,
+    activeMods: Array.from(activeSet),
+  };
+  config.activeProfileId = id;
+  loadProfileIntoWorking(config.profiles[id]);
+  applyCategoriesToMods();
+  applyProfileActiveMods(config.profiles[id]);
+  sanitizeModOrders();
+  undoStack.length = 0;
+  conflictData = null;
+  await persistConfig();
+  updateProfileLabel();
+  renderColumns();
+  closeCollectionModal();
+  setStatus(t('collection.appliedNewProfile', { name: baseName, count: installedList.length }), 'success');
+}
+
+async function enableCollectionInCurrentProfile(installedList) {
+  if (!installedList.length) return;
+  for (const x of installedList) {
+    x.mod.enabled = true;
+  }
+  await persistConfig();
+  renderColumns();
+  closeCollectionModal();
+  setStatus(t('collection.enabledCurrent', { count: installedList.length }), 'success');
+}
+
+collectionFetchBtn?.addEventListener('click', fetchCollection);
+collectionUrlInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') fetchCollection();
+});
+document.getElementById('collection-close-btn')?.addEventListener('click', closeCollectionModal);
+collectionModal?.addEventListener('click', (e) => {
+  if (e.target === collectionModal) closeCollectionModal();
+});
 
 // ===== Drag Move =====
 

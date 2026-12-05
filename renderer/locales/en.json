@@ -614,5 +614,21 @@
   "extensions.title": "Extensions",
   "extensions.tooltip": "Manage local extensions (e.g. mod translation)",
   "extensions.refresh": "Refresh",
-  "extensions.openPanel": "Open Extensions"
+  "extensions.openPanel": "Open Extensions",
+  "collection.menuEntry": "Import Steam Collection…",
+  "collection.title": "Import Steam Workshop Collection",
+  "collection.placeholder": "Paste Steam Workshop collection URL or ID...",
+  "collection.fetch": "Fetch",
+  "collection.fetching": "Fetching collection from Steam...",
+  "collection.hint": "Paste a Steam Workshop collection URL to compare installed vs. missing mods and apply its load order as a new profile.",
+  "collection.fetchFailed": "Failed to fetch collection. Check the URL or network/proxy settings.",
+  "collection.summary": "{total} mods · {installed} installed · {missing} missing",
+  "collection.applyNewProfile": "Apply as New Profile",
+  "collection.enableCurrent": "Enable in Current",
+  "collection.openPage": "Open Collection Page",
+  "collection.installed": "Installed",
+  "collection.missing": "Not installed",
+  "collection.subscribe": "Subscribe",
+  "collection.appliedNewProfile": "Created profile \"{name}\" and enabled {count} mods in collection order",
+  "collection.enabledCurrent": "Enabled {count} installed mods from the collection"
 }

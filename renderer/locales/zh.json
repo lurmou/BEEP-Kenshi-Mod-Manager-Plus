@@ -614,5 +614,21 @@
   "extensions.title": "扩展",
   "extensions.tooltip": "管理本地扩展（如模组翻译）",
   "extensions.refresh": "刷新状态",
-  "extensions.openPanel": "打开扩展"
+  "extensions.openPanel": "打开扩展",
+  "collection.menuEntry": "从 Steam 合集导入…",
+  "collection.title": "导入 Steam 创意工坊合集",
+  "collection.placeholder": "粘贴 Steam 创意工坊合集链接或数字 ID...",
+  "collection.fetch": "解析合集",
+  "collection.fetching": "正在从 Steam 获取合集列表...",
+  "collection.hint": "粘贴 Steam 创意工坊合集链接，自动比对本地已装与缺失模组，并支持新建配置方案一键启用排序。",
+  "collection.fetchFailed": "获取合集失败，请检查链接或网络/代理设置",
+  "collection.summary": "共 {total} 个模组 · 本地已装 {installed} 个 · 未安装 {missing} 个",
+  "collection.applyNewProfile": "新建配置方案并启用",
+  "collection.enableCurrent": "在当前方案启用已装",
+  "collection.openPage": "打开合集页一键订阅",
+  "collection.installed": "已安装",
+  "collection.missing": "未安装",
+  "collection.subscribe": "前往订阅",
+  "collection.appliedNewProfile": "已创建配置方案「{name}」并按合集顺序启用 {count} 个模组",
+  "collection.enabledCurrent": "已在当前方案启用合集中的 {count} 个已安装模组"
 }

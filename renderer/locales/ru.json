@@ -331,5 +331,21 @@
   "extensions.tooltip": "Управление локальными расширениями (перевод модов и др.)",
   "extensions.refresh": "Обновить",
   "extensions.openPanel": "Открыть расширения",
-  "health.translateSection": "Перевод модов"
+  "health.translateSection": "Перевод модов",
+  "collection.menuEntry": "Импорт коллекции Steam…",
+  "collection.title": "Импорт коллекции Мастерской Steam",
+  "collection.placeholder": "Вставьте ссылку или ID коллекции Steam...",
+  "collection.fetch": "Загрузить",
+  "collection.fetching": "Загрузка коллекции из Steam...",
+  "collection.hint": "Вставьте ссылку на коллекцию Steam, чтобы сравнить установленные и недостающие моды и создать новый профиль.",
+  "collection.fetchFailed": "Не удалось загрузить коллекцию",
+  "collection.summary": "Всего {total} · установлено {installed} · отсутствует {missing}",
+  "collection.applyNewProfile": "Создать новый профиль",
+  "collection.enableCurrent": "Включить в текущем",
+  "collection.openPage": "Открыть страницу коллекции",
+  "collection.installed": "Установлен",
+  "collection.missing": "Не установлен",
+  "collection.subscribe": "Подписаться",
+  "collection.appliedNewProfile": "Создан профиль «{name}», включено модов: {count}",
+  "collection.enabledCurrent": "Включено установленных модов из коллекции: {count}"
 }

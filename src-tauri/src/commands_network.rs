@@ -49,6 +49,167 @@ pub async fn test_proxy(proxy: String) -> Value {
     }
 }
 
+fn parse_steam_collection_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return Some(trimmed.to_string());
+    }
+    for marker in ["?id=", "&id=", "CommunityFilePage/"] {
+        if let Some(pos) = trimmed.find(marker) {
+            let rest = &trimmed[pos + marker.len()..];
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !digits.is_empty() {
+                return Some(digits);
+            }
+        }
+    }
+    None
+}
+
+/// Fetch a Steam Workshop collection (title + ordered child mod list) via
+/// Steam's public `GetCollectionDetails` + `GetPublishedFileDetails` APIs.
+#[command]
+pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Value {
+    let Some(collection_id) = parse_steam_collection_id(&input) else {
+        return json!({
+            "ok": false,
+            "error": "Invalid Steam Workshop collection URL or ID"
+        });
+    };
+
+    let client = match build_client(&app) {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+
+    let col_body = format!("collectioncount=1&publishedfileids[0]={collection_id}");
+    let col_resp = match client
+        .post("https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(col_body)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return json!({ "ok": false, "error": format!("Steam request failed: {e}") }),
+    };
+
+    let col_json: Value = match col_resp.json().await {
+        Ok(v) => v,
+        Err(e) => return json!({ "ok": false, "error": format!("Invalid Steam response: {e}") }),
+    };
+
+    let Some(details) = col_json
+        .pointer("/response/collectiondetails/0")
+        .filter(|d| d.get("result").and_then(|v| v.as_i64()) == Some(1))
+    else {
+        return json!({
+            "ok": false,
+            "error": "Collection not found or is private"
+        });
+    };
+
+    let child_ids: Vec<String> = details
+        .get("children")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter(|c| c.get("filetype").and_then(|v| v.as_i64()).unwrap_or(0) == 0)
+                .filter_map(|c| c.get("publishedfileid").and_then(|v| v.as_str()))
+                .map(|s| s.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if child_ids.is_empty() {
+        return json!({
+            "ok": false,
+            "error": "Collection contains no Workshop items"
+        });
+    }
+
+    let mut query_ids = Vec::with_capacity(child_ids.len() + 1);
+    query_ids.push(collection_id.clone());
+    query_ids.extend(child_ids.iter().cloned());
+
+    let mut meta_map: HashMap<String, (String, String)> = HashMap::new();
+    for chunk in query_ids.chunks(100) {
+        let mut form = format!("itemcount={}", chunk.len());
+        for (i, id) in chunk.iter().enumerate() {
+            form.push_str(&format!("&publishedfileids[{i}]={id}"));
+        }
+        if let Ok(resp) = client
+            .post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+            .await
+        {
+            if let Ok(v) = resp.json::<Value>().await {
+                if let Some(items) = v
+                    .pointer("/response/publishedfiledetails")
+                    .and_then(|x| x.as_array())
+                {
+                    for item in items {
+                        if let Some(id) = item.get("publishedfileid").and_then(|x| x.as_str()) {
+                            let title = item
+                                .get("title")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            let preview = item
+                                .get("preview_url")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            meta_map.insert(id.to_string(), (title, preview));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let collection_title = meta_map
+        .get(&collection_id)
+        .map(|(t, _)| t.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| format!("Collection {collection_id}"));
+
+    let items: Vec<Value> = child_ids
+        .into_iter()
+        .map(|id| {
+            let (title, preview) = meta_map
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| (format!("Workshop #{id}"), String::new()));
+            let display_title = if title.is_empty() {
+                format!("Workshop #{id}")
+            } else {
+                title
+            };
+            json!({
+                "workshopId": id,
+                "title": display_title,
+                "previewUrl": preview,
+                "url": format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"),
+            })
+        })
+        .collect();
+
+    json!({
+        "ok": true,
+        "collectionId": collection_id,
+        "title": collection_title,
+        "url": format!("https://steamcommunity.com/sharedfiles/filedetails/?id={collection_id}"),
+        "items": items,
+    })
+}
+
 /// Port of steam-api.js fetchWorkshopDetails. Returns id -> { title, description, tags }.
 #[command]
 pub async fn fetch_workshop_details(
@@ -722,5 +883,22 @@ mod tests {
         assert!(score_match(&dep_stem("256_Squad_Limit.mod"), "256 Squad Limit") >= 95);
         assert!(score_match(&dep_stem("Dark UI.mod"), "Dark UI - Updated") >= 80);
         assert_eq!(score_match(&dep_stem("Reactive World.mod"), "Cute Cat Ears"), 0);
+    }
+
+    #[test]
+    fn parses_steam_collection_ids_from_urls_and_raw_numbers() {
+        assert_eq!(
+            parse_steam_collection_id("https://steamcommunity.com/sharedfiles/filedetails/?id=2983145281&searchtext=test"),
+            Some("2983145281".to_string())
+        );
+        assert_eq!(
+            parse_steam_collection_id("steam://url/CommunityFilePage/2983145281"),
+            Some("2983145281".to_string())
+        );
+        assert_eq!(
+            parse_steam_collection_id("2983145281"),
+            Some("2983145281".to_string())
+        );
+        assert_eq!(parse_steam_collection_id("not-a-url"), None);
     }
 }

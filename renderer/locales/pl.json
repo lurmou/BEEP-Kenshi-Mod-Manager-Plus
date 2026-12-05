@@ -331,5 +331,21 @@
   "extensions.tooltip": "Zarządzaj lokalnymi rozszerzeniami (np. tłumaczenie modów)",
   "extensions.refresh": "Odśwież",
   "extensions.openPanel": "Otwórz rozszerzenia",
-  "health.translateSection": "Tłumaczenie modów"
+  "health.translateSection": "Tłumaczenie modów",
+  "collection.menuEntry": "Importuj kolekcję Steam…",
+  "collection.title": "Importuj kolekcję Warsztatu Steam",
+  "collection.placeholder": "Wklej URL lub ID kolekcji Steam...",
+  "collection.fetch": "Pobierz",
+  "collection.fetching": "Pobieranie kolekcji ze Steam...",
+  "collection.hint": "Wklej URL kolekcji Steam, aby porównać zainstalowane i brakujące mody oraz utworzyć nowy profil.",
+  "collection.fetchFailed": "Nie udało się pobrać kolekcji",
+  "collection.summary": "{total} modów · {installed} zainstalowanych · {missing} brakujących",
+  "collection.applyNewProfile": "Zastosuj jako nowy profil",
+  "collection.enableCurrent": "Włącz w bieżącym",
+  "collection.openPage": "Otwórz stronę kolekcji",
+  "collection.installed": "Zainstalowany",
+  "collection.missing": "Brak",
+  "collection.subscribe": "Subskrybuj",
+  "collection.appliedNewProfile": "Utworzono profil „{name}” i włączono {count} modów",
+  "collection.enabledCurrent": "Włączono {count} zainstalowanych modów z kolekcji"
 }
