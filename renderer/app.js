@@ -6727,8 +6727,8 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
   switchTab(tabDetails);
   renderDetailBackBar();
 
-  // Wait two frames so renderColumns()'s single-rAF scroll restoration runs first,
-  // then explicitly center BOTH the category column and the target mod card.
+  // Wait two frames so renderColumns()'s single-rAF scroll restoration finishes first,
+  // then scroll both horizontal (board) and vertical (column) axes natively via scrollIntoView.
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       const matches = Array.from(document.querySelectorAll('.mod-card')).filter(
@@ -6739,36 +6739,12 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
       if (!card) return;
 
       const col = card.closest('.category-column');
-      const modsList = card.closest('.column-mods');
 
-      // 1. Bring the category column into view on the horizontal/vertical board.
-      if (col && columnsContainer && columnsContainer.contains(col)) {
-        if (verticalLayout) {
-          const targetTop =
-            col.offsetTop - Math.max(0, (columnsContainer.clientHeight - col.clientHeight) / 2);
-          columnsContainer.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-        } else {
-          const targetLeft =
-            col.offsetLeft - Math.max(0, (columnsContainer.clientWidth - col.clientWidth) / 2);
-          columnsContainer.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
-        }
-      }
+      // Native two-axis smooth centering works across columnsContainer, verticalLayout,
+      // UI zoom, and the pinned uncategorized panel without offsetParent bugs.
+      card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
 
-      // 2. Center the card vertically inside its column mod list.
-      if (modsList) {
-        const listRect = modsList.getBoundingClientRect();
-        const cardRect = card.getBoundingClientRect();
-        const deltaTop =
-          cardRect.top - listRect.top - (modsList.clientHeight - card.clientHeight) / 2;
-        modsList.scrollTo({
-          top: Math.max(0, modsList.scrollTop + deltaTop),
-          behavior: 'smooth',
-        });
-      } else {
-        card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-      }
-
-      // 3. Play unmistakable pulse highlight on both the card and its column header.
+      // Play unmistakable high-contrast pulse highlight on both card and column header.
       card.classList.remove('jump-highlight');
       void card.offsetWidth;
       card.classList.add('jump-highlight');
@@ -6780,7 +6756,7 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
         col.classList.remove('jump-col-highlight');
         void col.offsetWidth;
         col.classList.add('jump-col-highlight');
-        setTimeout(() => col.classList.remove('jump-col-highlight'), 1800);
+        setTimeout(() => col.classList.remove('jump-col-highlight'), 2000);
       }
     });
   });
