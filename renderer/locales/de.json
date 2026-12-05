@@ -14,7 +14,6 @@
   "setup.clear": "Leeren",
   "setup.continue": "Weiter",
   "setup.required": "*",
-
   "toolbar.pinUncat": "Unkategorisiert anheften",
   "toolbar.unpinUncat": "Unkategorisiert loslösen",
   "toolbar.github": "GitHub",
@@ -39,7 +38,6 @@
   "toolbar.aiImport": "AI Sort Import",
   "toolbar.themeDark": "Dunkel",
   "toolbar.themeKenshi": "Kenshi",
-
   "tabs.guide": "Modding-Anleitung",
   "tabs.workshop": "Workshop",
   "tabs.packs": "Pakete",
@@ -47,7 +45,6 @@
   "tabs.details": "Details",
   "tabs.modPage": "Mod-Seite",
   "tabs.conflicts": "Konflikte",
-
   "detail.selectMod": "Wähle einen Mod aus, um Details anzuzeigen",
   "detail.author": "Autor:",
   "detail.version": "Version:",
@@ -63,7 +60,6 @@
   "detail.unknown": "Unbekannt",
   "detail.na": "k. A.",
   "detail.noDescription": "Keine Beschreibung verfügbar.",
-
   "category.rename": "Umbenennen",
   "category.changeColor": "Farbe ändern",
   "category.delete": "Kategorie löschen",
@@ -82,12 +78,10 @@
   "category.moveDown": "Kategorie nach unten verschieben",
   "category.changeColorTooltip": "Farbe ändern",
   "category.deleteTooltip": "Kategorie löschen",
-
   "modal.cancel": "Abbrechen",
   "modal.ok": "OK",
   "modal.gotIt": "Verstanden",
   "modal.later": "Später",
-
   "packs.title": "Mod-Pakete",
   "packs.saveCurrent": "Aktuelles speichern",
   "packs.savePrompt": "Mod-Paket speichern als:",
@@ -96,7 +90,6 @@
   "packs.noPacks": "Noch keine gespeicherten Mod-Pakete.",
   "packs.load": "Laden",
   "packs.del": "Löschen",
-
   "conflicts.title": "Konflikte",
   "conflicts.focusLabel": "Fokus",
   "conflicts.focusTooltip": "Nicht-konfligierende Mods abdunkeln",
@@ -111,7 +104,6 @@
   "conflicts.bothOverriddenBy": "Beide überschrieben von {winner} bei {count} Eigenschaften:",
   "conflicts.modConflicts": "{mod} — Konflikte",
   "conflicts.modConflictsWith": "{mod} — Konflikte mit {count} Mods",
-
   "zoneMap.title": "Zonenkonfliktkarte",
   "zoneMap.titleEdits": "All Map Edits",
   "zoneMap.exterior": "Außenwelt",
@@ -144,7 +136,6 @@
   "zoneMap.collisions": "{count} collisions",
   "zoneMap.noOverlap": "Disjoint — mods edit different objects",
   "zoneMap.newSector": "Sector {x},{y} — new sector (no base)",
-
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "Willkommen beim BEEP Kenshi Mod-Manager",
   "tutorial.tagline": "Beep Erweitert Jedes Playthrough",
@@ -160,7 +151,6 @@
   "tutorial.folderSetup": "Ordner-Einrichtung",
   "tutorial.showTutorial": "Tutorial anzeigen",
   "tutorial.gotIt": "Verstanden!",
-
   "tutorial.gettingStarted": "Erste Schritte",
   "tutorial.gettingStartedText": "BEEP hilft dir, deine Kenshi-Mods in Kategorien zu organisieren, die als Spalten dargestellt werden. Die Ladereihenfolge wird von links nach rechts, von oben nach unten gelesen. Deine bestehende mods.cfg-Ladereihenfolge wird beim ersten Start beibehalten.",
   "tutorial.sortingMods": "Mods sortieren",
@@ -170,7 +160,6 @@
   "tutorial.conflictDetection": "Konflikterkennung",
   "tutorial.otherFeatures": "Weitere Funktionen",
   "tutorial.aiSortTitle": "AI Sort",
-
   "tutorial.overview.organize": "<strong>Mods organisieren</strong> — ziehe Mods per Drag & Drop zwischen Kategoriespalten, um deine Ladereihenfolge zu sortieren",
   "tutorial.overview.conflicts": "<strong>Tiefgehende Konflikterkennung</strong> — erkennt Daten-, Asset- und Level-Konflikte mit tatsächlichen Werten inline",
   "tutorial.overview.conflictMap": "<strong>Konfliktkarte</strong> — interaktive Kenshi-Weltkarte mit Außen- und Innenbereichs-Konfliktzonen",
@@ -178,37 +167,30 @@
   "tutorial.overview.pinUncat": "<strong>Unkategorisiert anheften</strong> — hefte unkategorisierte Mods an, um sie einfach per Drag & Drop zu sortieren",
   "tutorial.overview.themes": "<strong>Kenshi-Theme</strong> — wechsle in der Symbolleiste zwischen Dunkel- und Kenshi-Theme",
   "tutorial.overview.packs": "<strong>Mod-Pakete</strong> — speichere und lade komplette Mod-Konfigurationen",
-
   "tutorial.sorting.1": "<strong>Ziehe Mods per Drag & Drop</strong> zwischen Kategoriespalten, um deine Ladereihenfolge zu sortieren.",
   "tutorial.sorting.2": "<strong>Mehrfachauswahl</strong> mit Strg+Klick (umschalten) oder Umschalt+Klick (Bereich), dann Rechtsklick, um alle auf einmal in eine Kategorie zu verschieben.",
   "tutorial.sorting.3": "<strong>Gruppenweise ziehen</strong> — wähle mehrere Mods aus und ziehe sie gemeinsam.",
   "tutorial.sorting.4": "<strong>Unkategorisiert anheften</strong>, um ein größenverstellbares Seitenpanel zum bequemen Sortieren zu erhalten.",
   "tutorial.sorting.5": "<strong>Spaltenüberschriften ziehen</strong>, um ganze Kategorien neu anzuordnen.",
-
   "tutorial.categories.1": "<strong>Kategorien hinzufügen</strong> mit der Schaltfläche «+ Kategorie hinzufügen» in der Symbolleiste.",
   "tutorial.categories.2": "<strong>Rechtsklick auf eine Kategorieüberschrift</strong>, um sie umzubenennen, die Farbe zu ändern oder sie zu löschen.",
   "tutorial.categories.3": "<strong>Kategorieüberschriften ziehen</strong>, um sie links/rechts neu anzuordnen. Die Ladereihenfolge folgt der Kategoriereihenfolge.",
   "tutorial.categories.4": "<strong>Kategorien zurücksetzen</strong> stellt die Standard-Kategorien wieder her.",
-
   "tutorial.packs.1": "Gehe zum <strong>Pakete</strong>-Tab, um komplette Mod-Konfigurationen zu speichern und zu laden.",
   "tutorial.packs.2": "<strong>Aktuelles speichern</strong> sichert dein gesamtes Setup — Kategorien, Mod-Reihenfolge und Aktiv-/Inaktiv-Status.",
   "tutorial.packs.3": "Lade ein Paket, um eine frühere Konfiguration sofort wiederherzustellen.",
   "tutorial.packs.4": "Ideal zum Wechseln zwischen verschiedenen Spieldurchläufen oder zum Sichern vor AI Sort.",
-
   "tutorial.importExport.1": "<strong>Liste exportieren</strong> — speichert dein komplettes Setup (Kategorien, Ladereihenfolge, Aktiv-/Inaktiv-Status) als Textdatei. Teile sie mit Freunden oder erstelle ein Backup.",
   "tutorial.importExport.2": "<strong>Liste importieren</strong> — lädt eine zuvor exportierte BEEP-Mod-Liste und stellt alle Kategorien und die Sortierung wieder her.",
   "tutorial.importExport.3": "<strong>Generischer Import</strong> — unterstützt auch einfache Listen von .mod-Dateinamen (einer pro Zeile). Damit werden deine unkategorisierten Mods entsprechend der Liste umsortiert.",
-
   "tutorial.conflicts.1": "<strong>Konflikte prüfen</strong> analysiert .mod-Dateien, Level-Daten und Asset-Dateien, um echte Konflikte zu finden.",
   "tutorial.conflicts.2": "<strong>Grün</strong> = dieser Mod gewinnt, <strong>Rot</strong> = wird überschrieben, <strong>Gelb</strong> = beide von einem dritten Mod überschrieben.",
   "tutorial.conflicts.3": "Klappe eine Eigenschaft auf, um die <strong>tatsächlichen Werte</strong> zu sehen, die jeder Mod setzt. Identische Werte werden herausgefiltert.",
   "tutorial.conflicts.4": "Klicke auf <strong>Karte</strong>, um Konflikte auf der Kenshi-Weltkarte mit Zoom, Verschieben und Außen-/Innenbereich-Umschaltung zu sehen.",
-
   "tutorial.other.1": "<strong>Themes</strong> — wechsle in der Symbolleiste zwischen Dunkel- und Kenshi-Theme.",
   "tutorial.other.2": "<strong>Workshop</strong>-Tab — durchsuche den Steam Workshop direkt in der App.",
   "tutorial.other.3": "<strong>Modding-Anleitung</strong>-Tab — Kenshi-Ladereihenfolge-Anleitung von Steam.",
   "tutorial.other.4": "<strong>Auto-Update</strong> — prüft beim Start auf neue Versionen.",
-
   "tutorial.aiSort.desc": "AI Sort nutzt einen KI-Chatbot (Claude oder ChatGPT), um deine Mods automatisch in die richtige Kenshi-Ladereihenfolge zu sortieren.",
   "tutorial.aiSort.1": "<strong>Speichere zuerst ein Mod-Paket</strong> im Pakete-Tab, damit du zurückkehren kannst.",
   "tutorial.aiSort.2": "Klicke auf <strong>AI Sort Export</strong> — ruft Steam-Beschreibungen ab und erstellt eine Textdatei.",
@@ -216,20 +198,17 @@
   "tutorial.aiSort.4": "Kopiere die Antwort der KI.",
   "tutorial.aiSort.5": "Klicke auf <strong>AI Sort Import</strong>, füge die Antwort ein und klicke auf «Reihenfolge anwenden».",
   "tutorial.aiSort.privacy": "Es werden keine Daten automatisch gesendet — du bist die Schnittstelle. Die App kontaktiert nur Steams öffentliche API, um Beschreibungen abzurufen.",
-
   "tutorial.aiExport.1": "<strong>Nur Unkategorisiert</strong> — unsortierte Mods mit vollständigen Beschreibungen (empfohlen)",
   "tutorial.aiExport.2": "<strong>Unkategorisiert Kompakt</strong> — Tags + gekürzte Beschreibungen (50+ Mods)",
   "tutorial.aiExport.3": "<strong>Alle Mods Kompakt</strong> — alles mit kurzen Beschreibungen (500+ Mods)",
   "tutorial.aiExport.4": "<strong>Alle Mods Vollständig</strong> — komplette Beschreibungen (am genauesten, größte Datei)",
   "tutorial.aiExport.5": "<strong>In Stapel aufteilen</strong> — mehrere Dateien mit je ca. 50 Mods",
   "tutorial.aiExport.formatNote": "Zusätzliche Kommentare sind kein Problem — der Parser filtert alles heraus, was kein [Kategorie]-Header oder .mod-Dateiname ist.",
-
   "aiExport.uncatDesc": "Ruft nur Beschreibungen für Mods in Unkategorisiert ab. Bereits sortierte Mods werden nur mit Dateinamen aufgeführt. Deutlich kleinere Datei, schnellere KI-Verarbeitung, geringere Kosten.",
   "aiExport.uncatCompactDesc": "Nur unsortierte Mods mit Tags + gekürzten Beschreibungen. Bereits sortierte Mods werden nur mit Dateinamen aufgeführt. Bestes Verhältnis von Genauigkeit und Dateigröße.",
   "aiExport.compactDesc": "Alle Mods mit Steam-Tags + den ersten 200 Zeichen. Passt 500+ Mods in einen einzelnen Prompt. Ideal für eine komplette Neusortierung ohne Token-Limits zu überschreiten.",
   "aiExport.allDesc": "Ruft vollständige Beschreibungen für jeden aktiven Mod ab. Am genauesten, erzeugt aber eine sehr große Datei. Kann bei 100+ Mods die KI-Token-Limits überschreiten.",
   "aiExport.splitDesc": "Exportiert mehrere Dateien mit je ca. 50 Mods (vollständige Beschreibungen). Jede Datei einzeln durch die KI schicken. Am genauesten, aber am aufwändigsten.",
-
   "update.title": "Update verfügbar!",
   "update.whatsNew": "What's new",
   "update.download": "Update herunterladen",
@@ -240,7 +219,6 @@
   "settings.columnScrollSpeed": "Column scroll speed",
   "settings.reset": "Reset to defaults",
   "settings.close": "Close",
-
   "aiGuide.title": "AI Sort Anleitung",
   "aiGuide.whatIs": "Was ist AI Sort?",
   "aiGuide.howItWorks": "Wie es funktioniert",
@@ -248,7 +226,6 @@
   "aiGuide.important": "Wichtige Hinweise",
   "aiGuide.responseFormat": "Wie die KI-Antwort aussehen sollte",
   "aiGuide.isSafe": "Ist das sicher?",
-
   "aiExport.title": "AI Sort Export",
   "aiExport.uncatTitle": "Nur Unkategorisiert",
   "aiExport.uncatRecommended": "(Empfohlen)",
@@ -258,11 +235,9 @@
   "aiExport.allTitle": "Alle Mods — Vollständige Beschreibungen",
   "aiExport.splitTitle": "In Stapel aufteilen",
   "aiExport.warning": "Hinweis: Du hast eine große Mod-Liste. Der \"Kompakt\"-Modus wird empfohlen — er passt alles in einen Prompt. \"Vollständige Beschreibungen\" kann die KI-Token-Limits überschreiten.",
-
   "aiImport.title": "KI-Antwort einfügen",
   "aiImport.placeholder": "Füge die sortierte Ladereihenfolge der KI hier ein...",
   "aiImport.apply": "Reihenfolge anwenden",
-
   "status.ready": "Bereit",
   "status.loading": "Mods werden geladen...",
   "status.loadError": "Fehler beim Laden der Mods: {error}",
@@ -304,34 +279,44 @@
   "status.aiApplied": "KI-Reihenfolge angewendet: {matched} Mods erfolgreich sortiert!",
   "status.aiAppliedPartial": "KI-Reihenfolge angewendet: {matched} Mods sortiert, {unmatched} konnten nicht zugeordnet werden.",
   "status.depWarning": "Warnung: {count} Abhängigkeitsprobleme bei {mods} Mods — klicke auf rot markierte Mods für Details.",
-
   "detect.searching": "Suche läuft...",
   "detect.found": "Kenshi-Installation gefunden! ({source})",
   "detect.notFound": "Kenshi konnte nicht gefunden werden. Verwende Durchsuchen, um die Pfade manuell festzulegen.",
   "detect.failed": "Erkennung fehlgeschlagen. Verwende Durchsuchen, um die Pfade manuell festzulegen.",
   "detect.sourceGog": "GOG/Standalone",
   "detect.sourceSteam": "Steam",
-
   "deps.notInstalled": "nicht installiert",
   "deps.notActive": "nicht aktiv",
   "deps.loadsAfter": "lädt nach diesem Mod",
   "deps.notInstalledTooltip": "Nicht installiert!",
-
   "confirm.deleteCategory": "Kategorie \"{name}\" löschen?\n\nAlle Mods werden nach Unkategorisiert verschoben.",
   "confirm.resetCategories": "Alle Kategorien zurücksetzen? Alle Mods werden nach Unkategorisiert verschoben und die Standardkategorien werden wiederhergestellt.",
   "confirm.loadPack": "Mod-Paket \"{name}\" laden? Dies ersetzt deine aktuellen Kategorien und die Ladereihenfolge.",
   "confirm.deletePack": "Mod-Paket \"{name}\" löschen?",
   "confirm.updateAvailable": "Update verfügbar: v{current} → v{latest}\n\nHerunterladen und installieren? Die App wird automatisch neu gestartet.",
-
   "modCount": "{total} Mods, {active} aktiv",
   "moveMods": "{count} Mods verschieben nach:",
-
   "layout.switchHorizontal": "Zu horizontalem Layout wechseln",
   "layout.switchVertical": "Zu vertikalem Layout wechseln",
-
   "search.placeholder": "Mods suchen...",
-
   "context.openFolder": "Mod-Ordner öffnen",
-
-  "language": "Sprache"
+  "language": "Sprache",
+  "health.translateAllCovered": "Alles übersetzt ({covered} Einträge im Patch)",
+  "health.translateAllCoveredWithKept": "Alles übersetzt ({translated} übersetzt · {kept} unverändert)",
+  "health.translatePatchCovered": "{covered} im Patch",
+  "health.translatePatchCoveredWithKept": "{translated} übersetzt ({kept} unverändert)",
+  "health.translateTargetLang": "Zielsprache",
+  "health.translateSyncIncremental": "Patch aktualisieren",
+  "health.translateSyncRefresh": "Patch neu synchronisieren",
+  "health.translateSyncIncrementalHint": "Übersetzt nur neue Einträge und führt sie in {patch} zusammen",
+  "health.translateSyncCreateHint": "Sucht fehlende Texte und erstellt {patch}",
+  "health.translateConcurrency": "Parallel {cur}/{max}",
+  "health.translateSpeed": "{speed}/s",
+  "health.translateEtaMinSec": "~{min}m {sec}s übrig",
+  "health.translateEtaSec": "~{sec}s übrig",
+  "health.translateActiveMods": "Verarbeite: {mods}",
+  "health.translateStatsReusedMt": "TM wiederverwendet {reused} · KI {mt}",
+  "health.translateStatsDedup": "Duplikate gespart {saved}",
+  "health.translateSample": "Zuletzt: {source} → {target}",
+  "health.translateCancelling": "Abbrechen..."
 }

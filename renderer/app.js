@@ -3855,17 +3855,18 @@ function appendTranslateSection() {
     const translatedZh = Math.max(0, covered - keptOriginal);
     if (translatePreview.totalMissingUnits === 0 && covered > 0) {
       return keptOriginal > 0
-        ? `已全部汉化（补丁译文 ${translatedZh} 条 · 另有 ${keptOriginal} 条短词/代号保留原文）`
-        : `已全部汉化（Unilang 补丁已覆盖 ${covered} 条）`;
+        ? t('health.translateAllCoveredWithKept', { translated: translatedZh, kept: keptOriginal })
+        : t('health.translateAllCovered', { covered });
     }
     const base = t('health.translatePreviewSummary', {
       units: translatePreview.totalMissingUnits,
       chars: translatePreview.missingChars,
     });
     if (covered <= 0) return base;
-    return keptOriginal > 0
-      ? `${base} · 补丁译文 ${translatedZh} 条（${keptOriginal} 条保留原文）`
-      : `${base} · 补丁已覆盖 ${covered} 条`;
+    const suffix = keptOriginal > 0
+      ? t('health.translatePatchCoveredWithKept', { translated: translatedZh, kept: keptOriginal })
+      : t('health.translatePatchCovered', { covered });
+    return `${base} · ${suffix}`;
   })();
   const row = healthActionRow({
     label: `${provider.name} · ${statusText}`,
@@ -3876,7 +3877,7 @@ function appendTranslateSection() {
   const langSelect = document.createElement('select');
   langSelect.className = 'health-inline-btn';
   langSelect.style.paddingRight = '6px';
-  langSelect.title = '目标翻译语言 / Target Language';
+  langSelect.title = t('health.translateTargetLang');
   langSelect.disabled = translateBusy;
   const activeLang = currentTranslateTargetLang();
   for (const item of TRANSLATE_TARGET_LANGS) {
@@ -3898,13 +3899,14 @@ function appendTranslateSection() {
 
   const coveredUnits = Number(translatePreview?.patchCoveredUnits || 0);
   const missingUnits = Number(translatePreview?.totalMissingUnits || 0);
+  const patchName = translatePreview?.patchFilename || 'Unilang_ZH_Patch.mod';
   const syncLabel = !translatePreview || coveredUnits === 0
     ? t('health.translateSync')
-    : (missingUnits === 0 ? '刷新汉化包' : '增量更新汉化包');
+    : (missingUnits === 0 ? t('health.translateSyncRefresh') : t('health.translateSyncIncremental'));
   const syncBtn = healthButton(syncLabel, () => runTranslateSync(provider));
   syncBtn.title = coveredUnits > 0
-    ? '仅翻译新增缺译条目，并与现有 Unilang_ZH_Patch.mod 合并更新（不会新建第二个补丁）'
-    : '扫描缺译并生成 Unilang_ZH_Patch.mod 增量汉化补丁';
+    ? t('health.translateSyncIncrementalHint', { patch: patchName })
+    : t('health.translateSyncCreateHint', { patch: patchName });
   syncBtn.disabled = translateBusy || (translatePreview && translatePreview.runningGame);
   actions.appendChild(syncBtn);
 
@@ -3937,15 +3939,23 @@ function appendTranslateSection() {
 
     const headParts = [translateJob.message || `${pct}%`];
     if (translateJob.concurrencyLimit > 1) {
-      headParts.push(`并发 ${translateJob.concurrency || 1}/${translateJob.concurrencyLimit}`);
+      headParts.push(t('health.translateConcurrency', {
+        cur: translateJob.concurrency || 1,
+        max: translateJob.concurrencyLimit,
+      }));
     } else if (translateJob.concurrency > 1) {
-      headParts.push(`${translateJob.concurrency} 路并发`);
+      headParts.push(t('health.translateConcurrency', {
+        cur: translateJob.concurrency,
+        max: translateJob.concurrency,
+      }));
     }
-    if (translateJob.speed > 0) headParts.push(`${translateJob.speed} 条/秒`);
+    if (translateJob.speed > 0) headParts.push(t('health.translateSpeed', { speed: translateJob.speed }));
     if (translateJob.etaSecs != null) {
       const m = Math.floor(translateJob.etaSecs / 60);
       const s = translateJob.etaSecs % 60;
-      headParts.push(m > 0 ? `剩余约 ${m}分${s}秒` : `剩余约 ${s}秒`);
+      headParts.push(m > 0
+        ? t('health.translateEtaMinSec', { min: m, sec: s })
+        : t('health.translateEtaSec', { sec: s }));
     }
 
     const info = document.createElement('div');
@@ -3963,17 +3973,24 @@ function appendTranslateSection() {
 
     const metaLines = [];
     if (Array.isArray(translateJob.activeMods) && translateJob.activeMods.length > 0) {
-      metaLines.push(`正在处理：${translateJob.activeMods.join('、')}`);
+      metaLines.push(t('health.translateActiveMods', { mods: translateJob.activeMods.join(', ') }));
     }
     if (translateJob.stats) {
       const { reused = 0, mtNew = 0 } = translateJob.stats;
       const parts = [];
-      if (reused > 0 || mtNew > 0) parts.push(`主库/TM 复用 ${reused} 条 · 引擎新译 ${mtNew} 条`);
-      if (translateJob.dedupSaved > 0) parts.push(`跨 Mod 去重省下 ${translateJob.dedupSaved} 条`);
+      if (reused > 0 || mtNew > 0) {
+        parts.push(t('health.translateStatsReusedMt', { reused, mt: mtNew }));
+      }
+      if (translateJob.dedupSaved > 0) {
+        parts.push(t('health.translateStatsDedup', { saved: translateJob.dedupSaved }));
+      }
       if (parts.length > 0) metaLines.push(parts.join(' · '));
     }
     if (translateJob.sample?.source && translateJob.sample?.target) {
-      metaLines.push(`最新译文：${translateJob.sample.source} → ${translateJob.sample.target}`);
+      metaLines.push(t('health.translateSample', {
+        source: translateJob.sample.source,
+        target: translateJob.sample.target,
+      }));
     }
     for (const line of metaLines) {
       const sub = document.createElement('div');
@@ -3985,9 +4002,9 @@ function appendTranslateSection() {
     if (translateJob.jobId) {
       const isCancelling = translateJob.state === 'cancelling';
       const cancelBtn = healthButton(
-        isCancelling ? '正在取消...' : t('health.translateCancel'),
+        isCancelling ? t('health.translateCancelling') : t('health.translateCancel'),
         () => {
-          translateJob = { ...translateJob, state: 'cancelling', message: '正在安全取消...' };
+          translateJob = { ...translateJob, state: 'cancelling', message: t('health.translateCancelling') };
           renderHealthModal();
           window.api.ecoTranslateCancel(provider.id, translateJob.jobId).catch(() => {});
         },

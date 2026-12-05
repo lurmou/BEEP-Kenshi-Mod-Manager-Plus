@@ -14,7 +14,6 @@
   "setup.clear": "Очистить",
   "setup.continue": "Продолжить",
   "setup.required": "*",
-
   "toolbar.pinUncat": "Закрепить «Без категории»",
   "toolbar.unpinUncat": "Открепить «Без категории»",
   "toolbar.github": "GitHub",
@@ -39,7 +38,6 @@
   "toolbar.aiImport": "AI Sort — импорт",
   "toolbar.themeDark": "Тёмная",
   "toolbar.themeKenshi": "Kenshi",
-
   "tabs.guide": "Руководство",
   "tabs.workshop": "Мастерская",
   "tabs.packs": "Наборы",
@@ -47,7 +45,6 @@
   "tabs.details": "Подробности",
   "tabs.modPage": "Страница мода",
   "tabs.conflicts": "Конфликты",
-
   "detail.selectMod": "Выберите мод для просмотра подробностей",
   "detail.author": "Автор:",
   "detail.version": "Версия:",
@@ -63,7 +60,6 @@
   "detail.unknown": "Неизвестно",
   "detail.na": "Н/Д",
   "detail.noDescription": "Описание отсутствует.",
-
   "category.rename": "Переименовать",
   "category.changeColor": "Изменить цвет",
   "category.delete": "Удалить категорию",
@@ -82,12 +78,10 @@
   "category.moveDown": "Переместить категорию вниз",
   "category.changeColorTooltip": "Изменить цвет",
   "category.deleteTooltip": "Удалить категорию",
-
   "modal.cancel": "Отмена",
   "modal.ok": "ОК",
   "modal.gotIt": "Понятно",
   "modal.later": "Позже",
-
   "packs.title": "Наборы модов",
   "packs.saveCurrent": "Сохранить текущий",
   "packs.savePrompt": "Сохранить набор модов как:",
@@ -96,7 +90,6 @@
   "packs.noPacks": "Сохранённых наборов модов пока нет.",
   "packs.load": "Загрузить",
   "packs.del": "Удалить",
-
   "conflicts.title": "Конфликты",
   "conflicts.focusLabel": "Фокус",
   "conflicts.focusTooltip": "Затемнить моды без конфликтов",
@@ -111,7 +104,6 @@
   "conflicts.bothOverriddenBy": "Оба перезаписаны модом {winner} по {count} свойствам:",
   "conflicts.modConflicts": "{mod} — Конфликты",
   "conflicts.modConflictsWith": "{mod} — конфликтует с {count} модами",
-
   "zoneMap.title": "Карта зон конфликтов",
   "zoneMap.titleEdits": "All Map Edits",
   "zoneMap.exterior": "Внешний мир",
@@ -144,7 +136,6 @@
   "zoneMap.collisions": "{count} collisions",
   "zoneMap.noOverlap": "Disjoint — mods edit different objects",
   "zoneMap.newSector": "Sector {x},{y} — new sector (no base)",
-
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "Добро пожаловать в BEEP Kenshi Mod Manager",
   "tutorial.tagline": "Beep Enhances Every Playthrough",
@@ -160,7 +151,6 @@
   "tutorial.folderSetup": "Настройка папок",
   "tutorial.showTutorial": "Показать обучение",
   "tutorial.gotIt": "Понятно!",
-
   "tutorial.gettingStarted": "Начало работы",
   "tutorial.gettingStartedText": "BEEP помогает организовать ваши моды для Kenshi по категориям, отображаемым в виде колонок. Порядок загрузки читается слева направо, сверху вниз. При первом запуске сохраняется существующий порядок загрузки из mods.cfg.",
   "tutorial.sortingMods": "Сортировка модов",
@@ -170,7 +160,6 @@
   "tutorial.conflictDetection": "Обнаружение конфликтов",
   "tutorial.otherFeatures": "Другие функции",
   "tutorial.aiSortTitle": "AI Sort",
-
   "update.title": "Доступно обновление!",
   "update.whatsNew": "What's new",
   "update.download": "Скачать обновление",
@@ -181,7 +170,6 @@
   "settings.columnScrollSpeed": "Column scroll speed",
   "settings.reset": "Reset to defaults",
   "settings.close": "Close",
-
   "aiGuide.title": "Руководство по AI Sort",
   "aiGuide.whatIs": "Что такое AI Sort?",
   "aiGuide.howItWorks": "Как это работает",
@@ -189,7 +177,6 @@
   "aiGuide.important": "Важные замечания",
   "aiGuide.responseFormat": "Как должен выглядеть ответ ИИ",
   "aiGuide.isSafe": "Это безопасно?",
-
   "aiExport.title": "AI Sort — экспорт",
   "aiExport.uncatTitle": "Только «Без категории»",
   "aiExport.uncatRecommended": "(Рекомендуется)",
@@ -199,11 +186,9 @@
   "aiExport.allTitle": "Все моды — полные описания",
   "aiExport.splitTitle": "Разбить на пакеты",
   "aiExport.warning": "Примечание: у вас большой список модов. Рекомендуется «Компактный» режим — он умещает всё в один запрос. «Полные описания» могут превысить лимит токенов ИИ.",
-
   "aiImport.title": "Вставьте ответ ИИ",
   "aiImport.placeholder": "Вставьте сюда отсортированный порядок загрузки от ИИ...",
   "aiImport.apply": "Применить порядок",
-
   "status.ready": "Готово",
   "status.loading": "Загрузка модов...",
   "status.loadError": "Ошибка загрузки модов: {error}",
@@ -245,37 +230,28 @@
   "status.aiApplied": "Порядок ИИ применён: {matched} модов успешно отсортировано!",
   "status.aiAppliedPartial": "Порядок ИИ применён: {matched} модов отсортировано, {unmatched} не удалось сопоставить.",
   "status.depWarning": "Внимание: {count} проблем с зависимостями у {mods} модов — нажмите на моды, выделенные красным, для подробностей.",
-
   "detect.searching": "Поиск...",
   "detect.found": "Установка Kenshi найдена! ({source})",
   "detect.notFound": "Не удалось найти Kenshi. Используйте «Обзор» для указания путей вручную.",
   "detect.failed": "Автоопределение не удалось. Используйте «Обзор» для указания путей вручную.",
   "detect.sourceGog": "GOG/автономная",
   "detect.sourceSteam": "Steam",
-
   "deps.notInstalled": "не установлен",
   "deps.notActive": "не активен",
   "deps.loadsAfter": "загружается после этого мода",
   "deps.notInstalledTooltip": "Не установлен!",
-
   "confirm.deleteCategory": "Удалить категорию «{name}»?\n\nВсе моды будут перемещены в «Без категории».",
   "confirm.resetCategories": "Сбросить все категории? Все моды будут перемещены в «Без категории», стандартные категории будут восстановлены.",
   "confirm.loadPack": "Загрузить набор модов «{name}»? Текущие категории и порядок загрузки будут заменены.",
   "confirm.deletePack": "Удалить набор модов «{name}»?",
   "confirm.updateAvailable": "Доступно обновление: v{current} → v{latest}\n\nСкачать и установить? Приложение перезапустится автоматически.",
-
   "modCount": "{total} модов, {active} активных",
   "moveMods": "Переместить {count} модов в:",
-
   "layout.switchHorizontal": "Переключить на горизонтальную раскладку",
   "layout.switchVertical": "Переключить на вертикальную раскладку",
-
   "search.placeholder": "Поиск модов...",
-
   "context.openFolder": "Открыть папку мода",
-
   "language": "Язык",
-
   "tutorial.overview.organize": "<strong>Организация модов</strong> — перетаскивайте моды между колонками категорий для сортировки порядка загрузки",
   "tutorial.overview.conflicts": "<strong>Глубокий анализ конфликтов</strong> — обнаружение конфликтов данных, ресурсов и уровней с отображением реальных значений",
   "tutorial.overview.conflictMap": "<strong>Карта конфликтов</strong> — интерактивная карта мира Kenshi с зонами конфликтов для внешнего мира и интерьеров",
@@ -283,37 +259,30 @@
   "tutorial.overview.pinUncat": "<strong>Закрепить «Без категории»</strong> — закрепите несортированные моды для удобной сортировки перетаскиванием",
   "tutorial.overview.themes": "<strong>Тема Kenshi</strong> — переключайтесь между тёмной темой и темой Kenshi на панели инструментов",
   "tutorial.overview.packs": "<strong>Наборы модов</strong> — сохраняйте и загружайте полные конфигурации модов",
-
   "tutorial.sorting.1": "<strong>Перетаскивайте</strong> моды между колонками категорий для сортировки порядка загрузки.",
   "tutorial.sorting.2": "<strong>Множественный выбор</strong>: Ctrl+клик (переключение) или Shift+клик (диапазон), затем правый клик для перемещения в категорию.",
   "tutorial.sorting.3": "<strong>Групповое перетаскивание</strong> — выделите несколько модов и перетащите их вместе.",
   "tutorial.sorting.4": "<strong>Закрепите «Без категории»</strong>, чтобы получить изменяемую боковую панель для удобной сортировки.",
   "tutorial.sorting.5": "<strong>Перетаскивайте заголовки колонок</strong> для изменения порядка категорий.",
-
   "tutorial.categories.1": "<strong>Добавляйте категории</strong> кнопкой «+ Добавить категорию» на панели инструментов.",
   "tutorial.categories.2": "<strong>Правый клик по заголовку категории</strong> для переименования, изменения цвета или удаления.",
   "tutorial.categories.3": "<strong>Перетаскивайте заголовки категорий</strong> влево/вправо для изменения порядка. Порядок загрузки следует порядку категорий.",
   "tutorial.categories.4": "<strong>Сбросить категории</strong> восстанавливает набор категорий по умолчанию.",
-
   "tutorial.packs.1": "Перейдите на вкладку <strong>Наборы</strong> для сохранения и загрузки полных конфигураций модов.",
   "tutorial.packs.2": "<strong>Сохранить текущий</strong> сохраняет всю настройку — категории, порядок модов, состояние активности.",
   "tutorial.packs.3": "Загрузите набор для мгновенного восстановления предыдущей конфигурации.",
   "tutorial.packs.4": "Удобно для переключения между прохождениями или сохранения перед AI Sort.",
-
   "tutorial.importExport.1": "<strong>Экспорт списка</strong> — сохраняет полную настройку (категории, порядок загрузки, состояние активности) в текстовый файл. Поделитесь с друзьями или сделайте резервную копию.",
   "tutorial.importExport.2": "<strong>Импорт списка</strong> — загружает ранее экспортированный список модов BEEP, восстанавливая все категории и порядок.",
   "tutorial.importExport.3": "<strong>Обычный импорт</strong> — также поддерживает простые списки имён файлов .mod (по одному на строку). Они переупорядочивают моды в «Без категории» в соответствии со списком.",
-
   "tutorial.conflicts.1": "<strong>Проверка конфликтов</strong> глубоко анализирует файлы .mod, данные уровней и файлы ресурсов для поиска реальных конфликтов.",
   "tutorial.conflicts.2": "<strong>Зелёный</strong> = этот мод приоритетнее, <strong>Красный</strong> = перезаписан, <strong>Жёлтый</strong> = оба перезаписаны третьим модом.",
   "tutorial.conflicts.3": "Разверните любое свойство, чтобы увидеть <strong>реальные значения</strong>, задаваемые каждым модом. Одинаковые значения отфильтрованы.",
   "tutorial.conflicts.4": "Нажмите <strong>Карта</strong>, чтобы увидеть конфликты на карте мира Kenshi с масштабированием, прокруткой и переключением внешний мир/интерьеры.",
-
   "tutorial.other.1": "<strong>Темы</strong> — переключайте тёмную/Kenshi тему на панели инструментов.",
   "tutorial.other.2": "<strong>Мастерская</strong> — просматривайте мастерскую Steam прямо в приложении.",
   "tutorial.other.3": "<strong>Руководство</strong> — руководство по порядку загрузки Kenshi из Steam.",
   "tutorial.other.4": "<strong>Автообновление</strong> — проверка новых версий при запуске.",
-
   "tutorial.aiSort.desc": "AI Sort использует чат-бот с ИИ (Claude или ChatGPT) для автоматической сортировки ваших модов в правильный порядок загрузки Kenshi.",
   "tutorial.aiSort.1": "<strong>Сначала сохраните набор модов</strong> на вкладке «Наборы», чтобы можно было откатить изменения.",
   "tutorial.aiSort.2": "Нажмите <strong>AI Sort — экспорт</strong> — будет получены описания из Steam и создан текстовый файл.",
@@ -321,17 +290,33 @@
   "tutorial.aiSort.4": "Скопируйте ответ ИИ.",
   "tutorial.aiSort.5": "Нажмите <strong>AI Sort — импорт</strong>, вставьте ответ и нажмите «Применить порядок».",
   "tutorial.aiSort.privacy": "Данные не отправляются автоматически — вы сами являетесь посредником. Приложение обращается только к публичному API Steam за описаниями.",
-
   "tutorial.aiExport.1": "<strong>Только «Без категории»</strong> — несортированные моды с полными описаниями (рекомендуется)",
   "tutorial.aiExport.2": "<strong>«Без категории» — компактно</strong> — теги + сокращённые описания (50+ модов)",
   "tutorial.aiExport.3": "<strong>Все моды — компактно</strong> — все моды с короткими описаниями (500+ модов)",
   "tutorial.aiExport.4": "<strong>Все моды — полные</strong> — полные описания (наиболее точно, самый большой файл)",
   "tutorial.aiExport.5": "<strong>Разбить на пакеты</strong> — несколько файлов по ~50 модов",
   "tutorial.aiExport.formatNote": "Дополнительные комментарии допустимы — парсер отбрасывает всё, кроме заголовков [Категория] и имён файлов .mod.",
-
   "aiExport.uncatDesc": "Описания загружаются только для модов в «Без категории». Уже отсортированные моды перечислены только по имени файла. Файл значительно меньше, ИИ обрабатывает быстрее, дешевле.",
   "aiExport.uncatCompactDesc": "Только несортированные моды с тегами и сокращёнными описаниями. Отсортированные моды перечислены по имени файла. Лучший баланс точности и размера.",
   "aiExport.compactDesc": "Все моды с тегами Steam и первыми 200 символами. Вмещает 500+ модов в один запрос. Используйте для полной пересортировки без превышения лимита токенов.",
   "aiExport.allDesc": "Загружает полные описания для всех активных модов. Наиболее точный вариант, но создаёт очень большой файл. Может превысить лимит токенов ИИ при 100+ модах.",
-  "aiExport.splitDesc": "Экспорт в несколько файлов по ~50 модов (полные описания). Обрабатывайте каждый через ИИ отдельно. Наиболее точный, но самый трудоёмкий способ."
+  "aiExport.splitDesc": "Экспорт в несколько файлов по ~50 модов (полные описания). Обрабатывайте каждый через ИИ отдельно. Наиболее точный, но самый трудоёмкий способ.",
+  "health.translateAllCovered": "Всё переведено ({covered} записей в патче)",
+  "health.translateAllCoveredWithKept": "Всё переведено ({translated} переведено · {kept} без изменений)",
+  "health.translatePatchCovered": "{covered} в патче",
+  "health.translatePatchCoveredWithKept": "{translated} переведено ({kept} без изменений)",
+  "health.translateTargetLang": "Целевой язык перевода",
+  "health.translateSyncIncremental": "Обновить патч",
+  "health.translateSyncRefresh": "Пересобрать патч",
+  "health.translateSyncIncrementalHint": "Переводит только новые строки и объединяет с {patch}",
+  "health.translateSyncCreateHint": "Сканирует непереведённые строки и создаёт {patch}",
+  "health.translateConcurrency": "Потоки {cur}/{max}",
+  "health.translateSpeed": "{speed}/с",
+  "health.translateEtaMinSec": "осталось ~{min}м {sec}с",
+  "health.translateEtaSec": "осталось ~{sec}с",
+  "health.translateActiveMods": "Обработка: {mods}",
+  "health.translateStatsReusedMt": "Из TM {reused} · ИИ {mt}",
+  "health.translateStatsDedup": "Дедупликация сэкономила {saved}",
+  "health.translateSample": "Последнее: {source} → {target}",
+  "health.translateCancelling": "Отмена..."
 }

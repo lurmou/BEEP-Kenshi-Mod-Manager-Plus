@@ -14,7 +14,6 @@
   "setup.clear": "クリア",
   "setup.continue": "続行",
   "setup.required": "*",
-
   "toolbar.pinUncat": "未分類を固定",
   "toolbar.unpinUncat": "未分類の固定を解除",
   "toolbar.github": "GitHub",
@@ -39,7 +38,6 @@
   "toolbar.aiImport": "AI Sort インポート",
   "toolbar.themeDark": "ダーク",
   "toolbar.themeKenshi": "Kenshi",
-
   "tabs.guide": "Mod ガイド",
   "tabs.workshop": "Workshop",
   "tabs.packs": "パック",
@@ -47,7 +45,6 @@
   "tabs.details": "詳細",
   "tabs.modPage": "Mod ページ",
   "tabs.conflicts": "競合",
-
   "detail.selectMod": "Mod を選択して詳細を表示",
   "detail.author": "作者:",
   "detail.version": "バージョン:",
@@ -63,7 +60,6 @@
   "detail.unknown": "不明",
   "detail.na": "N/A",
   "detail.noDescription": "説明はありません。",
-
   "category.rename": "名前を変更",
   "category.changeColor": "色を変更",
   "category.delete": "カテゴリを削除",
@@ -82,12 +78,10 @@
   "category.moveDown": "カテゴリを下に移動",
   "category.changeColorTooltip": "色を変更",
   "category.deleteTooltip": "カテゴリを削除",
-
   "modal.cancel": "キャンセル",
   "modal.ok": "OK",
   "modal.gotIt": "了解",
   "modal.later": "後で",
-
   "packs.title": "Mod パック",
   "packs.saveCurrent": "現在の状態を保存",
   "packs.savePrompt": "Mod パックの保存名:",
@@ -96,7 +90,6 @@
   "packs.noPacks": "保存された Mod パックはまだありません。",
   "packs.load": "読込",
   "packs.del": "削除",
-
   "conflicts.title": "競合",
   "conflicts.focusLabel": "フォーカス",
   "conflicts.focusTooltip": "競合のない Mod を暗く表示",
@@ -111,7 +104,6 @@
   "conflicts.bothOverriddenBy": "{winner} が両方の {count} 個のプロパティを上書き:",
   "conflicts.modConflicts": "{mod} — 競合",
   "conflicts.modConflictsWith": "{mod} — {count} 個の Mod と競合",
-
   "zoneMap.title": "ゾーン競合マップ",
   "zoneMap.titleEdits": "All Map Edits",
   "zoneMap.exterior": "屋外",
@@ -144,7 +136,6 @@
   "zoneMap.collisions": "{count} collisions",
   "zoneMap.noOverlap": "Disjoint — mods edit different objects",
   "zoneMap.newSector": "Sector {x},{y} — new sector (no base)",
-
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "BEEP Kenshi Mod マネージャーへようこそ",
   "tutorial.tagline": "Beep があらゆるプレイを強化する",
@@ -160,7 +151,6 @@
   "tutorial.folderSetup": "フォルダ設定",
   "tutorial.showTutorial": "チュートリアルを表示",
   "tutorial.gotIt": "了解！",
-
   "tutorial.gettingStarted": "はじめに",
   "tutorial.gettingStartedText": "BEEP は Kenshi の Mod を列として表示されるカテゴリに整理するのに役立ちます。ロード順は左から右、上から下に読み込まれます。初回起動時には既存の mods.cfg のロード順が保持されます。",
   "tutorial.sortingMods": "Mod の並べ替え",
@@ -170,7 +160,6 @@
   "tutorial.conflictDetection": "競合検出",
   "tutorial.otherFeatures": "その他の機能",
   "tutorial.aiSortTitle": "AI Sort",
-
   "update.title": "アップデートがあります！",
   "update.whatsNew": "What's new",
   "update.download": "アップデートをダウンロード",
@@ -181,7 +170,6 @@
   "settings.columnScrollSpeed": "Column scroll speed",
   "settings.reset": "Reset to defaults",
   "settings.close": "Close",
-
   "aiGuide.title": "AI Sort ガイド",
   "aiGuide.whatIs": "AI Sort とは？",
   "aiGuide.howItWorks": "仕組み",
@@ -189,7 +177,6 @@
   "aiGuide.important": "重要事項",
   "aiGuide.responseFormat": "AI の応答形式について",
   "aiGuide.isSafe": "安全ですか？",
-
   "aiExport.title": "AI Sort エクスポート",
   "aiExport.uncatTitle": "未分類のみ",
   "aiExport.uncatRecommended": "（推奨）",
@@ -199,11 +186,9 @@
   "aiExport.allTitle": "全 Mod — 詳細説明付き",
   "aiExport.splitTitle": "バッチに分割",
   "aiExport.warning": "注意: Mod リストが大きいです。「コンパクト」モードを推奨します — すべてが1つのプロンプトに収まります。「詳細説明付き」は AI のトークン制限を超える可能性があります。",
-
   "aiImport.title": "AI の応答を貼り付け",
   "aiImport.placeholder": "AI が並べ替えたロード順をここに貼り付けてください...",
   "aiImport.apply": "順序を適用",
-
   "status.ready": "準備完了",
   "status.loading": "Mod を読み込み中...",
   "status.loadError": "Mod の読み込みエラー: {error}",
@@ -245,37 +230,28 @@
   "status.aiApplied": "AI の順序を適用: {matched} 個の Mod を正常に並べ替えました！",
   "status.aiAppliedPartial": "AI の順序を適用: {matched} 個の Mod を並べ替え、{unmatched} 個は一致しませんでした。",
   "status.depWarning": "警告: {mods} 個の Mod で {count} 件の依存関係の問題 — 赤くハイライトされた Mod をクリックして詳細を確認してください。",
-
   "detect.searching": "検索中...",
   "detect.found": "Kenshi のインストールを検出しました！（{source}）",
   "detect.notFound": "Kenshi が見つかりませんでした。参照ボタンでパスを手動設定してください。",
   "detect.failed": "検出に失敗しました。参照ボタンでパスを手動設定してください。",
   "detect.sourceGog": "GOG/スタンドアロン",
   "detect.sourceSteam": "Steam",
-
   "deps.notInstalled": "未インストール",
   "deps.notActive": "無効",
   "deps.loadsAfter": "この Mod の後にロードされます",
   "deps.notInstalledTooltip": "未インストール！",
-
   "confirm.deleteCategory": "カテゴリ「{name}」を削除しますか？\n\nすべての Mod は未分類に移動されます。",
   "confirm.resetCategories": "すべてのカテゴリをリセットしますか？すべての Mod が未分類に移動され、デフォルトのカテゴリが復元されます。",
   "confirm.loadPack": "Mod パック「{name}」を読み込みますか？現在のカテゴリとロード順が置き換えられます。",
   "confirm.deletePack": "Mod パック「{name}」を削除しますか？",
   "confirm.updateAvailable": "アップデートがあります: v{current} → v{latest}\n\nダウンロードしてインストールしますか？アプリは自動的に再起動します。",
-
   "modCount": "{total} Mod、{active} 有効",
   "moveMods": "{count} 個の Mod を移動先:",
-
   "layout.switchHorizontal": "横レイアウトに切り替え",
   "layout.switchVertical": "縦レイアウトに切り替え",
-
   "search.placeholder": "Mod を検索...",
-
   "context.openFolder": "Modフォルダを開く",
-
   "language": "言語",
-
   "tutorial.overview.organize": "<strong>Mod を整理</strong> — カテゴリ列間で Mod をドラッグ＆ドロップしてロード順を並べ替え",
   "tutorial.overview.conflicts": "<strong>詳細な競合検出</strong> — データ、アセット、レベルの競合を検出し、実際の値をインラインで表示",
   "tutorial.overview.conflictMap": "<strong>競合マップ</strong> — 屋外・屋内の競合ゾーンを表示するインタラクティブな Kenshi ワールドマップ",
@@ -283,37 +259,30 @@
   "tutorial.overview.pinUncat": "<strong>未分類を固定</strong> — 未分類の Mod を固定表示して、ドラッグ＆ドロップで簡単に並べ替え",
   "tutorial.overview.themes": "<strong>Kenshi テーマ</strong> — ツールバーでダークテーマと Kenshi テーマを切り替え",
   "tutorial.overview.packs": "<strong>Mod パック</strong> — Mod 構成をまるごと保存・読み込み",
-
   "tutorial.sorting.1": "<strong>ドラッグ＆ドロップ</strong>でカテゴリ列間の Mod を移動して、ロード順を並べ替えられます。",
   "tutorial.sorting.2": "<strong>複数選択</strong>は Ctrl+クリック（個別切替）や Shift+クリック（範囲選択）で行い、右クリックでまとめてカテゴリに移動できます。",
   "tutorial.sorting.3": "<strong>まとめてドラッグ</strong> — 複数の Mod を選択して、一括でドラッグ移動できます。",
   "tutorial.sorting.4": "<strong>未分類を固定</strong>すると、リサイズ可能なサイドパネルが表示され、簡単に並べ替えできます。",
   "tutorial.sorting.5": "<strong>列ヘッダーをドラッグ</strong>して、カテゴリ全体の順序を入れ替えられます。",
-
   "tutorial.categories.1": "ツールバーの<strong>「+ カテゴリを追加」</strong>ボタンで新しいカテゴリを作成できます。",
   "tutorial.categories.2": "<strong>カテゴリヘッダーを右クリック</strong>すると、名前の変更、色の変更、削除ができます。",
   "tutorial.categories.3": "<strong>カテゴリヘッダーをドラッグ</strong>して左右に並べ替えできます。ロード順はカテゴリの並び順に従います。",
   "tutorial.categories.4": "<strong>カテゴリをリセット</strong>すると、デフォルトのカテゴリ構成に戻ります。",
-
   "tutorial.packs.1": "<strong>パック</strong>タブで Mod 構成をまるごと保存・読み込みできます。",
   "tutorial.packs.2": "<strong>現在の状態を保存</strong>で、カテゴリ、Mod の順序、有効/無効の状態がすべて保存されます。",
   "tutorial.packs.3": "パックを読み込めば、以前の構成を瞬時に復元できます。",
   "tutorial.packs.4": "プレイスタイルの切り替えや、AI Sort 前のバックアップに便利です。",
-
   "tutorial.importExport.1": "<strong>リストをエクスポート</strong> — カテゴリ、ロード順、有効/無効の状態をテキストファイルに保存します。友人と共有したりバックアップに使えます。",
   "tutorial.importExport.2": "<strong>リストをインポート</strong> — 以前エクスポートした BEEP の Mod リストを読み込み、カテゴリと並び順をすべて復元します。",
   "tutorial.importExport.3": "<strong>汎用インポート</strong> — .mod ファイル名を1行ずつ並べたプレーンなリストにも対応しています。未分類の Mod がリストの順序に並べ替えられます。",
-
   "tutorial.conflicts.1": "<strong>競合を確認</strong>は .mod ファイル、レベルデータ、アセットファイルを詳細に解析して、実際の競合を検出します。",
   "tutorial.conflicts.2": "<strong>緑</strong> = この Mod が優先、<strong>赤</strong> = 上書きされている、<strong>黄</strong> = 両方とも第三の Mod に上書きされている。",
   "tutorial.conflicts.3": "プロパティを展開すると、各 Mod が設定している<strong>実際の値</strong>を確認できます。同一の値はフィルタされます。",
   "tutorial.conflicts.4": "<strong>マップ</strong>をクリックすると、Kenshi のワールドマップ上でズーム・パン操作や屋外/屋内の切り替えとともに競合を確認できます。",
-
   "tutorial.other.1": "<strong>テーマ</strong> — ツールバーでダーク/Kenshi テーマを切り替えられます。",
   "tutorial.other.2": "<strong>Workshop</strong> タブ — アプリ内で Steam Workshop を直接閲覧できます。",
   "tutorial.other.3": "<strong>Mod ガイド</strong>タブ — Steam の Kenshi ロード順ガイドを表示します。",
   "tutorial.other.4": "<strong>自動アップデート</strong> — 起動時に新しいバージョンを自動で確認します。",
-
   "tutorial.aiSort.desc": "AI Sort は AI チャットボット（Claude や ChatGPT）を使って、Mod を適切な Kenshi のロード順に自動で並べ替える機能です。",
   "tutorial.aiSort.1": "まず<strong>パックタブで Mod パックを保存</strong>しておくと、いつでも元に戻せます。",
   "tutorial.aiSort.2": "<strong>AI Sort エクスポート</strong>をクリックすると、Steam の説明文を取得してテキストファイルを生成します。",
@@ -321,17 +290,33 @@
   "tutorial.aiSort.4": "AI の応答をコピーします。",
   "tutorial.aiSort.5": "<strong>AI Sort インポート</strong>をクリックし、応答を貼り付けて「順序を適用」を押します。",
   "tutorial.aiSort.privacy": "データが自動送信されることはありません。あなた自身が仲介する形です。アプリが通信するのは Steam の公開 API（説明文の取得）のみです。",
-
   "tutorial.aiExport.1": "<strong>未分類のみ</strong> — 未分類の Mod を詳細な説明文付きでエクスポート（推奨）",
   "tutorial.aiExport.2": "<strong>未分類コンパクト</strong> — タグと短縮した説明文を使用（Mod 50件以上向け）",
   "tutorial.aiExport.3": "<strong>全 Mod コンパクト</strong> — すべての Mod を短い説明文でエクスポート（500件以上向け）",
   "tutorial.aiExport.4": "<strong>全 Mod 詳細</strong> — 完全な説明文付き（最も正確だがファイルサイズ大）",
   "tutorial.aiExport.5": "<strong>バッチ分割</strong> — 約50件ずつ複数ファイルに分割",
   "tutorial.aiExport.formatNote": "AI の応答に余計なコメントが含まれていても問題ありません。パーサーは [カテゴリ] ヘッダーと .mod ファイル名以外をすべて除去します。",
-
   "aiExport.uncatDesc": "未分類の Mod のみ説明文を取得します。分類済みの Mod はファイル名だけ記載されます。ファイルが小さく、AI の処理が速く、コストも抑えられます。",
   "aiExport.uncatCompactDesc": "未分類の Mod のみ、タグと短縮した説明文を使用します。分類済みの Mod はファイル名のみ記載されます。精度とファイルサイズのバランスが最も良い形式です。",
   "aiExport.compactDesc": "すべての Mod を Steam タグと先頭200文字で出力します。500件以上の Mod でも1つのプロンプトに収まります。トークン制限を超えずに全体を再ソートしたい場合に使用してください。",
   "aiExport.allDesc": "有効なすべての Mod の完全な説明文を取得します。最も正確ですが、非常に大きなファイルになります。100件以上の Mod では AI のトークン制限を超える可能性があります。",
-  "aiExport.splitDesc": "約50件ずつ複数のファイルに分割してエクスポートします（完全な説明文付き）。各ファイルを個別に AI に処理させてください。最も正確ですが手間がかかります。"
+  "aiExport.splitDesc": "約50件ずつ複数のファイルに分割してエクスポートします（完全な説明文付き）。各ファイルを個別に AI に処理させてください。最も正確ですが手間がかかります。",
+  "health.translateAllCovered": "すべて翻訳済み（パッチ適用 {covered} 件）",
+  "health.translateAllCoveredWithKept": "すべて翻訳済み（翻訳 {translated} 件・原文保持 {kept} 件）",
+  "health.translatePatchCovered": "パッチ適用 {covered} 件",
+  "health.translatePatchCoveredWithKept": "翻訳 {translated} 件（原文保持 {kept} 件）",
+  "health.translateTargetLang": "翻訳先の言語",
+  "health.translateSyncIncremental": "パッチを増分更新",
+  "health.translateSyncRefresh": "パッチを再同期",
+  "health.translateSyncIncrementalHint": "未翻訳のみ翻訳し、既存の {patch} にマージします",
+  "health.translateSyncCreateHint": "未翻訳を検出して {patch} を生成します",
+  "health.translateConcurrency": "並列 {cur}/{max}",
+  "health.translateSpeed": "{speed} 件/秒",
+  "health.translateEtaMinSec": "残り約 {min}分{sec}秒",
+  "health.translateEtaSec": "残り約 {sec}秒",
+  "health.translateActiveMods": "処理中：{mods}",
+  "health.translateStatsReusedMt": "TM再利用 {reused} 件・新規翻訳 {mt} 件",
+  "health.translateStatsDedup": "重複除外 {saved} 件節約",
+  "health.translateSample": "最新：{source} → {target}",
+  "health.translateCancelling": "キャンセル中..."
 }
