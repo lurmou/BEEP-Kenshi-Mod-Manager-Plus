@@ -6327,7 +6327,7 @@ function showExportChoiceModal() {
     const uncatCount = activeMods.filter((m) => m.category === UNCATEGORIZED).length;
     const sortedCount = activeMods.length - uncatCount;
     const modsToSort = uncatCount > 0 ? uncatCount : activeMods.length;
-    const batchCount = Math.ceil(modsToSort / BATCH_SIZE);
+    const batchCount = Math.max(1, Math.ceil(activeMods.length / BATCH_SIZE));
 
     const uncatCountEl = document.getElementById('ai-export-uncat-count');
     if (uncatCount > 50) {
@@ -6344,7 +6344,7 @@ function showExportChoiceModal() {
     document.getElementById('ai-export-all-count').textContent =
       `${activeMods.length} mods — full descriptions`;
     document.getElementById('ai-export-split-count').textContent =
-      `${batchCount} files with ~${BATCH_SIZE} mods each`;
+      `${activeMods.length} mods — ${batchCount} files with ~${BATCH_SIZE} mods each`;
 
     if (modsToSort > 100) {
       warning.classList.remove('hidden');
@@ -6380,23 +6380,33 @@ function showExportChoiceModal() {
   });
 }
 
-function buildPromptHeader(catNames) {
+function buildPromptHeader(catNames, expectedCount, endMarker) {
   let h = '';
+  h += '=== MANDATORY COMPLETENESS CHECK (READ THIS FIRST!) ===\n';
+  h += `This prompt contains EXACTLY ${expectedCount} mods to sort and MUST end with this exact marker line:\n`;
+  h += `${endMarker}\n\n`;
+  h += 'BEFORE doing ANY sorting, you MUST verify BOTH:\n';
+  h += `1. You can see the exact end marker line "${endMarker}" at the bottom of this input.\n`;
+  h += `2. You actually received all ${expectedCount} mods (not a truncated subset).\n\n`;
+  h += `IF the end marker is missing OR you received fewer than ${expectedCount} mods:\n`;
+  h += '- DO NOT output a partial sorted list.\n';
+  h += `- STOP immediately and tell the user directly (in the user's language) that the input was truncated / read incompletely (state how many mods you actually received out of ${expectedCount}), and advise them to use "Split into Batches" / "Compact" mode or upload the file as an attachment.\n`;
+  h += '========================================================\n\n';
   h += 'I need you to sort my Kenshi mods into the correct load order categories.\n\n';
   h += 'Use this load order guide as reference:\n';
   h += 'https://steamcommunity.com/sharedfiles/filedetails/?id=1850250979\n\n';
-  h += 'Reply with ONLY the sorted list using this exact format — nothing else:\n\n';
+  h += 'When the input is COMPLETE, reply with ONLY the sorted list using this exact format — nothing else:\n\n';
   h += '[Category Name]\n';
   h += 'filename.mod\n\n';
   h += '[Next Category]\n';
   h += 'anothermod.mod\n\n';
-  h += 'Important:\n';
+  h += 'Important (when input is complete):\n';
   h += '- Start your reply with [ — no intro text, nothing before it\n';
   h += '- End your reply with the last .mod filename — no notes after it\n';
   h += '- No markdown, no code blocks, no commentary, no reasoning\n';
   h += '- Use the exact filenames I provide (case-sensitive, with .mod)\n';
   h += '- Use the exact category names in square brackets\n';
-  h += '- Every mod in this prompt must appear exactly once\n';
+  h += `- Every one of the ${expectedCount} mods to sort must appear exactly once\n`;
   h += '- Include empty categories too (just the [Header])\n';
   h += '- Put anything you are unsure about in [Uncategorized]\n\n';
   h += 'My categories in load order:\n';
@@ -6430,12 +6440,13 @@ function buildModEntryCompact(mod, workshopDetails) {
   return e + '\n';
 }
 
-function buildPromptFooter(count) {
+function buildPromptFooter(count, endMarker) {
   let f = '---\n\n';
   f += `That is all ${count} mods. Sort them into the categories above.\n\n`;
   f += 'IMPORTANT: I am pasting your response directly into a machine parser.\n';
   f += 'The parser reads ONLY lines matching [Category Name] and filename.mod — everything else is discarded.\n';
-  f += 'So please just give me the clean sorted list with no other text.\n';
+  f += 'So please just give me the clean sorted list with no other text.\n\n';
+  f += `${endMarker}\n`;
   return f;
 }
 
@@ -6545,7 +6556,7 @@ aiExportBtn.addEventListener('click', async () => {
     return;
   }
 
-  const modsToDescribe = (choice === 'all' || choice === 'compact') ? activeMods : uncatMods;
+  const modsToDescribe = (choice === 'all' || choice === 'compact' || choice === 'split') ? activeMods : uncatMods;
   aiExportBtn.disabled = true;
   aiExportBtn.dataset.busy = '1';
   setBusy(t('status.fetchingSteam', { count: modsToDescribe.length }));
@@ -6584,33 +6595,39 @@ aiExportBtn.addEventListener('click', async () => {
       return;
     }
 
+    const sep = filePath.includes('\\') ? '\\' : '/';
     const baseDir = filePath.replace(/[/\\][^/\\]+$/, '');
-    const baseName = filePath.replace(/^.*[/\\]/, '').replace(/\.txt$/, '').replace(/_?\d+$/, '');
+    const baseName = filePath.replace(/^.*[/\\]/, '').replace(/\.txt$/i, '').replace(/_?\d+$/, '') || 'kenshi_ai_sort_batch';
 
     for (let i = 0; i < batches.length; i++) {
       const batch = batches[i];
-      let output = buildPromptHeader(catNames);
+      const endMarker = `=== END OF BATCH ${i + 1}/${batches.length} (${batch.length}/${batch.length} mods) ===`;
+      let output = buildPromptHeader(catNames, batch.length, endMarker);
 
-      // Always include current sort context + real binary conflict summary for this batch
-      output += buildCurrentSortSection(sortedCats);
+      output += `This is Batch ${i + 1} of ${batches.length} (${batch.length} mods in this batch, ${modsToDescribe.length} active mods total).\n`;
+      output += 'Sort ONLY the mods listed in this batch into the categories above.\n\n';
       output += buildConflictSummarySection(batch.map((m) => m.filename));
 
-      output += `=== UNSORTED MODS — BATCH ${i + 1} of ${batches.length} (place these into the right categories) ===\n\n`;
+      output += `=== MODS TO SORT — BATCH ${i + 1} of ${batches.length} (${batch.length} mods) ===\n\n`;
 
       for (const mod of batch) {
         output += buildModEntry(mod, workshopDetails);
       }
 
-      output += buildPromptFooter(batch.length);
+      output += buildPromptFooter(batch.length, endMarker);
 
-      const batchPath = `${baseDir}/${baseName}_${i + 1}.txt`;
+      const batchPath = `${baseDir}${sep}${baseName}_${i + 1}.txt`;
       await window.api.writeFile(batchPath, output);
     }
 
     setStatus(t('status.exportedBatch', { mods: modsToDescribe.length, batches: batches.length }), 'success');
   } else {
     // === SINGLE FILE MODE ===
-    let output = buildPromptHeader(catNames);
+    const expectedCount = (choice === 'uncategorized-compact' || choice === 'uncategorized')
+      ? uncatMods.length
+      : activeMods.length;
+    const endMarker = `=== END OF MOD LIST (${expectedCount}/${expectedCount}) ===`;
+    let output = buildPromptHeader(catNames, expectedCount, endMarker);
 
     if (choice === 'uncategorized-compact') {
       output += 'I already have some mods sorted. Keep them in their current categories and positions.\n';
@@ -6618,7 +6635,7 @@ aiExportBtn.addEventListener('click', async () => {
       output += 'Each unsorted mod line has: filename | Steam tags | short description.\n\n';
       output += buildCurrentSortSection(sortedCats);
       output += buildConflictSummarySection(uncatMods.map((m) => m.filename));
-      output += '=== UNSORTED MODS (place these into the right categories) ===\n\n';
+      output += `=== UNSORTED MODS (${uncatMods.length} mods — place these into the right categories) ===\n\n`;
       for (const mod of uncatMods) {
         output += buildModEntryCompact(mod, workshopDetails);
       }
@@ -6626,7 +6643,8 @@ aiExportBtn.addEventListener('click', async () => {
       output += `That is all. Place the ${uncatMods.length} unsorted mods while keeping sorted mods in place.\n\n`;
       output += 'IMPORTANT: I am pasting your response directly into a machine parser.\n';
       output += 'The parser reads ONLY lines matching [Category Name] and filename.mod — everything else is discarded.\n';
-      output += 'So please just give me the clean sorted list with no other text.\n';
+      output += 'So please just give me the clean sorted list with no other text.\n\n';
+      output += `${endMarker}\n`;
     } else if (choice === 'compact') {
       output += 'Sort ALL of these mods from scratch.\n';
       output += 'Each line below has: filename | Steam tags | short description.\n\n';
@@ -6635,20 +6653,20 @@ aiExportBtn.addEventListener('click', async () => {
         output += buildModEntryCompact(mod, workshopDetails);
       }
       output += '\n';
-      output += buildPromptFooter(activeMods.length);
+      output += buildPromptFooter(activeMods.length, endMarker);
     } else if (choice === 'all') {
       output += 'Sort ALL of these mods from scratch:\n\n';
       output += buildConflictSummarySection();
       for (const mod of activeMods) {
         output += buildModEntry(mod, workshopDetails);
       }
-      output += buildPromptFooter(activeMods.length);
+      output += buildPromptFooter(activeMods.length, endMarker);
     } else {
       output += 'I already have some mods sorted. Keep them in their current categories and positions.\n';
       output += 'I need you to place ONLY the unsorted mods into the right categories.\n\n';
       output += buildCurrentSortSection(sortedCats);
       output += buildConflictSummarySection(uncatMods.map((m) => m.filename));
-      output += '=== UNSORTED MODS (place these into the right categories) ===\n\n';
+      output += `=== UNSORTED MODS (${uncatMods.length} mods — place these into the right categories) ===\n\n`;
       for (const mod of uncatMods) {
         output += buildModEntry(mod, workshopDetails);
       }
@@ -6656,7 +6674,8 @@ aiExportBtn.addEventListener('click', async () => {
       output += `That is all. Place the ${uncatMods.length} unsorted mods into the right categories while keeping the already-sorted mods in place.\n\n`;
       output += 'IMPORTANT: I am pasting your response directly into a machine parser.\n';
       output += 'The parser reads ONLY lines matching [Category Name] and filename.mod — everything else is discarded.\n';
-      output += 'So please just give me the clean sorted list with no other text.\n';
+      output += 'So please just give me the clean sorted list with no other text.\n\n';
+      output += `${endMarker}\n`;
     }
 
     const filePath = await window.api.saveFileDialog('kenshi_ai_sort_prompt.txt');
