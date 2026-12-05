@@ -6708,11 +6708,12 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
     minimizedCategories.delete(catId);
   }
 
-  // Clear blocking search filters if they hide the target mod.
+  // Clear blocking search filters (global search bar + pinned uncategorized search)
+  // if they would hide the target mod or its category column.
   const qTarget = `${targetMod.displayName || ''} ${targetMod.filename || ''}`.toLowerCase();
   for (const input of [
-    document.getElementById('search-input'),
-    document.querySelector('#pinned-uncat-panel input[type="text"]'),
+    document.getElementById('global-search-input'),
+    document.querySelector('#pinned-uncat-panel .pinned-search-input'),
   ]) {
     if (input && input.value.trim() && !qTarget.includes(input.value.trim().toLowerCase())) {
       input.value = '';
@@ -6728,7 +6729,7 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
   renderDetailBackBar();
 
   // Wait two frames so renderColumns()'s single-rAF scroll restoration finishes first,
-  // then scroll both horizontal (board) and vertical (column) axes natively via scrollIntoView.
+  // then center BOTH the category column on the board and the mod card inside its column.
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       const matches = Array.from(document.querySelectorAll('.mod-card')).filter(
@@ -6739,12 +6740,44 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
       if (!card) return;
 
       const col = card.closest('.category-column');
+      const modsList = card.closest('.column-mods');
 
-      // Native two-axis smooth centering works across columnsContainer, verticalLayout,
-      // UI zoom, and the pinned uncategorized panel without offsetParent bugs.
-      card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      // 1. Center the target category column inside #category-columns using exact rect delta.
+      if (col && columnsContainer && columnsContainer.contains(col)) {
+        const cRect = columnsContainer.getBoundingClientRect();
+        const colRect = col.getBoundingClientRect();
+        if (verticalLayout) {
+          const deltaTop = colRect.top - cRect.top - (cRect.height - colRect.height) / 2;
+          const maxTop = Math.max(0, columnsContainer.scrollHeight - columnsContainer.clientHeight);
+          columnsContainer.scrollTo({
+            top: Math.min(maxTop, Math.max(0, columnsContainer.scrollTop + deltaTop)),
+            behavior: 'smooth',
+          });
+        } else {
+          const deltaLeft = colRect.left - cRect.left - (cRect.width - colRect.width) / 2;
+          const maxLeft = Math.max(0, columnsContainer.scrollWidth - columnsContainer.clientWidth);
+          columnsContainer.scrollTo({
+            left: Math.min(maxLeft, Math.max(0, columnsContainer.scrollLeft + deltaLeft)),
+            behavior: 'smooth',
+          });
+        }
+      }
 
-      // Play unmistakable high-contrast pulse highlight on both card and column header.
+      // 2. Center the target card vertically inside its column mod list.
+      if (modsList) {
+        const listRect = modsList.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const deltaTop = cardRect.top - listRect.top - (listRect.height - cardRect.height) / 2;
+        const maxTop = Math.max(0, modsList.scrollHeight - modsList.clientHeight);
+        modsList.scrollTo({
+          top: Math.min(maxTop, Math.max(0, modsList.scrollTop + deltaTop)),
+          behavior: 'smooth',
+        });
+      } else {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      }
+
+      // 3. Play unmistakable high-contrast amber pulse highlight on card and column header.
       card.classList.remove('jump-highlight');
       void card.offsetWidth;
       card.classList.add('jump-highlight');
