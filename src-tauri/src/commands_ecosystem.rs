@@ -5,11 +5,18 @@
 //! `GET /api/health`, silently launches `headlessLaunch` when offline, and
 //! bridges the 5 `mod.translate.v1` endpoints to the renderer.
 
+use crate::kenshi_patch::{
+    KenshiModInput, KenshiStringEntry, PATCH_FILENAME, analyze_load_order, build_override_records,
+    is_kenshi_running, patch_path, write_kenshi_patch_mod,
+};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{Emitter, command};
 
@@ -21,6 +28,46 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 const CAPABILITY_TRANSLATE_V1: &str = "mod.translate.v1";
+const CAPABILITY_UNITS_V1: &str = "units.translate.v1";
+const UNITS_BATCH_SIZE: usize = 40;
+
+struct LocalStreamJobs {
+    next_id: AtomicU64,
+    active: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,
+}
+
+fn local_jobs() -> &'static LocalStreamJobs {
+    static JOBS: OnceLock<LocalStreamJobs> = OnceLock::new();
+    JOBS.get_or_init(|| LocalStreamJobs {
+        next_id: AtomicU64::new(1),
+        active: Mutex::new(HashMap::new()),
+    })
+}
+
+fn supports_units_v1(card: &AppCard) -> bool {
+    card.capabilities.iter().any(|c| c == CAPABILITY_UNITS_V1)
+}
+
+fn parse_mod_inputs(mods: &[Value]) -> Vec<KenshiModInput> {
+    mods.iter()
+        .filter_map(|m| {
+            let id = m.get("id").and_then(|v| v.as_str())?.to_string();
+            let name = m
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&id)
+                .to_string();
+            let path = m.get("path").and_then(|v| v.as_str())?;
+            let enabled = m.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            Some(KenshiModInput {
+                id,
+                name,
+                path: PathBuf::from(path),
+                enabled,
+            })
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,7 +154,7 @@ fn load_app_cards_from(dir: &Path) -> Vec<AppCard> {
             && card
                 .capabilities
                 .iter()
-                .any(|c| c == CAPABILITY_TRANSLATE_V1)
+                .any(|c| c == CAPABILITY_TRANSLATE_V1 || c == CAPABILITY_UNITS_V1)
             && card.games.iter().any(|g| g.eq_ignore_ascii_case("kenshi"))
         {
             cards.push(card);
@@ -296,6 +343,35 @@ pub async fn open_translate_provider_ui(provider_id: String, route: Option<Strin
     json!({ "ok": false, "error": "该扩展未配置界面入口" })
 }
 
+async fn probe_has_engine(ep: &ResolvedEndpoint) -> bool {
+    let Ok(client) = local_client(5) else {
+        return true;
+    };
+    let mut req = client.get(format!("{}/api/engines", ep.base_url));
+    if !ep.token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", ep.token));
+    }
+    let Ok(resp) = req.send().await else {
+        return true;
+    };
+    if !resp.status().is_success() {
+        return true;
+    }
+    let Ok(body) = resp.json::<Value>().await else {
+        return true;
+    };
+    if let Some(items) = body
+        .get("engines")
+        .or_else(|| body.get("items"))
+        .and_then(|v| v.as_array())
+    {
+        return items
+            .iter()
+            .any(|e| e.get("enabled").and_then(|v| v.as_bool()) == Some(true));
+    }
+    true
+}
+
 #[command]
 pub async fn eco_translate_preview(
     provider_id: String,
@@ -309,6 +385,51 @@ pub async fn eco_translate_preview(
         Ok(ep) => ep,
         Err(e) => return json!({ "ok": false, "error": e }),
     };
+
+    // Prefer `units.translate.v1`: BEEP Plus extracts & analyzes Kenshi .mod
+    // files locally without coupling Unilang to Kenshi's binary format.
+    if supports_units_v1(&card) {
+        let inputs = parse_mod_inputs(&mods);
+        let analysis = match tokio::task::spawn_blocking(move || analyze_load_order(&inputs, &[]))
+            .await
+        {
+            Ok(a) => a,
+            Err(e) => return json!({ "ok": false, "error": e.to_string() }),
+        };
+        let has_engine = probe_has_engine(&ep).await;
+        let running_game = is_kenshi_running().is_some();
+        let mod_rows: Vec<Value> = analysis
+            .mods
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "id": m.id,
+                    "name": m.name,
+                    "totalUnits": m.total_units,
+                    "translatedUnits": m.translated_units,
+                    "missingUnits": m.missing_units,
+                    "missingChars": m.missing_chars,
+                    "skipped": m.skipped,
+                    "reason": m.reason,
+                })
+            })
+            .collect();
+        return json!({
+            "ok": true,
+            "data": {
+                "game": "kenshi",
+                "targetLang": "zh-CN",
+                "mode": "units.translate.v1",
+                "hasEngine": has_engine,
+                "runningGame": running_game,
+                "patchFilename": PATCH_FILENAME,
+                "totalMissingUnits": analysis.total_missing_units,
+                "missingChars": analysis.missing_chars,
+                "mods": mod_rows,
+            }
+        });
+    }
+
     let client = match local_client(60) {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": e }),
@@ -358,6 +479,68 @@ pub async fn eco_translate_sync(
         Ok(ep) => ep,
         Err(e) => return json!({ "ok": false, "error": e }),
     };
+
+    if supports_units_v1(&card) {
+        if game_path.trim().is_empty() {
+            return json!({ "ok": false, "error": "缺少 gamePath 参数" });
+        }
+        if let Some(proc_name) = is_kenshi_running() {
+            return json!({
+                "ok": false,
+                "error": format!("游戏正在运行（{proc_name}），请先退出 Kenshi 再生成汉化补丁")
+            });
+        }
+
+        let dedup_key = format!("kenshi::{}", game_path.trim().to_ascii_lowercase());
+        let (job_id, cancel_flag, deduplicated) = {
+            let mut active = match local_jobs().active.lock() {
+                Ok(g) => g,
+                Err(_) => return json!({ "ok": false, "error": "任务锁损坏" }),
+            };
+            if let Some((existing_id, _)) = active.iter().find(|(_, (k, _))| k == &dedup_key) {
+                (existing_id.clone(), Arc::new(AtomicBool::new(false)), true)
+            } else {
+                let seq = local_jobs().next_id.fetch_add(1, Ordering::Relaxed);
+                let id = format!("units-stream-{seq}");
+                let cancel = Arc::new(AtomicBool::new(false));
+                active.insert(id.clone(), (dedup_key, cancel.clone()));
+                (id, cancel, false)
+            }
+        };
+
+        if deduplicated {
+            return json!({
+                "ok": true,
+                "jobId": job_id,
+                "deduplicated": true,
+            });
+        }
+
+        let inputs = parse_mod_inputs(&mods);
+        let excludes = exclude_mods.unwrap_or_default();
+        let use_mt_flag = use_mt.unwrap_or(true);
+        let job_clone = job_id.clone();
+        tauri::async_runtime::spawn(async move {
+            run_units_stream_sync(
+                app,
+                ep,
+                job_clone,
+                game_path,
+                inputs,
+                excludes,
+                use_mt_flag,
+                cancel_flag,
+            )
+            .await;
+        });
+
+        return json!({
+            "ok": true,
+            "jobId": job_id,
+            "deduplicated": false,
+        });
+    }
+
     let client = match local_client(30) {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": e }),
@@ -414,6 +597,270 @@ pub async fn eco_translate_sync(
         "jobId": job_id,
         "deduplicated": deduplicated,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_units_stream_sync(
+    app: tauri::AppHandle,
+    ep: ResolvedEndpoint,
+    job_id: String,
+    game_path: String,
+    inputs: Vec<KenshiModInput>,
+    excludes: Vec<String>,
+    use_mt: bool,
+    cancel: Arc<AtomicBool>,
+) {
+    let emit_progress = |state: &str,
+                         done: usize,
+                         total: usize,
+                         current_mod: Option<&str>,
+                         message: String,
+                         patch: Option<String>,
+                         error: Option<String>| {
+        let _ = app.emit(
+            "translate-progress",
+            &json!({
+                "jobId": job_id,
+                "state": state,
+                "done": done,
+                "total": total,
+                "currentMod": current_mod,
+                "message": message,
+                "patchFilename": PATCH_FILENAME,
+                "patchPath": patch,
+                "error": error,
+            }),
+        );
+    };
+
+    emit_progress("running", 0, 0, None, "正在本地解析启用模组...".into(), None, None);
+
+    let analysis = match tokio::task::spawn_blocking(move || analyze_load_order(&inputs, &excludes))
+        .await
+    {
+        Ok(a) => a,
+        Err(e) => {
+            finish_local_job(&job_id);
+            emit_progress(
+                "failed",
+                0,
+                0,
+                None,
+                format!("解析模组失败：{e}"),
+                None,
+                Some(e.to_string()),
+            );
+            return;
+        }
+    };
+
+    let total = analysis.missing.len();
+    if total == 0 {
+        let out_path = patch_path(Path::new(&game_path));
+        if let Err(err) = write_kenshi_patch_mod(&out_path, &[], &[]) {
+            finish_local_job(&job_id);
+            emit_progress(
+                "failed",
+                0,
+                0,
+                None,
+                format!("写出空补丁失败：{err}"),
+                None,
+                Some(err),
+            );
+            return;
+        }
+        finish_local_job(&job_id);
+        emit_progress(
+            "succeeded",
+            0,
+            0,
+            None,
+            "所有启用模组均已汉化，无需额外翻译".into(),
+            Some(out_path.to_string_lossy().into_owned()),
+            None,
+        );
+        return;
+    }
+
+    // Group missing entries by mod while preserving load order.
+    let mut mod_order: Vec<(String, String)> = Vec::new();
+    let mut by_mod: HashMap<String, Vec<KenshiStringEntry>> = HashMap::new();
+    for entry in analysis.missing {
+        if !by_mod.contains_key(&entry.mod_id) {
+            mod_order.push((entry.mod_id.clone(), entry.mod_name.clone()));
+        }
+        by_mod.entry(entry.mod_id.clone()).or_default().push(entry);
+    }
+
+    let client = match local_client(120) {
+        Ok(c) => c,
+        Err(e) => {
+            finish_local_job(&job_id);
+            emit_progress("failed", 0, total, None, e.clone(), None, Some(e));
+            return;
+        }
+    };
+
+    let mut translated_pairs: Vec<(KenshiStringEntry, String)> = Vec::with_capacity(total);
+    let mut done = 0usize;
+
+    for (mod_id, mod_name) in mod_order {
+        let Some(entries) = by_mod.remove(&mod_id) else {
+            continue;
+        };
+        for chunk in entries.chunks(UNITS_BATCH_SIZE) {
+            if cancel.load(Ordering::Relaxed) {
+                finish_local_job(&job_id);
+                emit_progress(
+                    "cancelled",
+                    done,
+                    total,
+                    Some(&mod_id),
+                    format!("已安全取消（已完成 {done}/{total} 条，已同步落盘 Unilang 主库）"),
+                    None,
+                    None,
+                );
+                return;
+            }
+
+            emit_progress(
+                "running",
+                done,
+                total,
+                Some(&mod_id),
+                format!("正在翻译 {mod_name} ({done}/{total})..."),
+                None,
+                None,
+            );
+
+            let units_payload: Vec<Value> = chunk
+                .iter()
+                .map(|e| {
+                    json!({
+                        "key": e.unit_key(),
+                        "source": e.text,
+                        "existingTarget": Value::Null,
+                    })
+                })
+                .collect();
+
+            let mut req = client
+                .post(format!("{}/api/v1/units/translate", ep.base_url))
+                .json(&json!({
+                    "game": "kenshi",
+                    "modKey": mod_id,
+                    "modName": mod_name,
+                    "targetLang": "zh-CN",
+                    "units": units_payload,
+                    "options": { "useMt": use_mt },
+                }));
+            if !ep.token.is_empty() {
+                req = req.header("Authorization", format!("Bearer {}", ep.token));
+            }
+
+            let resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    finish_local_job(&job_id);
+                    let msg = format!("请求 Unilang 条目翻译接口失败：{e}");
+                    emit_progress("failed", done, total, Some(&mod_id), msg.clone(), None, Some(msg));
+                    return;
+                }
+            };
+
+            let status = resp.status();
+            let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            if !status.is_success() {
+                finish_local_job(&job_id);
+                let err = body
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("条目翻译失败")
+                    .to_string();
+                emit_progress("failed", done, total, Some(&mod_id), err.clone(), None, Some(err));
+                return;
+            }
+
+            let mut by_key: HashMap<String, String> = HashMap::new();
+            if let Some(arr) = body.get("units").and_then(|v| v.as_array()) {
+                for u in arr {
+                    if let (Some(k), Some(t)) = (
+                        u.get("key").and_then(|v| v.as_str()),
+                        u.get("target").and_then(|v| v.as_str()),
+                    ) {
+                        if !t.is_empty() {
+                            by_key.insert(k.to_string(), t.to_string());
+                        }
+                    }
+                }
+            }
+
+            for entry in chunk {
+                let k = entry.unit_key();
+                if let Some(zh) = by_key.get(&k) {
+                    translated_pairs.push((entry.clone(), zh.clone()));
+                }
+                done += 1;
+            }
+        }
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        finish_local_job(&job_id);
+        emit_progress(
+            "cancelled",
+            done,
+            total,
+            None,
+            format!("已安全取消（已完成 {done}/{total} 条）"),
+            None,
+            None,
+        );
+        return;
+    }
+
+    let mut deps_seen = HashSet::new();
+    let mut deps = Vec::new();
+    for (entry, _) in &translated_pairs {
+        if deps_seen.insert(entry.mod_id.clone()) {
+            deps.push(entry.mod_id.clone());
+        }
+    }
+
+    let overrides = build_override_records(&translated_pairs);
+    let override_count = overrides.len();
+    let out_path = patch_path(Path::new(&game_path));
+    if let Err(err) = write_kenshi_patch_mod(&out_path, &deps, &overrides) {
+        finish_local_job(&job_id);
+        emit_progress(
+            "failed",
+            done,
+            total,
+            None,
+            format!("写入汉化补丁失败：{err}"),
+            None,
+            Some(err),
+        );
+        return;
+    }
+
+    finish_local_job(&job_id);
+    emit_progress(
+        "succeeded",
+        done,
+        total,
+        None,
+        format!("已生成 {PATCH_FILENAME}（{override_count} 条记录覆盖，共 {} 处译文）", translated_pairs.len()),
+        Some(out_path.to_string_lossy().into_owned()),
+        None,
+    );
+}
+
+fn finish_local_job(job_id: &str) {
+    if let Ok(mut active) = local_jobs().active.lock() {
+        active.remove(job_id);
+    }
 }
 
 async fn fetch_job_snapshot(ep: &ResolvedEndpoint, job_id: &str) -> Option<Value> {
@@ -483,6 +930,12 @@ async fn stream_job_progress(app: tauri::AppHandle, ep: ResolvedEndpoint, job_id
 
 #[command]
 pub async fn eco_translate_cancel(provider_id: String, job_id: String) -> Value {
+    if let Ok(active) = local_jobs().active.lock() {
+        if let Some((_, cancel)) = active.get(&job_id) {
+            cancel.store(true, Ordering::Relaxed);
+            return json!({ "ok": true });
+        }
+    }
     let Some(card) = find_card(&provider_id) else {
         return json!({ "ok": false, "error": format!("未找到翻译扩展：{provider_id}") });
     };

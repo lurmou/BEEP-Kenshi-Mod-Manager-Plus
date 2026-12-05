@@ -12,6 +12,7 @@ mod commands_network;
 mod commands_shell;
 mod commands_webview;
 mod conflict;
+mod kenshi_patch;
 mod mods;
 mod state;
 mod steam;
