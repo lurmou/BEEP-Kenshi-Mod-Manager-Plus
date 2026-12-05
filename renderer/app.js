@@ -3794,14 +3794,21 @@ function appendTranslateSection() {
   const statusText = provider.online
     ? t('health.translateOnline', { version: provider.version || '' })
     : t('health.translateOffline');
+  const previewDetail = (() => {
+    if (!translatePreview) return t('health.translateReadyHint');
+    const covered = Number(translatePreview.patchCoveredUnits || 0);
+    if (translatePreview.totalMissingUnits === 0 && covered > 0) {
+      return `已全部汉化（Unilang 补丁已覆盖 ${covered} 条）`;
+    }
+    const base = t('health.translatePreviewSummary', {
+      units: translatePreview.totalMissingUnits,
+      chars: translatePreview.missingChars,
+    });
+    return covered > 0 ? `${base} · 补丁已覆盖 ${covered} 条` : base;
+  })();
   const row = healthActionRow({
     label: `${provider.name} · ${statusText}`,
-    detail: translatePreview
-      ? t('health.translatePreviewSummary', {
-        units: translatePreview.totalMissingUnits,
-        chars: translatePreview.missingChars,
-      })
-      : t('health.translateReadyHint'),
+    detail: previewDetail,
   });
   const actions = row.querySelector('.health-inline-actions');
 

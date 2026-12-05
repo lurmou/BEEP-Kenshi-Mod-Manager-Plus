@@ -113,6 +113,7 @@ pub struct KenshiModSummary {
 pub struct KenshiOrderAnalysis {
     pub mods: Vec<KenshiModSummary>,
     pub missing: Vec<KenshiStringEntry>,
+    pub covered_by_patch: Vec<(KenshiStringEntry, String)>,
     pub total_missing_units: usize,
     pub missing_chars: usize,
 }
@@ -466,6 +467,8 @@ pub fn analyze_load_order(
     let mut parsed_by_mod: Vec<(usize, Vec<KenshiStringEntry>)> = Vec::new();
     let mut summaries: Vec<KenshiModSummary> = Vec::with_capacity(mods.len());
     let mut winners: HashMap<(i32, String, KenshiField), (usize, String)> = HashMap::new();
+    let mut patch_entries: HashMap<(i32, String, KenshiField), String> = HashMap::new();
+    let mut patch_idx: Option<usize> = None;
 
     for (idx, m) in mods.iter().enumerate() {
         if !m.enabled {
@@ -482,6 +485,14 @@ pub fn analyze_load_order(
             continue;
         }
         if m.id.eq_ignore_ascii_case(PATCH_FILENAME) {
+            if let Ok(entries) = parse_kenshi_mod_strings(&m.path, &m.id, &m.name) {
+                patch_idx = Some(idx);
+                for e in entries {
+                    if contains_cjk(&e.text) {
+                        patch_entries.insert((e.item_type, e.string_id, e.field), e.text);
+                    }
+                }
+            }
             summaries.push(KenshiModSummary {
                 id: m.id.clone(),
                 name: m.name.clone(),
@@ -547,6 +558,7 @@ pub fn analyze_load_order(
     }
 
     let mut missing = Vec::new();
+    let mut covered_by_patch = Vec::new();
     let mut total_missing_units = 0usize;
     let mut missing_chars = 0usize;
 
@@ -563,6 +575,13 @@ pub fn analyze_load_order(
             if contains_cjk(winner_text) {
                 translated += 1;
             } else if *winner_idx == idx {
+                if let (Some(p_idx), Some(zh)) = (patch_idx, patch_entries.get(&key)) {
+                    if p_idx > idx {
+                        translated += 1;
+                        covered_by_patch.push((e, zh.clone()));
+                        continue;
+                    }
+                }
                 let chars = e.text.chars().count();
                 mod_missing += 1;
                 mod_chars += chars;
@@ -581,6 +600,7 @@ pub fn analyze_load_order(
     KenshiOrderAnalysis {
         mods: summaries,
         missing,
+        covered_by_patch,
         total_missing_units,
         missing_chars,
     }
@@ -698,6 +718,60 @@ mod tests {
         );
         assert_eq!(analysis.total_missing_units, 0);
         assert_eq!(analysis.mods[0].translated_units, 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enabled_unilang_patch_at_bottom_covers_earlier_mod_entries() {
+        let dir = temp_dir("unilang-patch-coverage");
+        let base = dir.join("Base.mod");
+        let patch = dir.join(PATCH_FILENAME);
+        write_sample_mod(&base, 16, "Desert Katana", "A sharp desert blade.");
+        write_sample_mod(&patch, 16, "沙漠武士刀", "一把锋利的沙漠之刃。");
+
+        // Patch loaded AFTER Base.mod covers both entries.
+        let after = analyze_load_order(
+            &[
+                KenshiModInput {
+                    id: "Base.mod".into(),
+                    name: "Base".into(),
+                    path: base.clone(),
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: PATCH_FILENAME.into(),
+                    name: PATCH_FOLDER.into(),
+                    path: patch.clone(),
+                    enabled: true,
+                },
+            ],
+            &[],
+        );
+        assert_eq!(after.total_missing_units, 0);
+        assert_eq!(after.covered_by_patch.len(), 2);
+        assert_eq!(after.mods[0].translated_units, 2);
+
+        // Patch loaded BEFORE Base.mod is overridden by Base.mod, so still missing.
+        let before = analyze_load_order(
+            &[
+                KenshiModInput {
+                    id: PATCH_FILENAME.into(),
+                    name: PATCH_FOLDER.into(),
+                    path: patch,
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: "Base.mod".into(),
+                    name: "Base".into(),
+                    path: base,
+                    enabled: true,
+                },
+            ],
+            &[],
+        );
+        assert_eq!(before.total_missing_units, 2);
+        assert!(before.covered_by_patch.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

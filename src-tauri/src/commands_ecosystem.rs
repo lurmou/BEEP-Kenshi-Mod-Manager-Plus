@@ -516,6 +516,7 @@ pub async fn eco_translate_preview(
                 "hasEngine": has_engine,
                 "runningGame": running_game,
                 "patchFilename": PATCH_FILENAME,
+                "patchCoveredUnits": analysis.covered_by_patch.len(),
                 "totalMissingUnits": analysis.total_missing_units,
                 "missingChars": analysis.missing_chars,
                 "mods": mod_rows,
@@ -785,27 +786,42 @@ async fn run_units_stream_sync(
         }
     };
 
+    let covered_by_patch = analysis.covered_by_patch;
     let total = analysis.missing.len();
     if total == 0 {
         let out_path = patch_path(Path::new(&game_path));
-        if let Err(err) = write_kenshi_patch_mod(&out_path, &[], &[]) {
+        let mut deps_seen = HashSet::new();
+        let mut deps = Vec::new();
+        for (entry, _) in &covered_by_patch {
+            if deps_seen.insert(entry.mod_id.clone()) {
+                deps.push(entry.mod_id.clone());
+            }
+        }
+        let overrides = build_override_records(&covered_by_patch);
+        let covered_count = covered_by_patch.len();
+        if let Err(err) = write_kenshi_patch_mod(&out_path, &deps, &overrides) {
             finish_local_job(&job_id);
             emit_simple(
                 "failed",
                 0,
                 0,
-                format!("写出空补丁失败：{err}"),
+                format!("写出汉化补丁失败：{err}"),
                 None,
                 Some(err),
             );
             return;
         }
         finish_local_job(&job_id);
+        let msg = if covered_count > 0 {
+            format!("所有启用模组均已汉化（已保留 {PATCH_FILENAME} 中的 {covered_count} 处译文）")
+        } else {
+            "所有启用模组均已汉化，无需额外翻译".into()
+        };
         emit_simple(
             "succeeded",
             0,
             0,
-            "所有启用模组均已汉化，无需额外翻译".into(),
+            msg,
             Some(out_path.to_string_lossy().into_owned()),
             None,
         );
@@ -1176,8 +1192,11 @@ async fn run_units_stream_sync(
         return;
     }
 
-    // Fan unique translations back out to all matching mod entries.
-    let mut translated_pairs: Vec<(KenshiStringEntry, String)> = Vec::with_capacity(all_missing.len());
+    // Fan unique translations back out to all matching mod entries, and preserve
+    // valid existing overrides already carried by an enabled Unilang_ZH_Patch.mod.
+    let mut translated_pairs: Vec<(KenshiStringEntry, String)> =
+        Vec::with_capacity(covered_by_patch.len() + all_missing.len());
+    translated_pairs.extend(covered_by_patch);
     for entry in all_missing {
         let norm = normalize_source_text(&entry.text);
         if let Some(zh) = translated_by_norm.get(&norm) {
