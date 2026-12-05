@@ -3672,7 +3672,7 @@ async function refreshTranslateProviders() {
 function buildOrderedTranslateMods() {
   const orderedNames = computeLoadOrder();
   const byLower = new Map();
-  for (const m of allMods) {
+  for (const m of mods) {
     if (!m.shadowed) byLower.set(m.filename.toLowerCase(), m);
   }
   const list = [];
@@ -3692,7 +3692,7 @@ function buildOrderedTranslateMods() {
 async function autoEnqueueTranslationPatch(patchFilename) {
   await loadMods();
   const lower = patchFilename.toLowerCase();
-  const patchMod = allMods.find((m) => m.filename.toLowerCase() === lower && !m.shadowed);
+  const patchMod = mods.find((m) => m.filename.toLowerCase() === lower && !m.shadowed);
   if (patchMod) {
     patchMod.active = true;
     const lastCat = config.categories[config.categories.length - 1];
