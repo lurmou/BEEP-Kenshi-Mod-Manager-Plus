@@ -347,5 +347,15 @@
   "collection.missing": "未導入",
   "collection.subscribe": "サブスクライブ",
   "collection.appliedNewProfile": "プロファイル「{name}」を作成し {count} 件のMODを有効化しました",
-  "collection.enabledCurrent": "コレクション内の導入済みMOD {count} 件を有効化しました"
+  "collection.enabledCurrent": "コレクション内の導入済みMOD {count} 件を有効化しました",
+  "importDiff.title": "MODリストのインポート差分プレビュー",
+  "importDiff.newProfile": "新規プロファイルとしてインポート",
+  "importDiff.overwrite": "現在のプロファイルを上書き",
+  "importDiff.summary": "+{added} 有効化 · -{removed} 無効化 · ~{moved} 移動 · !{missing} 未導入",
+  "importDiff.groupAdded": "新しく有効化",
+  "importDiff.groupRemoved": "無効化されるMOD",
+  "importDiff.groupMoved": "カテゴリ・順序の変更",
+  "importDiff.groupMissing": "ローカル未導入（スキップ）",
+  "importDiff.noChanges": "現在の構成と一致しており、変更はありません。",
+  "importDiff.appliedNewProfile": "プロファイル「{name}」を作成してインポートしました"
 }

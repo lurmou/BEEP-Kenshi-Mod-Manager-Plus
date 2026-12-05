@@ -347,5 +347,15 @@
   "collection.missing": "Manquant",
   "collection.subscribe": "S’abonner",
   "collection.appliedNewProfile": "Profil « {name} » créé avec {count} mods activés",
-  "collection.enabledCurrent": "{count} mods installés activés"
+  "collection.enabledCurrent": "{count} mods installés activés",
+  "importDiff.title": "Aperçu des différences d’importation",
+  "importDiff.newProfile": "Importer en nouveau profil",
+  "importDiff.overwrite": "Écraser le profil actuel",
+  "importDiff.summary": "+{added} activés · -{removed} désactivés · ~{moved} déplacés · !{missing} manquants",
+  "importDiff.groupAdded": "Seront activés",
+  "importDiff.groupRemoved": "Seront désactivés",
+  "importDiff.groupMoved": "Changements de catégorie/ordre",
+  "importDiff.groupMissing": "Absents en local (ignorés)",
+  "importDiff.noChanges": "La liste correspond exactement à votre configuration actuelle.",
+  "importDiff.appliedNewProfile": "Profil « {name} » créé et liste importée"
 }

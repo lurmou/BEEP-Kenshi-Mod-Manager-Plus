@@ -347,5 +347,15 @@
   "collection.missing": "Brak",
   "collection.subscribe": "Subskrybuj",
   "collection.appliedNewProfile": "Utworzono profil „{name}” i włączono {count} modów",
-  "collection.enabledCurrent": "Włączono {count} zainstalowanych modów z kolekcji"
+  "collection.enabledCurrent": "Włączono {count} zainstalowanych modów z kolekcji",
+  "importDiff.title": "Podgląd różnic importu",
+  "importDiff.newProfile": "Importuj jako nowy profil",
+  "importDiff.overwrite": "Nadpisz bieżący",
+  "importDiff.summary": "+{added} włączonych · -{removed} wyłączonych · ~{moved} przeniesionych · !{missing} brakujących",
+  "importDiff.groupAdded": "Zostaną włączone",
+  "importDiff.groupRemoved": "Zostaną wyłączone",
+  "importDiff.groupMoved": "Zmiany kategorii/kolejności",
+  "importDiff.groupMissing": "Brak lokalnie (pominięte)",
+  "importDiff.noChanges": "Importowana lista jest identyczna z obecną konfiguracją.",
+  "importDiff.appliedNewProfile": "Utworzono profil „{name}” i zaimportowano listę"
 }

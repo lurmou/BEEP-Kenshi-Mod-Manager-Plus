@@ -630,5 +630,15 @@
   "collection.missing": "Not installed",
   "collection.subscribe": "Subscribe",
   "collection.appliedNewProfile": "Created profile \"{name}\" and enabled {count} mods in collection order",
-  "collection.enabledCurrent": "Enabled {count} installed mods from the collection"
+  "collection.enabledCurrent": "Enabled {count} installed mods from the collection",
+  "importDiff.title": "Import Mod List Preview",
+  "importDiff.newProfile": "Import as New Profile",
+  "importDiff.overwrite": "Overwrite Current",
+  "importDiff.summary": "+{added} enabled · -{removed} disabled · ~{moved} moved · !{missing} missing locally",
+  "importDiff.groupAdded": "Will enable",
+  "importDiff.groupRemoved": "Will disable",
+  "importDiff.groupMoved": "Category / order changes",
+  "importDiff.groupMissing": "Missing locally (skipped)",
+  "importDiff.noChanges": "Imported list matches your current setup with no changes.",
+  "importDiff.appliedNewProfile": "Created profile \"{name}\" and imported mod list"
 }

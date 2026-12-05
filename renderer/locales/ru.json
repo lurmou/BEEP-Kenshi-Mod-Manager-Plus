@@ -347,5 +347,15 @@
   "collection.missing": "Не установлен",
   "collection.subscribe": "Подписаться",
   "collection.appliedNewProfile": "Создан профиль «{name}», включено модов: {count}",
-  "collection.enabledCurrent": "Включено установленных модов из коллекции: {count}"
+  "collection.enabledCurrent": "Включено установленных модов из коллекции: {count}",
+  "importDiff.title": "Предпросмотр изменений импорта",
+  "importDiff.newProfile": "Импорт в новый профиль",
+  "importDiff.overwrite": "Перезаписать текущий",
+  "importDiff.summary": "+{added} включено · -{removed} отключено · ~{moved} перемещено · !{missing} отсутствует",
+  "importDiff.groupAdded": "Будут включены",
+  "importDiff.groupRemoved": "Будут отключены",
+  "importDiff.groupMoved": "Изменения категорий/порядка",
+  "importDiff.groupMissing": "Нет локально (пропущены)",
+  "importDiff.noChanges": "Список полностью совпадает с текущей конфигурацией.",
+  "importDiff.appliedNewProfile": "Создан профиль «{name}» и список импортирован"
 }

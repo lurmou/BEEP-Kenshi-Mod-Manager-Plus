@@ -347,5 +347,15 @@
   "collection.missing": "Yüklü değil",
   "collection.subscribe": "Abone Ol",
   "collection.appliedNewProfile": "\"{name}\" profili oluşturuldu ve {count} mod etkinleştirildi",
-  "collection.enabledCurrent": "Koleksiyondaki {count} yüklü mod etkinleştirildi"
+  "collection.enabledCurrent": "Koleksiyondaki {count} yüklü mod etkinleştirildi",
+  "importDiff.title": "İçe Aktarma Fark Önizlemesi",
+  "importDiff.newProfile": "Yeni Profil Olarak İçe Aktar",
+  "importDiff.overwrite": "Mevcut Profilin Üzerine Yaz",
+  "importDiff.summary": "+{added} etkin · -{removed} devre dışı · ~{moved} taşındı · !{missing} eksik",
+  "importDiff.groupAdded": "Etkinleştirilecek",
+  "importDiff.groupRemoved": "Devre dışı bırakılacak",
+  "importDiff.groupMoved": "Kategori / sıra değişiklikleri",
+  "importDiff.groupMissing": "Yerelde yok (atlanacak)",
+  "importDiff.noChanges": "İçe aktarılan liste mevcut yapılandırmayla tamamen aynı.",
+  "importDiff.appliedNewProfile": "\"{name}\" profili oluşturuldu ve liste içe aktarıldı"
 }

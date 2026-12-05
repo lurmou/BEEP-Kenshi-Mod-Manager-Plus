@@ -347,5 +347,15 @@
   "collection.missing": "Ausente",
   "collection.subscribe": "Inscrever-se",
   "collection.appliedNewProfile": "Perfil \"{name}\" criado com {count} mods ativados",
-  "collection.enabledCurrent": "{count} mods instalados da coleção ativados"
+  "collection.enabledCurrent": "{count} mods instalados da coleção ativados",
+  "importDiff.title": "Prévia de diferenças da importação",
+  "importDiff.newProfile": "Importar como novo perfil",
+  "importDiff.overwrite": "Sobrescrever atual",
+  "importDiff.summary": "+{added} ativados · -{removed} desativados · ~{moved} movidos · !{missing} ausentes",
+  "importDiff.groupAdded": "Serão ativados",
+  "importDiff.groupRemoved": "Serão desativados",
+  "importDiff.groupMoved": "Mudanças de categoria/ordem",
+  "importDiff.groupMissing": "Ausentes localmente (ignorados)",
+  "importDiff.noChanges": "A lista corresponde exatamente à configuração atual.",
+  "importDiff.appliedNewProfile": "Perfil \"{name}\" criado e lista importada"
 }

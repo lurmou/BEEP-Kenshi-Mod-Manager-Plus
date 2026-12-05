@@ -630,5 +630,15 @@
   "collection.missing": "未安装",
   "collection.subscribe": "前往订阅",
   "collection.appliedNewProfile": "已创建配置方案「{name}」并按合集顺序启用 {count} 个模组",
-  "collection.enabledCurrent": "已在当前方案启用合集中的 {count} 个已安装模组"
+  "collection.enabledCurrent": "已在当前方案启用合集中的 {count} 个已安装模组",
+  "importDiff.title": "导入列表差异预览",
+  "importDiff.newProfile": "新建档案导入",
+  "importDiff.overwrite": "覆盖当前档案",
+  "importDiff.summary": "+{added} 新增启用 · -{removed} 将被禁用 · ~{moved} 分类/排序变更 · !{missing} 本地缺失",
+  "importDiff.groupAdded": "新增启用",
+  "importDiff.groupRemoved": "将被禁用",
+  "importDiff.groupMoved": "分类或排序变更",
+  "importDiff.groupMissing": "本地未安装（将跳过）",
+  "importDiff.noChanges": "导入列表与当前配置完全一致，无差异。",
+  "importDiff.appliedNewProfile": "已新建档案「{name}」并导入列表"
 }

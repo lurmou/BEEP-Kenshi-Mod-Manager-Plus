@@ -963,23 +963,23 @@ exportListBtn.addEventListener('click', async () => {
   setStatus(t('status.exported'), 'success');
 });
 
-importListBtn.addEventListener('click', async () => {
-  const file = await window.api.openFileDialog([{ name: 'Text Files', extensions: ['txt'] }]);
-  if (!file) return;
+const importDiffModal = document.getElementById('import-diff-modal');
+const importDiffBody = document.getElementById('import-diff-body');
+let pendingImportList = null;
 
-  const content = file.content;
-  const lines = content.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-
-  // Detect format: BEEP export (has [Category] headers + |active/inactive) or generic (just filenames)
+function parseImportedModList(content) {
+  const lines = String(content || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
   const hasCategories = lines.some((l) => l.startsWith('['));
   const hasPipes = lines.some((l) => l.includes('|'));
   const isBeepFormat = hasCategories && hasPipes;
 
   if (isBeepFormat) {
-    // Full BEEP import: categories, order, active state
     let currentCat = null;
-    const catMap = {}; // catName -> [{ filename, active }]
-
+    const catMap = {};
+    const flat = [];
     for (const line of lines) {
       const catMatch = line.match(/^\[(.+)\]$/);
       if (catMatch) {
@@ -993,19 +993,92 @@ importListBtn.addEventListener('click', async () => {
       const active = parts.length > 1 ? parts[1].trim() === 'active' : true;
       if (filename.endsWith('.mod')) {
         catMap[currentCat].push({ filename, active });
+        flat.push({ filename, active, catName: currentCat });
       }
     }
+    return { isBeepFormat: true, catMap, filenames: [], flat };
+  }
 
-    // Apply: create missing categories, assign mods
+  const filenames = lines.filter((l) => l.endsWith('.mod'));
+  const flat = filenames.map((filename) => ({ filename, active: null, catName: 'Uncategorized' }));
+  return { isBeepFormat: false, catMap: {}, filenames, flat };
+}
+
+function computeImportedListDiff(parsed) {
+  const localByName = new Map(mods.map((m) => [m.filename, m]));
+  const catNameById = new Map(categories.map((c) => [c.id, c.name]));
+  catNameById.set(UNCATEGORIZED, 'Uncategorized');
+
+  const currentOrderIndex = new Map();
+  const sortedCats = [...categories].sort((a, b) => a.order - b.order);
+  sortedCats.push({ id: UNCATEGORIZED, name: 'Uncategorized' });
+  let pos = 0;
+  for (const cat of sortedCats) {
+    for (const m of getModsForCategory(cat.id)) {
+      if (!currentOrderIndex.has(m.filename)) {
+        currentOrderIndex.set(m.filename, pos++);
+      }
+    }
+  }
+
+  const addedActive = [];
+  const removedActive = [];
+  const moved = [];
+  const missingLocal = [];
+
+  parsed.flat.forEach((item, newIdx) => {
+    const local = localByName.get(item.filename);
+    if (!local) {
+      missingLocal.push(item.filename);
+      return;
+    }
+    if (item.active === true && !local.active) {
+      addedActive.push(item.filename);
+    } else if (item.active === false && local.active) {
+      removedActive.push(item.filename);
+    }
+    const curCatName = catNameById.get(local.category) || 'Uncategorized';
+    const curPos = currentOrderIndex.get(item.filename);
+    if (curCatName !== item.catName || (curPos != null && curPos !== newIdx)) {
+      moved.push({
+        filename: item.filename,
+        fromCat: curCatName,
+        toCat: item.catName,
+        fromPos: curPos != null ? curPos + 1 : null,
+        toPos: newIdx + 1,
+      });
+    }
+  });
+
+  return { addedActive, removedActive, moved, missingLocal };
+}
+
+function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
+  if (asNewProfile) {
+    const profileName = (defaultProfileName || 'Imported List').slice(0, 48).trim();
+    const id = `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    config.profiles[id] = profileSnapshot(profileName, { id });
+    config.activeProfileId = id;
+    loadProfileIntoWorking(config.profiles[id]);
+    undoStack.length = 0;
+  } else {
     pushUndo();
-    for (const [catName, catMods] of Object.entries(catMap)) {
+  }
+
+  if (parsed.isBeepFormat) {
+    for (const [catName, catMods] of Object.entries(parsed.catMap)) {
       let catId;
       if (catName === 'Uncategorized') {
         catId = UNCATEGORIZED;
       } else {
         let cat = categories.find((c) => c.name === catName);
         if (!cat) {
-          cat = { id: generateId(), name: catName, color: '#' + Math.floor(Math.random() * 0xCCCCCC + 0x333333).toString(16), order: categories.length };
+          cat = {
+            id: generateId(),
+            name: catName,
+            color: '#' + Math.floor(Math.random() * 0xCCCCCC + 0x333333).toString(16),
+            order: categories.length,
+          };
           categories.push(cat);
         }
         catId = cat.id;
@@ -1022,23 +1095,19 @@ importListBtn.addEventListener('click', async () => {
         modOrders[catId].push(mod.filename);
       }
     }
-
     syncModCategories();
     persistConfig();
+    updateProfileLabel();
     renderColumns();
-    setStatus(t('status.importedBeep', { count: Object.keys(catMap).length }), 'success');
+    setStatus(
+      asNewProfile
+        ? t('importDiff.appliedNewProfile', { name: defaultProfileName })
+        : t('status.importedBeep', { count: Object.keys(parsed.catMap).length }),
+      'success',
+    );
   } else {
-    // Generic import: just a list of .mod filenames — apply as uncategorized order
-    const filenames = lines.filter((l) => l.endsWith('.mod'));
-    if (filenames.length === 0) {
-      setStatus(t('status.noModFilenames'), 'error');
-      return;
-    }
-
-    // Reorder uncategorized mods to match the import list
-    pushUndo();
     const newOrder = [];
-    for (const fn of filenames) {
+    for (const fn of parsed.filenames) {
       const mod = mods.find((m) => m.filename === fn);
       if (mod) {
         mod.category = UNCATEGORIZED;
@@ -1046,19 +1115,136 @@ importListBtn.addEventListener('click', async () => {
         newOrder.push(fn);
       }
     }
-    // Append any uncategorized mods not in the list
     for (const mod of mods) {
       if (mod.category === UNCATEGORIZED && !newOrder.includes(mod.filename)) {
         newOrder.push(mod.filename);
       }
     }
     modOrders[UNCATEGORIZED] = newOrder;
-
     syncModCategories();
     persistConfig();
+    updateProfileLabel();
     renderColumns();
-    setStatus(t('status.importedGeneric', { count: filenames.length }), 'success');
+    setStatus(
+      asNewProfile
+        ? t('importDiff.appliedNewProfile', { name: defaultProfileName })
+        : t('status.importedGeneric', { count: parsed.filenames.length }),
+      'success',
+    );
   }
+}
+
+function closeImportDiffModal() {
+  pendingImportList = null;
+  importDiffModal?.classList.add('hidden');
+}
+
+function openImportDiffModal(parsed, fileName) {
+  if (!importDiffModal || !importDiffBody) {
+    applyParsedModList(parsed, false, fileName);
+    return;
+  }
+  const diff = computeImportedListDiff(parsed);
+  const baseName = String(fileName || 'Imported List').replace(/\.txt$/i, '').trim() || 'Imported List';
+  pendingImportList = { parsed, baseName };
+
+  importDiffBody.innerHTML = '';
+  const summary = document.createElement('div');
+  summary.className = 'health-row';
+  summary.innerHTML = `<div class="health-row-text"><div class="health-row-label">${baseName}</div><div class="health-row-detail">${t('importDiff.summary', {
+    added: diff.addedActive.length,
+    removed: diff.removedActive.length,
+    moved: diff.moved.length,
+    missing: diff.missingLocal.length,
+  })}</div></div>`;
+  importDiffBody.appendChild(summary);
+
+  const listWrap = document.createElement('div');
+  listWrap.style.maxHeight = '320px';
+  listWrap.style.overflowY = 'auto';
+  listWrap.style.marginTop = '8px';
+
+  const addGroup = (title, items, prefix, color) => {
+    if (!items.length) return;
+    const h = document.createElement('div');
+    h.className = 'health-section-title';
+    h.style.marginTop = '8px';
+    h.textContent = `${title} (${items.length})`;
+    listWrap.appendChild(h);
+    for (const text of items.slice(0, 60)) {
+      const r = document.createElement('div');
+      r.className = 'health-row';
+      const lbl = document.createElement('div');
+      lbl.className = 'health-row-label';
+      lbl.style.color = color;
+      lbl.textContent = `${prefix} ${text}`;
+      r.appendChild(lbl);
+      listWrap.appendChild(r);
+    }
+    if (items.length > 60) {
+      const more = document.createElement('div');
+      more.className = 'health-row health-row-more';
+      more.textContent = `… +${items.length - 60}`;
+      listWrap.appendChild(more);
+    }
+  };
+
+  addGroup(t('importDiff.groupAdded'), diff.addedActive, '+', '#4ade80');
+  addGroup(t('importDiff.groupRemoved'), diff.removedActive, '-', '#f87171');
+  addGroup(
+    t('importDiff.groupMoved'),
+    diff.moved.map((m) => (m.fromCat !== m.toCat
+      ? `${m.filename} (${m.fromCat} → ${m.toCat})`
+      : `${m.filename} (#${m.fromPos} → #${m.toPos})`)),
+    '~',
+    '#60a5fa',
+  );
+  addGroup(t('importDiff.groupMissing'), diff.missingLocal, '!', '#fbbf24');
+
+  if (
+    diff.addedActive.length === 0
+    && diff.removedActive.length === 0
+    && diff.moved.length === 0
+    && diff.missingLocal.length === 0
+  ) {
+    const same = document.createElement('div');
+    same.className = 'health-row health-row-more';
+    same.textContent = t('importDiff.noChanges');
+    listWrap.appendChild(same);
+  }
+
+  importDiffBody.appendChild(listWrap);
+  importDiffModal.classList.remove('hidden');
+}
+
+document.getElementById('import-diff-new-profile-btn')?.addEventListener('click', () => {
+  if (!pendingImportList) return;
+  const { parsed, baseName } = pendingImportList;
+  closeImportDiffModal();
+  applyParsedModList(parsed, true, baseName);
+});
+document.getElementById('import-diff-overwrite-btn')?.addEventListener('click', () => {
+  if (!pendingImportList) return;
+  const { parsed, baseName } = pendingImportList;
+  closeImportDiffModal();
+  applyParsedModList(parsed, false, baseName);
+});
+document.getElementById('import-diff-cancel-btn')?.addEventListener('click', closeImportDiffModal);
+importDiffModal?.addEventListener('click', (e) => {
+  if (e.target === importDiffModal) closeImportDiffModal();
+});
+
+importListBtn.addEventListener('click', async () => {
+  const file = await window.api.openFileDialog([{ name: 'Text Files', extensions: ['txt'] }]);
+  if (!file) return;
+
+  const parsed = parseImportedModList(file.content);
+  if (parsed.flat.length === 0) {
+    setStatus(t('status.noModFilenames'), 'error');
+    return;
+  }
+  const fileName = (file.path || file.name || 'Imported List').split(/[/\\]/).pop();
+  openImportDiffModal(parsed, fileName);
 });
 
 // Build database from current categories (dev tool — Ctrl+Shift+B)
