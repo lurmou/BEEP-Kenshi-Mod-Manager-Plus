@@ -13,7 +13,7 @@ use futures_util::StreamExt;
 use futures_util::future::{Either, select};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,7 +33,70 @@ const CAPABILITY_TRANSLATE_V1: &str = "mod.translate.v1";
 const CAPABILITY_UNITS_V1: &str = "units.translate.v1";
 const UNITS_BATCH_MAX_ITEMS: usize = 25;
 const UNITS_BATCH_MAX_CHARS: usize = 2500;
-const UNITS_CONCURRENCY: usize = 3;
+const UNITS_CONCURRENCY_INIT: usize = 3;
+const UNITS_CONCURRENCY_MAX: usize = 8;
+const SOFT_CEILING_COOLDOWN: Duration = Duration::from_secs(45);
+const MAX_BATCH_RETRIES: u32 = 4;
+
+fn normalize_source_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Two-tier adaptive concurrency controller:
+/// - Scales up by +1 after 2 consecutive clean batches (respecting soft ceiling cooldown).
+/// - On a single 429: steps down by 1 and sets a soft ceiling for 45s.
+/// - On consecutive 429s (bucket exhausted): halves concurrency with backoff.
+struct AdaptiveConcurrency {
+    limit: usize,
+    max_limit: usize,
+    consecutive_ok: usize,
+    consecutive_429: usize,
+    soft_ceiling: Option<(usize, Instant)>,
+}
+
+impl AdaptiveConcurrency {
+    fn new(init: usize, max_limit: usize) -> Self {
+        Self {
+            limit: init.clamp(1, max_limit),
+            max_limit,
+            consecutive_ok: 0,
+            consecutive_429: 0,
+            soft_ceiling: None,
+        }
+    }
+
+    fn on_success(&mut self) {
+        self.consecutive_429 = 0;
+        self.consecutive_ok += 1;
+        if self.consecutive_ok < 2 || self.limit >= self.max_limit {
+            return;
+        }
+        if let Some((ceil, until)) = self.soft_ceiling {
+            if Instant::now() < until && self.limit >= ceil {
+                return;
+            }
+            if Instant::now() >= until {
+                self.soft_ceiling = None;
+            }
+        }
+        self.limit = (self.limit + 1).min(self.max_limit);
+        self.consecutive_ok = 0;
+    }
+
+    fn on_rate_limit(&mut self) -> Duration {
+        self.consecutive_ok = 0;
+        self.consecutive_429 += 1;
+        if self.consecutive_429 == 1 {
+            self.limit = self.limit.saturating_sub(1).max(1);
+            self.soft_ceiling = Some((self.limit, Instant::now() + SOFT_CEILING_COOLDOWN));
+            Duration::from_secs(2)
+        } else {
+            self.limit = (self.limit / 2).max(1);
+            self.soft_ceiling = Some((self.limit, Instant::now() + SOFT_CEILING_COOLDOWN));
+            Duration::from_secs((self.consecutive_429 as u64).min(4) * 3)
+        }
+    }
+}
 
 struct CancelHandle {
     flag: Arc<AtomicBool>,
@@ -650,10 +713,20 @@ struct StreamProgressState {
     done: usize,
     reused: usize,
     mt_new: usize,
+    dedup_saved: usize,
+    current_limit: usize,
     active_mods: Vec<String>,
     last_sample: Option<(String, String)>,
-    translated_pairs: Vec<(KenshiStringEntry, String)>,
+    translated_by_norm: HashMap<String, String>,
     first_error: Option<String>,
+}
+
+#[derive(Clone)]
+struct WorkBatch {
+    mod_id: String,
+    mod_name: String,
+    entries: Vec<KenshiStringEntry>,
+    retries: u32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -682,7 +755,7 @@ async fn run_units_stream_sync(
                 "state": state,
                 "done": done,
                 "total": total,
-                "concurrency": UNITS_CONCURRENCY,
+                "concurrency": UNITS_CONCURRENCY_INIT,
                 "elapsedSecs": started.elapsed().as_secs(),
                 "message": message,
                 "patchFilename": PATCH_FILENAME,
@@ -739,22 +812,38 @@ async fn run_units_stream_sync(
         return;
     }
 
-    // Group missing entries by mod in load order, then split into smart batches
-    // (<= 25 units and <= 2500 chars each).
+    // Cross-mod source deduplication: translate each unique normalized source
+    // string once, then fan translations back out to every matching mod entry.
+    let all_missing = analysis.missing;
     let mut mod_order: Vec<(String, String)> = Vec::new();
     let mut by_mod: HashMap<String, Vec<KenshiStringEntry>> = HashMap::new();
-    for entry in analysis.missing {
+    let mut seen_norm: HashSet<String> = HashSet::new();
+    for entry in &all_missing {
+        let norm = normalize_source_text(&entry.text);
+        if !seen_norm.insert(norm) {
+            continue;
+        }
         if !by_mod.contains_key(&entry.mod_id) {
             mod_order.push((entry.mod_id.clone(), entry.mod_name.clone()));
         }
-        by_mod.entry(entry.mod_id.clone()).or_default().push(entry);
+        by_mod
+            .entry(entry.mod_id.clone())
+            .or_default()
+            .push(entry.clone());
     }
+    let unique_total = seen_norm.len();
+    let dedup_saved = total.saturating_sub(unique_total);
 
-    let mut work_batches: Vec<(String, String, Vec<KenshiStringEntry>)> = Vec::new();
+    let mut queue: VecDeque<WorkBatch> = VecDeque::new();
     for (mod_id, mod_name) in mod_order {
         if let Some(entries) = by_mod.remove(&mod_id) {
             for chunk in chunk_entries_smart(entries) {
-                work_batches.push((mod_id.clone(), mod_name.clone(), chunk));
+                queue.push_back(WorkBatch {
+                    mod_id: mod_id.clone(),
+                    mod_name: mod_name.clone(),
+                    entries: chunk,
+                    retries: 0,
+                });
             }
         }
     }
@@ -763,12 +852,17 @@ async fn run_units_stream_sync(
         Ok(c) => c,
         Err(e) => {
             finish_local_job(&job_id);
-            emit_simple("failed", 0, total, e.clone(), None, Some(e));
+            emit_simple("failed", 0, unique_total, e.clone(), None, Some(e));
             return;
         }
     };
 
-    let shared = Arc::new(Mutex::new(StreamProgressState::default()));
+    let shared = Arc::new(Mutex::new(StreamProgressState {
+        dedup_saved,
+        current_limit: UNITS_CONCURRENCY_INIT,
+        ..Default::default()
+    }));
+
     let emit_rich = |st_guard: &StreamProgressState, state: &str| {
         let elapsed = started.elapsed().as_secs_f64();
         let speed = if elapsed >= 1.0 && st_guard.done > 0 {
@@ -776,13 +870,13 @@ async fn run_units_stream_sync(
         } else {
             0.0
         };
-        let eta_secs = if speed > 0.05 && total > st_guard.done {
-            Some(((total - st_guard.done) as f64 / speed).round() as u64)
+        let eta_secs = if speed > 0.05 && unique_total > st_guard.done {
+            Some(((unique_total - st_guard.done) as f64 / speed).round() as u64)
         } else {
             None
         };
         let pct = (st_guard.done * 100)
-            .checked_div(total)
+            .checked_div(unique_total)
             .unwrap_or(0)
             .min(100);
         let active_unique: Vec<String> = {
@@ -804,8 +898,10 @@ async fn run_units_stream_sync(
                 "jobId": job_id,
                 "state": state,
                 "done": st_guard.done,
-                "total": total,
-                "concurrency": active_unique.len().max(1),
+                "total": unique_total,
+                "concurrency": st_guard.active_mods.len().max(1),
+                "concurrencyLimit": st_guard.current_limit,
+                "dedupSaved": st_guard.dedup_saved,
                 "activeMods": active_unique,
                 "elapsedSecs": elapsed as u64,
                 "speed": (speed * 10.0).round() / 10.0,
@@ -815,7 +911,7 @@ async fn run_units_stream_sync(
                     "mtNew": st_guard.mt_new,
                 },
                 "sample": sample,
-                "message": format!("正在翻译 · {} / {} ({}%)", st_guard.done, total, pct),
+                "message": format!("正在翻译 · {} / {} ({}%)", st_guard.done, unique_total, pct),
                 "patchFilename": PATCH_FILENAME,
                 "patchPath": Value::Null,
                 "error": Value::Null,
@@ -823,173 +919,241 @@ async fn run_units_stream_sync(
         );
     };
 
-    let batches_stream = futures_util::stream::iter(work_batches).map(|(mod_id, mod_name, chunk)| {
-        let client = client.clone();
-        let ep = ep.clone();
-        let cancel = cancel.clone();
-        let cancel_notify = cancel_notify.clone();
-        let shared = shared.clone();
-        let emit_rich_ref = &emit_rich;
+    // Two-tier adaptive concurrency event loop.
+    enum BatchOutcome {
+        Ok,
+        RateLimited(WorkBatch),
+        Fatal(String),
+        Cancelled,
+    }
 
-        async move {
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            if let Ok(st_guard) = shared.lock() {
-                if st_guard.first_error.is_some() {
-                    return;
-                }
-            }
+    let mut aimd = AdaptiveConcurrency::new(UNITS_CONCURRENCY_INIT, UNITS_CONCURRENCY_MAX);
+    let mut in_flight: futures_util::stream::FuturesUnordered<_> =
+        futures_util::stream::FuturesUnordered::new();
+
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if shared.lock().ok().and_then(|g| g.first_error.clone()).is_some() {
+            break;
+        }
+
+        while in_flight.len() < aimd.limit {
+            let Some(batch) = queue.pop_front() else {
+                break;
+            };
+            let client = client.clone();
+            let ep = ep.clone();
+            let cancel = cancel.clone();
+            let cancel_notify = cancel_notify.clone();
+            let shared = shared.clone();
 
             if let Ok(mut st_guard) = shared.lock() {
-                st_guard.active_mods.push(mod_name.clone());
-                emit_rich_ref(&st_guard, "running");
+                st_guard.current_limit = aimd.limit;
+                st_guard.active_mods.push(batch.mod_name.clone());
+                emit_rich(&st_guard, "running");
             }
 
-            let units_payload: Vec<Value> = chunk
-                .iter()
-                .map(|e| {
-                    json!({
-                        "key": e.unit_key(),
-                        "source": e.text,
-                        "existingTarget": Value::Null,
+            in_flight.push(async move {
+                if cancel.load(Ordering::Relaxed) {
+                    return BatchOutcome::Cancelled;
+                }
+                let units_payload: Vec<Value> = batch
+                    .entries
+                    .iter()
+                    .map(|e| {
+                        json!({
+                            "key": e.unit_key(),
+                            "source": e.text,
+                            "existingTarget": Value::Null,
+                        })
                     })
-                })
-                .collect();
+                    .collect();
 
-            let mut req = client
-                .post(format!("{}/api/v1/units/translate", ep.base_url))
-                .json(&json!({
-                    "game": "kenshi",
-                    "modKey": mod_id,
-                    "modName": mod_name,
-                    "targetLang": "zh-CN",
-                    "units": units_payload,
-                    "options": { "useMt": use_mt },
-                }));
-            if !ep.token.is_empty() {
-                req = req.header("Authorization", format!("Bearer {}", ep.token));
-            }
-
-            let send_res = match select(
-                std::pin::pin!(cancel_notify.notified()),
-                std::pin::pin!(req.send()),
-            )
-            .await
-            {
-                Either::Left(_) => None,
-                Either::Right((res, _)) => Some(res),
-            };
-
-            let remove_active = |st_guard: &mut StreamProgressState| {
-                if let Some(pos) = st_guard.active_mods.iter().position(|m| m == &mod_name) {
-                    st_guard.active_mods.remove(pos);
+                let mut req = client
+                    .post(format!("{}/api/v1/units/translate", ep.base_url))
+                    .json(&json!({
+                        "game": "kenshi",
+                        "modKey": batch.mod_id,
+                        "modName": batch.mod_name,
+                        "targetLang": "zh-CN",
+                        "units": units_payload,
+                        "options": { "useMt": use_mt },
+                    }));
+                if !ep.token.is_empty() {
+                    req = req.header("Authorization", format!("Bearer {}", ep.token));
                 }
-            };
 
-            let Some(resp_result) = send_res else {
-                if let Ok(mut st_guard) = shared.lock() {
-                    remove_active(&mut st_guard);
-                }
-                return;
-            };
+                let send_res = match select(
+                    std::pin::pin!(cancel_notify.notified()),
+                    std::pin::pin!(req.send()),
+                )
+                .await
+                {
+                    Either::Left(_) => None,
+                    Either::Right((res, _)) => Some(res),
+                };
 
-            let resp = match resp_result {
-                Ok(r) => r,
-                Err(e) => {
+                let remove_active = |st_guard: &mut StreamProgressState, name: &str| {
+                    if let Some(pos) = st_guard.active_mods.iter().position(|m| m == name) {
+                        st_guard.active_mods.remove(pos);
+                    }
+                };
+
+                let Some(resp_result) = send_res else {
                     if let Ok(mut st_guard) = shared.lock() {
-                        remove_active(&mut st_guard);
-                        if st_guard.first_error.is_none() {
-                            st_guard.first_error = Some(format!("请求 Unilang 条目翻译接口失败：{e}"));
+                        remove_active(&mut st_guard, &batch.mod_name);
+                    }
+                    return BatchOutcome::Cancelled;
+                };
+
+                let resp = match resp_result {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if let Ok(mut st_guard) = shared.lock() {
+                            remove_active(&mut st_guard, &batch.mod_name);
+                        }
+                        return BatchOutcome::Fatal(format!("请求 Unilang 条目翻译接口失败：{e}"));
+                    }
+                };
+
+                let status = resp.status();
+                let body: Value = match select(
+                    std::pin::pin!(cancel_notify.notified()),
+                    std::pin::pin!(resp.json::<Value>()),
+                )
+                .await
+                {
+                    Either::Left(_) => {
+                        if let Ok(mut st_guard) = shared.lock() {
+                            remove_active(&mut st_guard, &batch.mod_name);
+                        }
+                        return BatchOutcome::Cancelled;
+                    }
+                    Either::Right((b, _)) => b.unwrap_or_else(|_| json!({})),
+                };
+
+                if status.as_u16() == 429 {
+                    if let Ok(mut st_guard) = shared.lock() {
+                        remove_active(&mut st_guard, &batch.mod_name);
+                    }
+                    return BatchOutcome::RateLimited(batch);
+                }
+
+                if !status.is_success() {
+                    if let Ok(mut st_guard) = shared.lock() {
+                        remove_active(&mut st_guard, &batch.mod_name);
+                    }
+                    let err = body
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("条目翻译失败")
+                        .to_string();
+                    return BatchOutcome::Fatal(err);
+                }
+
+                let mut by_key: HashMap<String, (String, String)> = HashMap::new();
+                if let Some(arr) = body.get("units").and_then(|v| v.as_array()) {
+                    for u in arr {
+                        if let (Some(k), Some(t)) = (
+                            u.get("key").and_then(|v| v.as_str()),
+                            u.get("target").and_then(|v| v.as_str()),
+                        ) {
+                            if !t.is_empty() {
+                                let origin = u
+                                    .get("origin")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("mt")
+                                    .to_string();
+                                by_key.insert(k.to_string(), (t.to_string(), origin));
+                            }
                         }
                     }
-                    return;
                 }
-            };
 
-            let status = resp.status();
-            let body: Value = match select(
-                std::pin::pin!(cancel_notify.notified()),
-                std::pin::pin!(resp.json::<Value>()),
-            )
-            .await
-            {
-                Either::Left(_) => {
-                    if let Ok(mut st_guard) = shared.lock() {
-                        remove_active(&mut st_guard);
-                    }
-                    return;
-                }
-                Either::Right((b, _)) => b.unwrap_or_else(|_| json!({})),
-            };
-
-            if !status.is_success() {
-                let err = body
-                    .get("error")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("条目翻译失败")
-                    .to_string();
                 if let Ok(mut st_guard) = shared.lock() {
-                    remove_active(&mut st_guard);
+                    remove_active(&mut st_guard, &batch.mod_name);
+                    for entry in batch.entries {
+                        let k = entry.unit_key();
+                        if let Some((zh, origin)) = by_key.get(&k) {
+                            if origin == "mt" || origin == "llm" {
+                                st_guard.mt_new += 1;
+                            } else {
+                                st_guard.reused += 1;
+                            }
+                            if entry.text.chars().count() <= 40 && zh.chars().count() <= 40 {
+                                st_guard.last_sample = Some((entry.text.clone(), zh.clone()));
+                            }
+                            let norm = normalize_source_text(&entry.text);
+                            st_guard.translated_by_norm.insert(norm, zh.clone());
+                        }
+                        st_guard.done += 1;
+                    }
+                }
+                BatchOutcome::Ok
+            });
+        }
+
+        if in_flight.is_empty() {
+            break;
+        }
+
+        let outcome = match select(
+            std::pin::pin!(cancel_notify.notified()),
+            std::pin::pin!(in_flight.next()),
+        )
+        .await
+        {
+            Either::Left(_) => break,
+            Either::Right((Some(o), _)) => o,
+            Either::Right((None, _)) => break,
+        };
+
+        match outcome {
+            BatchOutcome::Ok => {
+                aimd.on_success();
+                if let Ok(mut st_guard) = shared.lock() {
+                    st_guard.current_limit = aimd.limit;
+                    emit_rich(&st_guard, "running");
+                }
+            }
+            BatchOutcome::RateLimited(mut batch) => {
+                let backoff = aimd.on_rate_limit();
+                if batch.retries < MAX_BATCH_RETRIES {
+                    batch.retries += 1;
+                    queue.push_front(batch);
+                } else if let Ok(mut st_guard) = shared.lock() {
+                    st_guard.first_error = Some("触发限流重试上限，请稍后再试".into());
+                }
+                if let Ok(mut st_guard) = shared.lock() {
+                    st_guard.current_limit = aimd.limit;
+                    emit_rich(&st_guard, "running");
+                }
+                let _ = select(
+                    std::pin::pin!(cancel_notify.notified()),
+                    std::pin::pin!(tokio::time::sleep(backoff)),
+                )
+                .await;
+            }
+            BatchOutcome::Fatal(err) => {
+                if let Ok(mut st_guard) = shared.lock() {
                     if st_guard.first_error.is_none() {
                         st_guard.first_error = Some(err);
                     }
                 }
-                return;
+                break;
             }
-
-            let mut by_key: HashMap<String, (String, String)> = HashMap::new();
-            if let Some(arr) = body.get("units").and_then(|v| v.as_array()) {
-                for u in arr {
-                    if let (Some(k), Some(t)) = (
-                        u.get("key").and_then(|v| v.as_str()),
-                        u.get("target").and_then(|v| v.as_str()),
-                    ) {
-                        if !t.is_empty() {
-                            let origin = u
-                                .get("origin")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("mt")
-                                .to_string();
-                            by_key.insert(k.to_string(), (t.to_string(), origin));
-                        }
-                    }
-                }
-            }
-
-            if let Ok(mut st_guard) = shared.lock() {
-                remove_active(&mut st_guard);
-                for entry in chunk {
-                    let k = entry.unit_key();
-                    if let Some((zh, origin)) = by_key.get(&k) {
-                        if origin == "mt" || origin == "llm" {
-                            st_guard.mt_new += 1;
-                        } else {
-                            st_guard.reused += 1;
-                        }
-                        if entry.text.chars().count() <= 40 && zh.chars().count() <= 40 {
-                            st_guard.last_sample = Some((entry.text.clone(), zh.clone()));
-                        }
-                        st_guard.translated_pairs.push((entry, zh.clone()));
-                    }
-                    st_guard.done += 1;
-                }
-                emit_rich_ref(&st_guard, "running");
-            }
+            BatchOutcome::Cancelled => break,
         }
-    });
+    }
 
-    batches_stream
-        .buffer_unordered(UNITS_CONCURRENCY)
-        .collect::<Vec<()>>()
-        .await;
-
-    let (done, first_error, translated_pairs) = {
+    let (done, first_error, translated_by_norm) = {
         let mut st_guard = shared.lock().unwrap();
         (
             st_guard.done,
             st_guard.first_error.take(),
-            std::mem::take(&mut st_guard.translated_pairs),
+            std::mem::take(&mut st_guard.translated_by_norm),
         )
     };
 
@@ -998,8 +1162,8 @@ async fn run_units_stream_sync(
         emit_simple(
             "cancelled",
             done,
-            total,
-            format!("已取消（已完成 {done}/{total} 条，均已保存至 Unilang 主库，下次可无缝续翻）"),
+            unique_total,
+            format!("已取消（已完成 {done}/{unique_total} 条，均已保存至 Unilang 主库，下次可无缝续翻）"),
             None,
             None,
         );
@@ -1008,8 +1172,17 @@ async fn run_units_stream_sync(
 
     if let Some(err) = first_error {
         finish_local_job(&job_id);
-        emit_simple("failed", done, total, err.clone(), None, Some(err));
+        emit_simple("failed", done, unique_total, err.clone(), None, Some(err));
         return;
+    }
+
+    // Fan unique translations back out to all matching mod entries.
+    let mut translated_pairs: Vec<(KenshiStringEntry, String)> = Vec::with_capacity(all_missing.len());
+    for entry in all_missing {
+        let norm = normalize_source_text(&entry.text);
+        if let Some(zh) = translated_by_norm.get(&norm) {
+            translated_pairs.push((entry, zh.clone()));
+        }
     }
 
     let mut deps_seen = HashSet::new();
@@ -1208,5 +1381,28 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adaptive_concurrency_ramps_up_steps_down_by_one_then_halves_on_burst_429() {
+        let mut aimd = AdaptiveConcurrency::new(3, 8);
+        assert_eq!(aimd.limit, 3);
+        aimd.on_success();
+        assert_eq!(aimd.limit, 3);
+        aimd.on_success();
+        assert_eq!(aimd.limit, 4);
+        aimd.on_success();
+        aimd.on_success();
+        assert_eq!(aimd.limit, 5);
+
+        // Single 429 steps down by 1 (5 -> 4) and sets soft ceiling.
+        let b1 = aimd.on_rate_limit();
+        assert_eq!(aimd.limit, 4);
+        assert_eq!(b1, Duration::from_secs(2));
+
+        // Consecutive 429 halves (4 -> 2) with longer backoff.
+        let b2 = aimd.on_rate_limit();
+        assert_eq!(aimd.limit, 2);
+        assert!(b2 > b1);
     }
 }

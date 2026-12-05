@@ -3844,7 +3844,11 @@ function appendTranslateSection() {
       : 0;
 
     const headParts = [translateJob.message || `${pct}%`];
-    if (translateJob.concurrency > 1) headParts.push(`${translateJob.concurrency} 路并发`);
+    if (translateJob.concurrencyLimit > 1) {
+      headParts.push(`并发 ${translateJob.concurrency || 1}/${translateJob.concurrencyLimit}`);
+    } else if (translateJob.concurrency > 1) {
+      headParts.push(`${translateJob.concurrency} 路并发`);
+    }
     if (translateJob.speed > 0) headParts.push(`${translateJob.speed} 条/秒`);
     if (translateJob.etaSecs != null) {
       const m = Math.floor(translateJob.etaSecs / 60);
@@ -3871,9 +3875,10 @@ function appendTranslateSection() {
     }
     if (translateJob.stats) {
       const { reused = 0, mtNew = 0 } = translateJob.stats;
-      if (reused > 0 || mtNew > 0) {
-        metaLines.push(`主库/TM 复用 ${reused} 条 · 引擎新译 ${mtNew} 条`);
-      }
+      const parts = [];
+      if (reused > 0 || mtNew > 0) parts.push(`主库/TM 复用 ${reused} 条 · 引擎新译 ${mtNew} 条`);
+      if (translateJob.dedupSaved > 0) parts.push(`跨 Mod 去重省下 ${translateJob.dedupSaved} 条`);
+      if (parts.length > 0) metaLines.push(parts.join(' · '));
     }
     if (translateJob.sample?.source && translateJob.sample?.target) {
       metaLines.push(`最新译文：${translateJob.sample.source} → ${translateJob.sample.target}`);
