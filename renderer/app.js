@@ -5015,6 +5015,27 @@ function updateProfileLabel() {
 }
 
 let openProfileActionId = null;
+let editingProfileId = null;
+
+async function commitInlineProfileRename(targetId, rawName) {
+  const profile = config.profiles?.[targetId];
+  editingProfileId = null;
+  openProfileActionId = null;
+  if (!profile) {
+    renderProfileMenu();
+    return;
+  }
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed || trimmed === profile.name) {
+    renderProfileMenu();
+    return;
+  }
+  profile.name = trimmed;
+  await persistConfig();
+  updateProfileLabel();
+  renderProfileMenu();
+  setStatus(t('status.profileRenamed', { name: trimmed }), 'success');
+}
 
 function renderProfileMenu() {
   const list = document.getElementById('profile-list');
@@ -5023,15 +5044,75 @@ function renderProfileMenu() {
   const entries = Object.values(config.profiles)
     .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   const canDelete = entries.length > 1;
+  const renameLabel = t('profiles.rename').replace(/[…\.]+$/g, '');
+  const deleteLabel = t('profiles.delete');
   for (const profile of entries) {
     const wrap = document.createElement('div');
     wrap.className = 'profile-row-wrap';
 
     const row = document.createElement('div');
     row.className = 'profile-row';
+    const active = profile.id === config.activeProfileId;
+
+    if (editingProfileId === profile.id) {
+      const editBox = document.createElement('div');
+      editBox.className = 'profile-inline-edit';
+      editBox.addEventListener('click', (e) => e.stopPropagation());
+
+      const check = document.createElement('span');
+      check.className = 'profile-check';
+      check.textContent = active ? '\u2713' : '';
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'profile-rename-input';
+      input.value = profile.name;
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitInlineProfileRename(profile.id, input.value);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          editingProfileId = null;
+          renderProfileMenu();
+        }
+      });
+
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'profile-inline-btn ok';
+      okBtn.textContent = '\u2713';
+      okBtn.title = renameLabel;
+      okBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        commitInlineProfileRename(profile.id, input.value);
+      });
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'profile-inline-btn';
+      cancelBtn.textContent = '\u2715';
+      cancelBtn.title = t('modal.cancel');
+      cancelBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        editingProfileId = null;
+        renderProfileMenu();
+      });
+
+      editBox.append(check, input, okBtn, cancelBtn);
+      row.appendChild(editBox);
+      wrap.appendChild(row);
+      list.appendChild(wrap);
+
+      requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+      });
+      continue;
+    }
 
     const item = document.createElement('button');
-    const active = profile.id === config.activeProfileId;
     item.className = 'dropdown-item profile-item' + (active ? ' active' : '');
     item.setAttribute('role', 'menuitemradio');
     item.setAttribute('aria-checked', active ? 'true' : 'false');
@@ -5044,6 +5125,7 @@ function renderProfileMenu() {
     item.append(check, name);
     item.addEventListener('click', () => {
       openProfileActionId = null;
+      editingProfileId = null;
       switchProfile(profile.id);
     });
 
@@ -5051,9 +5133,10 @@ function renderProfileMenu() {
     moreBtn.type = 'button';
     moreBtn.className = 'profile-more-btn' + (openProfileActionId === profile.id ? ' open' : '');
     moreBtn.textContent = '⋯';
-    moreBtn.title = `${t('profiles.rename')} / ${t('profiles.delete')}`;
+    moreBtn.title = `${renameLabel} / ${deleteLabel}`;
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      editingProfileId = null;
       openProfileActionId = openProfileActionId === profile.id ? null : profile.id;
       renderProfileMenu();
     });
@@ -5067,18 +5150,19 @@ function renderProfileMenu() {
       const ren = document.createElement('button');
       ren.type = 'button';
       ren.className = 'profile-row-action';
-      ren.textContent = t('profiles.rename');
+      ren.textContent = renameLabel;
       ren.addEventListener('click', (e) => {
         e.stopPropagation();
         openProfileActionId = null;
-        renameProfileById(profile.id);
+        editingProfileId = profile.id;
+        renderProfileMenu();
       });
       actionsBar.appendChild(ren);
 
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'profile-row-action danger';
-      del.textContent = t('profiles.delete');
+      del.textContent = deleteLabel;
       if (!canDelete) {
         del.disabled = true;
         del.title = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh')
@@ -5088,6 +5172,7 @@ function renderProfileMenu() {
         del.addEventListener('click', (e) => {
           e.stopPropagation();
           openProfileActionId = null;
+          editingProfileId = null;
           deleteProfileById(profile.id);
         });
       }

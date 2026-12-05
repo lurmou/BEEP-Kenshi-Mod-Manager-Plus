@@ -4133,6 +4133,52 @@ body.kenshi-theme .mod-note-badge {
   cursor: not-allowed;
 }
 
+.profile-inline-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  padding: 4px 6px 4px 10px;
+}
+
+.profile-rename-input {
+  flex: 1;
+  min-width: 0;
+  background: #141720;
+  color: #eef3fb;
+  border: 1px solid #5b8af5;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 12px;
+  outline: none;
+}
+
+.profile-inline-btn {
+  background: #232838;
+  border: 1px solid #353d54;
+  color: #cdd6e6;
+  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.profile-inline-btn.ok:hover {
+  border-color: #5b8af5;
+  background: #2d4270;
+  color: #fff;
+}
+
+.profile-inline-btn:hover {
+  border-color: #6b7694;
+  color: #fff;
+}
+
 /* Clickable dependency links + detail back bar + jump highlight */
 .dep-link {
   color: #7ab3ff;
