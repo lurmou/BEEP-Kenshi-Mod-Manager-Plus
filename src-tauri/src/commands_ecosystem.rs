@@ -10,6 +10,7 @@ use crate::kenshi_patch::{
     is_kenshi_running, patch_path, write_kenshi_patch_mod,
 };
 use futures_util::StreamExt;
+use futures_util::future::{Either, select};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -17,8 +18,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{Emitter, command};
+use tokio::sync::Notify;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -29,11 +31,18 @@ const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 const CAPABILITY_TRANSLATE_V1: &str = "mod.translate.v1";
 const CAPABILITY_UNITS_V1: &str = "units.translate.v1";
-const UNITS_BATCH_SIZE: usize = 40;
+const UNITS_BATCH_MAX_ITEMS: usize = 25;
+const UNITS_BATCH_MAX_CHARS: usize = 2500;
+const UNITS_CONCURRENCY: usize = 3;
+
+struct CancelHandle {
+    flag: Arc<AtomicBool>,
+    notify: Arc<Notify>,
+}
 
 struct LocalStreamJobs {
     next_id: AtomicU64,
-    active: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,
+    active: Mutex<HashMap<String, (String, CancelHandle)>>,
 }
 
 fn local_jobs() -> &'static LocalStreamJobs {
@@ -42,6 +51,27 @@ fn local_jobs() -> &'static LocalStreamJobs {
         next_id: AtomicU64::new(1),
         active: Mutex::new(HashMap::new()),
     })
+}
+
+fn chunk_entries_smart(entries: Vec<KenshiStringEntry>) -> Vec<Vec<KenshiStringEntry>> {
+    let mut batches = Vec::new();
+    let mut cur = Vec::new();
+    let mut cur_chars = 0usize;
+    for entry in entries {
+        let chars = entry.text.chars().count();
+        if !cur.is_empty()
+            && (cur.len() >= UNITS_BATCH_MAX_ITEMS || cur_chars + chars > UNITS_BATCH_MAX_CHARS)
+        {
+            batches.push(std::mem::take(&mut cur));
+            cur_chars = 0;
+        }
+        cur_chars += chars;
+        cur.push(entry);
+    }
+    if !cur.is_empty() {
+        batches.push(cur);
+    }
+    batches
 }
 
 fn supports_units_v1(card: &AppCard) -> bool {
@@ -492,19 +522,34 @@ pub async fn eco_translate_sync(
         }
 
         let dedup_key = format!("kenshi::{}", game_path.trim().to_ascii_lowercase());
-        let (job_id, cancel_flag, deduplicated) = {
+        let (job_id, cancel_flag, cancel_notify, deduplicated) = {
             let mut active = match local_jobs().active.lock() {
                 Ok(g) => g,
                 Err(_) => return json!({ "ok": false, "error": "任务锁损坏" }),
             };
             if let Some((existing_id, _)) = active.iter().find(|(_, (k, _))| k == &dedup_key) {
-                (existing_id.clone(), Arc::new(AtomicBool::new(false)), true)
+                (
+                    existing_id.clone(),
+                    Arc::new(AtomicBool::new(false)),
+                    Arc::new(Notify::new()),
+                    true,
+                )
             } else {
                 let seq = local_jobs().next_id.fetch_add(1, Ordering::Relaxed);
                 let id = format!("units-stream-{seq}");
-                let cancel = Arc::new(AtomicBool::new(false));
-                active.insert(id.clone(), (dedup_key, cancel.clone()));
-                (id, cancel, false)
+                let flag = Arc::new(AtomicBool::new(false));
+                let notify = Arc::new(Notify::new());
+                active.insert(
+                    id.clone(),
+                    (
+                        dedup_key,
+                        CancelHandle {
+                            flag: flag.clone(),
+                            notify: notify.clone(),
+                        },
+                    ),
+                );
+                (id, flag, notify, false)
             }
         };
 
@@ -530,6 +575,7 @@ pub async fn eco_translate_sync(
                 excludes,
                 use_mt_flag,
                 cancel_flag,
+                cancel_notify,
             )
             .await;
         });
@@ -599,6 +645,17 @@ pub async fn eco_translate_sync(
     })
 }
 
+#[derive(Default)]
+struct StreamProgressState {
+    done: usize,
+    reused: usize,
+    mt_new: usize,
+    active_mods: Vec<String>,
+    last_sample: Option<(String, String)>,
+    translated_pairs: Vec<(KenshiStringEntry, String)>,
+    first_error: Option<String>,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_units_stream_sync(
     app: tauri::AppHandle,
@@ -609,14 +666,15 @@ async fn run_units_stream_sync(
     excludes: Vec<String>,
     use_mt: bool,
     cancel: Arc<AtomicBool>,
+    cancel_notify: Arc<Notify>,
 ) {
-    let emit_progress = |state: &str,
-                         done: usize,
-                         total: usize,
-                         current_mod: Option<&str>,
-                         message: String,
-                         patch: Option<String>,
-                         error: Option<String>| {
+    let started = Instant::now();
+    let emit_simple = |state: &str,
+                       done: usize,
+                       total: usize,
+                       message: String,
+                       patch: Option<String>,
+                       error: Option<String>| {
         let _ = app.emit(
             "translate-progress",
             &json!({
@@ -624,7 +682,8 @@ async fn run_units_stream_sync(
                 "state": state,
                 "done": done,
                 "total": total,
-                "currentMod": current_mod,
+                "concurrency": UNITS_CONCURRENCY,
+                "elapsedSecs": started.elapsed().as_secs(),
                 "message": message,
                 "patchFilename": PATCH_FILENAME,
                 "patchPath": patch,
@@ -633,7 +692,7 @@ async fn run_units_stream_sync(
         );
     };
 
-    emit_progress("running", 0, 0, None, "正在本地解析启用模组...".into(), None, None);
+    emit_simple("running", 0, 0, "正在本地解析启用模组...".into(), None, None);
 
     let analysis = match tokio::task::spawn_blocking(move || analyze_load_order(&inputs, &excludes))
         .await
@@ -641,11 +700,10 @@ async fn run_units_stream_sync(
         Ok(a) => a,
         Err(e) => {
             finish_local_job(&job_id);
-            emit_progress(
+            emit_simple(
                 "failed",
                 0,
                 0,
-                None,
                 format!("解析模组失败：{e}"),
                 None,
                 Some(e.to_string()),
@@ -659,11 +717,10 @@ async fn run_units_stream_sync(
         let out_path = patch_path(Path::new(&game_path));
         if let Err(err) = write_kenshi_patch_mod(&out_path, &[], &[]) {
             finish_local_job(&job_id);
-            emit_progress(
+            emit_simple(
                 "failed",
                 0,
                 0,
-                None,
                 format!("写出空补丁失败：{err}"),
                 None,
                 Some(err),
@@ -671,11 +728,10 @@ async fn run_units_stream_sync(
             return;
         }
         finish_local_job(&job_id);
-        emit_progress(
+        emit_simple(
             "succeeded",
             0,
             0,
-            None,
             "所有启用模组均已汉化，无需额外翻译".into(),
             Some(out_path.to_string_lossy().into_owned()),
             None,
@@ -683,7 +739,8 @@ async fn run_units_stream_sync(
         return;
     }
 
-    // Group missing entries by mod while preserving load order.
+    // Group missing entries by mod in load order, then split into smart batches
+    // (<= 25 units and <= 2500 chars each).
     let mut mod_order: Vec<(String, String)> = Vec::new();
     let mut by_mod: HashMap<String, Vec<KenshiStringEntry>> = HashMap::new();
     for entry in analysis.missing {
@@ -693,46 +750,101 @@ async fn run_units_stream_sync(
         by_mod.entry(entry.mod_id.clone()).or_default().push(entry);
     }
 
+    let mut work_batches: Vec<(String, String, Vec<KenshiStringEntry>)> = Vec::new();
+    for (mod_id, mod_name) in mod_order {
+        if let Some(entries) = by_mod.remove(&mod_id) {
+            for chunk in chunk_entries_smart(entries) {
+                work_batches.push((mod_id.clone(), mod_name.clone(), chunk));
+            }
+        }
+    }
+
     let client = match local_client(120) {
         Ok(c) => c,
         Err(e) => {
             finish_local_job(&job_id);
-            emit_progress("failed", 0, total, None, e.clone(), None, Some(e));
+            emit_simple("failed", 0, total, e.clone(), None, Some(e));
             return;
         }
     };
 
-    let mut translated_pairs: Vec<(KenshiStringEntry, String)> = Vec::with_capacity(total);
-    let mut done = 0usize;
-
-    for (mod_id, mod_name) in mod_order {
-        let Some(entries) = by_mod.remove(&mod_id) else {
-            continue;
+    let shared = Arc::new(Mutex::new(StreamProgressState::default()));
+    let emit_rich = |st_guard: &StreamProgressState, state: &str| {
+        let elapsed = started.elapsed().as_secs_f64();
+        let speed = if elapsed >= 1.0 && st_guard.done > 0 {
+            (st_guard.done as f64) / elapsed
+        } else {
+            0.0
         };
-        for chunk in entries.chunks(UNITS_BATCH_SIZE) {
+        let eta_secs = if speed > 0.05 && total > st_guard.done {
+            Some(((total - st_guard.done) as f64 / speed).round() as u64)
+        } else {
+            None
+        };
+        let pct = (st_guard.done * 100)
+            .checked_div(total)
+            .unwrap_or(0)
+            .min(100);
+        let active_unique: Vec<String> = {
+            let mut seen = HashSet::new();
+            st_guard
+                .active_mods
+                .iter()
+                .filter(|m| seen.insert((*m).clone()))
+                .cloned()
+                .collect()
+        };
+        let sample = st_guard
+            .last_sample
+            .as_ref()
+            .map(|(s, t)| json!({ "source": s, "target": t }));
+        let _ = app.emit(
+            "translate-progress",
+            &json!({
+                "jobId": job_id,
+                "state": state,
+                "done": st_guard.done,
+                "total": total,
+                "concurrency": active_unique.len().max(1),
+                "activeMods": active_unique,
+                "elapsedSecs": elapsed as u64,
+                "speed": (speed * 10.0).round() / 10.0,
+                "etaSecs": eta_secs,
+                "stats": {
+                    "reused": st_guard.reused,
+                    "mtNew": st_guard.mt_new,
+                },
+                "sample": sample,
+                "message": format!("正在翻译 · {} / {} ({}%)", st_guard.done, total, pct),
+                "patchFilename": PATCH_FILENAME,
+                "patchPath": Value::Null,
+                "error": Value::Null,
+            }),
+        );
+    };
+
+    let batches_stream = futures_util::stream::iter(work_batches).map(|(mod_id, mod_name, chunk)| {
+        let client = client.clone();
+        let ep = ep.clone();
+        let cancel = cancel.clone();
+        let cancel_notify = cancel_notify.clone();
+        let shared = shared.clone();
+        let emit_rich_ref = &emit_rich;
+
+        async move {
             if cancel.load(Ordering::Relaxed) {
-                finish_local_job(&job_id);
-                emit_progress(
-                    "cancelled",
-                    done,
-                    total,
-                    Some(&mod_id),
-                    format!("已安全取消（已完成 {done}/{total} 条，已同步落盘 Unilang 主库）"),
-                    None,
-                    None,
-                );
                 return;
             }
+            if let Ok(st_guard) = shared.lock() {
+                if st_guard.first_error.is_some() {
+                    return;
+                }
+            }
 
-            emit_progress(
-                "running",
-                done,
-                total,
-                Some(&mod_id),
-                format!("正在翻译 {mod_name} ({done}/{total})..."),
-                None,
-                None,
-            );
+            if let Ok(mut st_guard) = shared.lock() {
+                st_guard.active_mods.push(mod_name.clone());
+                emit_rich_ref(&st_guard, "running");
+            }
 
             let units_payload: Vec<Value> = chunk
                 .iter()
@@ -759,30 +871,74 @@ async fn run_units_stream_sync(
                 req = req.header("Authorization", format!("Bearer {}", ep.token));
             }
 
-            let resp = match req.send().await {
+            let send_res = match select(
+                std::pin::pin!(cancel_notify.notified()),
+                std::pin::pin!(req.send()),
+            )
+            .await
+            {
+                Either::Left(_) => None,
+                Either::Right((res, _)) => Some(res),
+            };
+
+            let remove_active = |st_guard: &mut StreamProgressState| {
+                if let Some(pos) = st_guard.active_mods.iter().position(|m| m == &mod_name) {
+                    st_guard.active_mods.remove(pos);
+                }
+            };
+
+            let Some(resp_result) = send_res else {
+                if let Ok(mut st_guard) = shared.lock() {
+                    remove_active(&mut st_guard);
+                }
+                return;
+            };
+
+            let resp = match resp_result {
                 Ok(r) => r,
                 Err(e) => {
-                    finish_local_job(&job_id);
-                    let msg = format!("请求 Unilang 条目翻译接口失败：{e}");
-                    emit_progress("failed", done, total, Some(&mod_id), msg.clone(), None, Some(msg));
+                    if let Ok(mut st_guard) = shared.lock() {
+                        remove_active(&mut st_guard);
+                        if st_guard.first_error.is_none() {
+                            st_guard.first_error = Some(format!("请求 Unilang 条目翻译接口失败：{e}"));
+                        }
+                    }
                     return;
                 }
             };
 
             let status = resp.status();
-            let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            let body: Value = match select(
+                std::pin::pin!(cancel_notify.notified()),
+                std::pin::pin!(resp.json::<Value>()),
+            )
+            .await
+            {
+                Either::Left(_) => {
+                    if let Ok(mut st_guard) = shared.lock() {
+                        remove_active(&mut st_guard);
+                    }
+                    return;
+                }
+                Either::Right((b, _)) => b.unwrap_or_else(|_| json!({})),
+            };
+
             if !status.is_success() {
-                finish_local_job(&job_id);
                 let err = body
                     .get("error")
                     .and_then(|v| v.as_str())
                     .unwrap_or("条目翻译失败")
                     .to_string();
-                emit_progress("failed", done, total, Some(&mod_id), err.clone(), None, Some(err));
+                if let Ok(mut st_guard) = shared.lock() {
+                    remove_active(&mut st_guard);
+                    if st_guard.first_error.is_none() {
+                        st_guard.first_error = Some(err);
+                    }
+                }
                 return;
             }
 
-            let mut by_key: HashMap<String, String> = HashMap::new();
+            let mut by_key: HashMap<String, (String, String)> = HashMap::new();
             if let Some(arr) = body.get("units").and_then(|v| v.as_array()) {
                 for u in arr {
                     if let (Some(k), Some(t)) = (
@@ -790,33 +946,69 @@ async fn run_units_stream_sync(
                         u.get("target").and_then(|v| v.as_str()),
                     ) {
                         if !t.is_empty() {
-                            by_key.insert(k.to_string(), t.to_string());
+                            let origin = u
+                                .get("origin")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("mt")
+                                .to_string();
+                            by_key.insert(k.to_string(), (t.to_string(), origin));
                         }
                     }
                 }
             }
 
-            for entry in chunk {
-                let k = entry.unit_key();
-                if let Some(zh) = by_key.get(&k) {
-                    translated_pairs.push((entry.clone(), zh.clone()));
+            if let Ok(mut st_guard) = shared.lock() {
+                remove_active(&mut st_guard);
+                for entry in chunk {
+                    let k = entry.unit_key();
+                    if let Some((zh, origin)) = by_key.get(&k) {
+                        if origin == "mt" || origin == "llm" {
+                            st_guard.mt_new += 1;
+                        } else {
+                            st_guard.reused += 1;
+                        }
+                        if entry.text.chars().count() <= 40 && zh.chars().count() <= 40 {
+                            st_guard.last_sample = Some((entry.text.clone(), zh.clone()));
+                        }
+                        st_guard.translated_pairs.push((entry, zh.clone()));
+                    }
+                    st_guard.done += 1;
                 }
-                done += 1;
+                emit_rich_ref(&st_guard, "running");
             }
         }
-    }
+    });
+
+    batches_stream
+        .buffer_unordered(UNITS_CONCURRENCY)
+        .collect::<Vec<()>>()
+        .await;
+
+    let (done, first_error, translated_pairs) = {
+        let mut st_guard = shared.lock().unwrap();
+        (
+            st_guard.done,
+            st_guard.first_error.take(),
+            std::mem::take(&mut st_guard.translated_pairs),
+        )
+    };
 
     if cancel.load(Ordering::Relaxed) {
         finish_local_job(&job_id);
-        emit_progress(
+        emit_simple(
             "cancelled",
             done,
             total,
-            None,
-            format!("已安全取消（已完成 {done}/{total} 条）"),
+            format!("已取消（已完成 {done}/{total} 条，均已保存至 Unilang 主库，下次可无缝续翻）"),
             None,
             None,
         );
+        return;
+    }
+
+    if let Some(err) = first_error {
+        finish_local_job(&job_id);
+        emit_simple("failed", done, total, err.clone(), None, Some(err));
         return;
     }
 
@@ -833,11 +1025,10 @@ async fn run_units_stream_sync(
     let out_path = patch_path(Path::new(&game_path));
     if let Err(err) = write_kenshi_patch_mod(&out_path, &deps, &overrides) {
         finish_local_job(&job_id);
-        emit_progress(
+        emit_simple(
             "failed",
             done,
             total,
-            None,
             format!("写入汉化补丁失败：{err}"),
             None,
             Some(err),
@@ -846,12 +1037,14 @@ async fn run_units_stream_sync(
     }
 
     finish_local_job(&job_id);
-    emit_progress(
+    emit_simple(
         "succeeded",
         done,
         total,
-        None,
-        format!("已生成 {PATCH_FILENAME}（{override_count} 条记录覆盖，共 {} 处译文）", translated_pairs.len()),
+        format!(
+            "已生成 {PATCH_FILENAME}（{override_count} 条记录覆盖，共 {} 处译文）",
+            translated_pairs.len()
+        ),
         Some(out_path.to_string_lossy().into_owned()),
         None,
     );
@@ -931,8 +1124,9 @@ async fn stream_job_progress(app: tauri::AppHandle, ep: ResolvedEndpoint, job_id
 #[command]
 pub async fn eco_translate_cancel(provider_id: String, job_id: String) -> Value {
     if let Ok(active) = local_jobs().active.lock() {
-        if let Some((_, cancel)) = active.get(&job_id) {
-            cancel.store(true, Ordering::Relaxed);
+        if let Some((_, handle)) = active.get(&job_id) {
+            handle.flag.store(true, Ordering::Relaxed);
+            handle.notify.notify_waiters();
             return json!({ "ok": true });
         }
     }

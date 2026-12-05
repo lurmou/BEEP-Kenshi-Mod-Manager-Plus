@@ -3836,15 +3836,25 @@ function appendTranslateSection() {
     section.appendChild(warn);
   }
 
-  if (translateJob && ['queued', 'running'].includes(translateJob.state)) {
+  if (translateJob && ['queued', 'running', 'cancelling'].includes(translateJob.state)) {
     const progRow = document.createElement('div');
     progRow.className = 'health-translate-progress';
     const pct = translateJob.total > 0
       ? Math.min(100, Math.round((translateJob.done / translateJob.total) * 100))
       : 0;
+
+    const headParts = [translateJob.message || `${pct}%`];
+    if (translateJob.concurrency > 1) headParts.push(`${translateJob.concurrency} 路并发`);
+    if (translateJob.speed > 0) headParts.push(`${translateJob.speed} 条/秒`);
+    if (translateJob.etaSecs != null) {
+      const m = Math.floor(translateJob.etaSecs / 60);
+      const s = translateJob.etaSecs % 60;
+      headParts.push(m > 0 ? `剩余约 ${m}分${s}秒` : `剩余约 ${s}秒`);
+    }
+
     const info = document.createElement('div');
     info.className = 'health-translate-progress-text';
-    info.textContent = translateJob.message || `${pct}%`;
+    info.textContent = headParts.join(' · ');
     progRow.appendChild(info);
 
     const bar = document.createElement('div');
@@ -3855,10 +3865,38 @@ function appendTranslateSection() {
     bar.appendChild(fill);
     progRow.appendChild(bar);
 
+    const metaLines = [];
+    if (Array.isArray(translateJob.activeMods) && translateJob.activeMods.length > 0) {
+      metaLines.push(`正在处理：${translateJob.activeMods.join('、')}`);
+    }
+    if (translateJob.stats) {
+      const { reused = 0, mtNew = 0 } = translateJob.stats;
+      if (reused > 0 || mtNew > 0) {
+        metaLines.push(`主库/TM 复用 ${reused} 条 · 引擎新译 ${mtNew} 条`);
+      }
+    }
+    if (translateJob.sample?.source && translateJob.sample?.target) {
+      metaLines.push(`最新译文：${translateJob.sample.source} → ${translateJob.sample.target}`);
+    }
+    for (const line of metaLines) {
+      const sub = document.createElement('div');
+      sub.className = 'health-translate-meta';
+      sub.textContent = line;
+      progRow.appendChild(sub);
+    }
+
     if (translateJob.jobId) {
-      progRow.appendChild(healthButton(t('health.translateCancel'), () => {
-        window.api.ecoTranslateCancel(provider.id, translateJob.jobId).catch(() => {});
-      }));
+      const isCancelling = translateJob.state === 'cancelling';
+      const cancelBtn = healthButton(
+        isCancelling ? '正在取消...' : t('health.translateCancel'),
+        () => {
+          translateJob = { ...translateJob, state: 'cancelling', message: '正在安全取消...' };
+          renderHealthModal();
+          window.api.ecoTranslateCancel(provider.id, translateJob.jobId).catch(() => {});
+        },
+      );
+      cancelBtn.disabled = isCancelling;
+      progRow.appendChild(cancelBtn);
     }
     section.appendChild(progRow);
   }

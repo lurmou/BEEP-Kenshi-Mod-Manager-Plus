@@ -707,6 +707,14 @@ body.kenshi-theme .workshop-update-badge {
   color: #c8c8d4;
 }
 
+.health-translate-meta {
+  font-size: 11px;
+  color: #9696a4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .health-translate-bar {
   height: 6px;
   border-radius: 3px;
