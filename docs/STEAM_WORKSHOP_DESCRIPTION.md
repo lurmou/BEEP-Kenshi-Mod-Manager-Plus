@@ -26,7 +26,7 @@ This item delivers the standalone desktop tool directly through Steam Workshop �
 [h2]Open Source & Security Verification[/h2]
 [list]
 [*][b]100% Open Source (MIT):[/b] Full source code is public at [url=https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus]BEEP Plus GitHub[/url] and [url=https://github.com/lurmou/Unilang]Unilang GitHub[/url] — inspect or build from source anytime.
-[*][b]Main Executable SHA-256 (v1.5.0):[/b] [code]aa8505afd839cf9b540c082c2303e21fbfba2efd26961c96e8efdb033fbd47ec[/code]
+[*][b]Main Executable SHA-256 (v1.5.0):[/b] [code]8ca4fdf7e013b124b372552e0a004b1fc45321fca3990db681937ca228a9f4bb[/code]
 [*][b]Unilang Extension VirusTotal (v0.1.0):[/b] [url=https://www.virustotal.com/gui/file/071c51e1f4e579859277af3d4b4eb3917aae71628ce8a53c9d58daba9db35f77]0 detections[/url] ([code]071c51e1f4e579859277af3d4b4eb3917aae71628ce8a53c9d58daba9db35f77[/code])
 [*][b]Transparent Permissions:[/b] Only accesses Kenshi / Workshop folders and its own config directory. No telemetry, no background service, no Steam credential access; network requests occur only when you check updates, import a Workshop collection, or run translations.
 [/list]
@@ -69,7 +69,7 @@ Based on the MIT-licensed [url=https://github.com/Derthi/BEEP-Kenshi-Mod-Manager
 [h2]开源与安全自证[/h2]
 [list]
 [*][b]100% 开源无加壳（MIT 协议）：[/b]全部源码公开于 [url=https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus]BEEP Plus GitHub[/url] 与 [url=https://github.com/lurmou/Unilang]Unilang GitHub[/url]，支持随时审查或自行编译。
-[*][b]主程序 SHA-256 校验值（v1.5.0）：[/b][code]aa8505afd839cf9b540c082c2303e21fbfba2efd26961c96e8efdb033fbd47ec[/code]
+[*][b]主程序 SHA-256 校验值（v1.5.0）：[/b][code]8ca4fdf7e013b124b372552e0a004b1fc45321fca3990db681937ca228a9f4bb[/code]
 [*][b]Unilang 翻译扩展 VirusTotal（v0.1.0）：[/b][url=https://www.virustotal.com/gui/file/071c51e1f4e579859277af3d4b4eb3917aae71628ce8a53c9d58daba9db35f77]点击查看公开扫描结果（0 检出）[/url]（[code]071c51e1f4e579859277af3d4b4eb3917aae71628ce8a53c9d58daba9db35f77[/code]）
 [*][b]权限透明：[/b]仅读写 Kenshi 目录、Mod 文件夹与工具自身配置，无后台驻留、无遥测统计、不读取 Steam 账号信息；仅在你主动检查更新、导入合集或使用翻译时发起网络请求。
 [/list]

@@ -5433,20 +5433,55 @@ function buildLocalWorkshopMap() {
   return map;
 }
 
+let collectionFilter = 'all';
+let collectionSearchQuery = '';
+
+function formatBytesHuman(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '—';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatUnixDate(ts) {
+  const n = Number(ts) || 0;
+  if (n <= 0) return '';
+  const d = new Date(n * 1000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatSubsCount(n, isZh) {
+  const v = Number(n) || 0;
+  if (v <= 0) return '';
+  if (isZh) {
+    if (v >= 10000) return `${(v / 10000).toFixed(1)}万`;
+    return String(v);
+  }
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  return String(v);
+}
+
 function renderCollectionResult() {
   if (!collectionResultEl) return;
   collectionResultEl.innerHTML = '';
+  const isZh = (typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh'));
+
   if (fetchingCollection) {
-    collectionResultEl.innerHTML = `<div class="health-row health-row-more">${t('collection.fetching')}</div>`;
+    collectionResultEl.innerHTML = `<div class="collection-empty">${t('collection.fetching')}</div>`;
     return;
   }
   if (!fetchedCollection) {
-    collectionResultEl.innerHTML = `<div class="health-row health-row-more">${t('collection.hint')}</div>`;
+    collectionResultEl.innerHTML = `<div class="collection-empty">${t('collection.hint')}</div>`;
     return;
   }
   if (!fetchedCollection.ok) {
     const err = document.createElement('div');
-    err.className = 'health-row health-row-more';
+    err.className = 'collection-empty';
     err.textContent = fetchedCollection.error || t('collection.fetchFailed');
     collectionResultEl.appendChild(err);
     return;
@@ -5456,60 +5491,239 @@ function renderCollectionResult() {
   const items = fetchedCollection.items || [];
   const installed = [];
   const missing = [];
-  for (const it of items) {
-    const localMod = localMap.get(String(it.workshopId));
-    if (localMod) installed.push({ item: it, mod: localMod });
-    else missing.push(it);
-  }
+  let totalBytes = 0;
+  let missingBytes = 0;
 
-  const summaryRow = healthActionRow({
-    label: fetchedCollection.title || `Collection #${fetchedCollection.collectionId}`,
-    detail: t('collection.summary', {
-      total: items.length,
-      installed: installed.length,
-      missing: missing.length,
-    }),
+  const enriched = items.map((it, idx) => {
+    const localMod = localMap.get(String(it.workshopId)) || null;
+    const sz = Number(it.fileSize) || 0;
+    totalBytes += sz;
+    if (localMod) {
+      installed.push({ item: it, mod: localMod });
+    } else {
+      missing.push(it);
+      missingBytes += sz;
+    }
+    return { item: it, localMod, index: idx + 1 };
   });
-  const actions = summaryRow.querySelector('.health-inline-actions');
 
+  const pct = items.length > 0 ? Math.round((installed.length / items.length) * 100) : 0;
+
+  // 1. Overview card
+  const overview = document.createElement('div');
+  overview.className = 'collection-overview';
+
+  const headerRow = document.createElement('div');
+  headerRow.className = 'collection-header-row';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'collection-title-text';
+  titleEl.textContent = fetchedCollection.title || `Collection #${fetchedCollection.collectionId}`;
+  const metaSub = document.createElement('div');
+  metaSub.className = 'collection-meta-sub';
+  const updatedStr = formatUnixDate(fetchedCollection.timeUpdated);
+  metaSub.textContent = `#${fetchedCollection.collectionId}` + (updatedStr ? ` · ${isZh ? '更新于' : 'Updated'} ${updatedStr}` : '');
+  headerRow.appendChild(titleEl);
+  headerRow.appendChild(metaSub);
+  overview.appendChild(headerRow);
+
+  // 4 stat cards
+  const statsGrid = document.createElement('div');
+  statsGrid.className = 'collection-stats-grid';
+  const makeStat = (label, val, extraClass = '') => {
+    const card = document.createElement('div');
+    card.className = 'collection-stat-card';
+    card.innerHTML = `<span class="collection-stat-label">${label}</span><span class="collection-stat-val ${extraClass}">${val}</span>`;
+    return card;
+  };
+  statsGrid.appendChild(makeStat(isZh ? '合集模组总数' : 'Total Mods', `${items.length}`));
+  statsGrid.appendChild(makeStat(isZh ? '本地已安装' : 'Installed', `${installed.length} (${pct}%)`, 'is-installed'));
+  statsGrid.appendChild(makeStat(isZh ? '待订阅模组' : 'Missing', `${missing.length}`, missing.length > 0 ? 'is-missing' : 'is-installed'));
+  const sizeVal = missingBytes > 0
+    ? `${formatBytesHuman(missingBytes)} / ${formatBytesHuman(totalBytes)}`
+    : formatBytesHuman(totalBytes);
+  statsGrid.appendChild(makeStat(isZh ? '待下载 / 总大小' : 'Missing / Total Size', sizeVal));
+  overview.appendChild(statsGrid);
+
+  // Progress bar
+  const track = document.createElement('div');
+  track.className = 'collection-progress-track';
+  const fill = document.createElement('div');
+  fill.className = 'collection-progress-fill';
+  fill.style.width = `${pct}%`;
+  track.appendChild(fill);
+  overview.appendChild(track);
+
+  // Action buttons bar
+  const actionsBar = document.createElement('div');
+  actionsBar.className = 'collection-actions-bar';
   if (installed.length > 0) {
-    actions.appendChild(healthButton(t('collection.applyNewProfile'), () => applyCollectionAsNewProfile(installed)));
-    actions.appendChild(healthButton(t('collection.enableCurrent'), () => enableCollectionInCurrentProfile(installed)));
+    const newProfBtn = document.createElement('button');
+    newProfBtn.className = 'btn btn-primary';
+    newProfBtn.textContent = `${t('collection.applyNewProfile')} (${installed.length})`;
+    newProfBtn.addEventListener('click', () => applyCollectionAsNewProfile(installed));
+    actionsBar.appendChild(newProfBtn);
+
+    const curProfBtn = document.createElement('button');
+    curProfBtn.className = 'btn';
+    curProfBtn.textContent = `${t('collection.enableCurrent')} (${installed.length})`;
+    curProfBtn.addEventListener('click', () => enableCollectionInCurrentProfile(installed));
+    actionsBar.appendChild(curProfBtn);
   }
-  if (missing.length > 0 && fetchedCollection.url) {
-    actions.appendChild(healthButton(t('collection.openPage'), () => {
-      window.api.openExternal(fetchedCollection.url);
-    }));
+  if (fetchedCollection.url) {
+    const openColBtn = document.createElement('button');
+    openColBtn.className = 'btn';
+    openColBtn.textContent = t('collection.openPage');
+    openColBtn.addEventListener('click', () => window.api.openExternal(fetchedCollection.url));
+    actionsBar.appendChild(openColBtn);
   }
-  collectionResultEl.appendChild(summaryRow);
+  const refreshLocalBtn = document.createElement('button');
+  refreshLocalBtn.className = 'btn';
+  refreshLocalBtn.textContent = isZh ? '刷新本地状态' : 'Refresh Local Status';
+  refreshLocalBtn.addEventListener('click', async () => {
+    refreshLocalBtn.disabled = true;
+    refreshLocalBtn.textContent = isZh ? '正在扫描本地...' : 'Refreshing...';
+    try {
+      await loadMods();
+    } finally {
+      renderCollectionResult();
+    }
+  });
+  actionsBar.appendChild(refreshLocalBtn);
+  overview.appendChild(actionsBar);
+  collectionResultEl.appendChild(overview);
+
+  // 2. Filter tabs & search bar
+  const filterBar = document.createElement('div');
+  filterBar.className = 'collection-filter-bar';
+
+  const tabsWrap = document.createElement('div');
+  tabsWrap.className = 'collection-tabs';
+  const tabDefs = [
+    { id: 'all', label: isZh ? `全部 (${items.length})` : `All (${items.length})` },
+    { id: 'missing', label: isZh ? `未安装 (${missing.length})` : `Missing (${missing.length})` },
+    { id: 'installed', label: isZh ? `已安装 (${installed.length})` : `Installed (${installed.length})` },
+  ];
 
   const listWrap = document.createElement('div');
-  listWrap.style.maxHeight = '320px';
-  listWrap.style.overflowY = 'auto';
-  listWrap.style.marginTop = '8px';
-  items.forEach((it, idx) => {
-    const localMod = localMap.get(String(it.workshopId));
-    const row = document.createElement('div');
-    row.className = 'health-row';
-    const left = document.createElement('div');
-    left.className = 'health-row-text';
-    const lbl = document.createElement('div');
-    lbl.className = 'health-row-label';
-    lbl.textContent = `${idx + 1}. ${it.title}`;
-    const det = document.createElement('div');
-    det.className = 'health-row-detail';
-    det.textContent = localMod
-      ? `${t('collection.installed')} · ${localMod.filename}`
-      : `${t('collection.missing')} · #${it.workshopId}`;
-    left.appendChild(lbl);
-    left.appendChild(det);
-    row.appendChild(left);
-    if (!localMod && it.url) {
-      row.appendChild(healthButton(t('collection.subscribe'), () => window.api.openExternal(it.url)));
+  listWrap.className = 'collection-list';
+
+  function renderFilteredRows() {
+    listWrap.innerHTML = '';
+    const q = collectionSearchQuery.trim().toLowerCase();
+    const filtered = enriched.filter(({ item, localMod }) => {
+      if (collectionFilter === 'missing' && localMod) return false;
+      if (collectionFilter === 'installed' && !localMod) return false;
+      if (!q) return true;
+      const hay = [
+        item.title,
+        item.workshopId,
+        localMod?.filename || '',
+        ...(item.tags || []),
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'collection-empty';
+      empty.textContent = isZh ? '没有匹配的模组' : 'No matching mods';
+      listWrap.appendChild(empty);
+      return;
     }
-    listWrap.appendChild(row);
+
+    for (const { item, localMod, index } of filtered) {
+      const row = document.createElement('div');
+      row.className = 'collection-row';
+
+      const idxEl = document.createElement('span');
+      idxEl.className = 'collection-row-idx';
+      idxEl.textContent = `${index}`;
+      row.appendChild(idxEl);
+
+      const badge = document.createElement('span');
+      badge.className = `collection-badge ${localMod ? 'installed' : 'missing'}`;
+      badge.textContent = localMod ? t('collection.installed') : t('collection.missing');
+      row.appendChild(badge);
+
+      const main = document.createElement('div');
+      main.className = 'collection-row-main';
+
+      const titleLine = document.createElement('div');
+      titleLine.className = 'collection-row-title-line';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'collection-row-title';
+      nameSpan.textContent = item.title;
+      titleLine.appendChild(nameSpan);
+      for (const tag of (item.tags || []).slice(0, 2)) {
+        const chip = document.createElement('span');
+        chip.className = 'collection-tag-chip';
+        chip.textContent = tag;
+        titleLine.appendChild(chip);
+      }
+      main.appendChild(titleLine);
+
+      const metaLine = document.createElement('div');
+      metaLine.className = 'collection-row-meta';
+      const metaParts = [];
+      if (localMod) metaParts.push(localMod.filename);
+      metaParts.push(`#${item.workshopId}`);
+      if (item.fileSize > 0) metaParts.push(formatBytesHuman(item.fileSize));
+      const upd = formatUnixDate(item.timeUpdated);
+      if (upd) metaParts.push(`${isZh ? '更新' : 'Upd'} ${upd}`);
+      const subs = formatSubsCount(item.subscriptions, isZh);
+      if (subs) metaParts.push(`${isZh ? '订阅' : 'Subs'} ${subs}`);
+      for (const p of metaParts) {
+        const sp = document.createElement('span');
+        sp.textContent = p;
+        metaLine.appendChild(sp);
+      }
+      main.appendChild(metaLine);
+      row.appendChild(main);
+
+      const rowActions = document.createElement('div');
+      rowActions.className = 'collection-row-actions';
+      if (item.url) {
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.style.padding = '4px 10px';
+        btn.style.fontSize = '12px';
+        btn.textContent = localMod ? (isZh ? '工坊页' : 'Workshop') : t('collection.subscribe');
+        btn.addEventListener('click', () => window.api.openExternal(item.url));
+        rowActions.appendChild(btn);
+      }
+      row.appendChild(rowActions);
+      listWrap.appendChild(row);
+    }
+  }
+
+  for (const td of tabDefs) {
+    const tabBtn = document.createElement('button');
+    tabBtn.className = `collection-tab${collectionFilter === td.id ? ' active' : ''}`;
+    tabBtn.textContent = td.label;
+    tabBtn.addEventListener('click', () => {
+      collectionFilter = td.id;
+      tabsWrap.querySelectorAll('.collection-tab').forEach((b) => b.classList.remove('active'));
+      tabBtn.classList.add('active');
+      renderFilteredRows();
+    });
+    tabsWrap.appendChild(tabBtn);
+  }
+  filterBar.appendChild(tabsWrap);
+
+  const searchInput = document.createElement('input');
+  searchInput.type = 'text';
+  searchInput.className = 'collection-search-input';
+  searchInput.placeholder = isZh ? '筛选模组名 / 标签 / ID...' : 'Filter by name, tag, or ID...';
+  searchInput.value = collectionSearchQuery;
+  searchInput.addEventListener('input', () => {
+    collectionSearchQuery = searchInput.value;
+    renderFilteredRows();
   });
+  filterBar.appendChild(searchInput);
+
+  collectionResultEl.appendChild(filterBar);
   collectionResultEl.appendChild(listWrap);
+  renderFilteredRows();
 }
 
 async function fetchCollection() {
@@ -6311,6 +6525,7 @@ function getWorkshopId(mod) {
 }
 
 const BATCH_SIZE = 50;
+const SPLIT_MAX_BYTES = 50 * 1024;
 
 function showExportChoiceModal() {
   return new Promise((resolve) => {
@@ -6344,7 +6559,7 @@ function showExportChoiceModal() {
     document.getElementById('ai-export-all-count').textContent =
       `${activeMods.length} mods — full descriptions`;
     document.getElementById('ai-export-split-count').textContent =
-      `${activeMods.length} mods — ${batchCount} files with ~${BATCH_SIZE} mods each`;
+      `${activeMods.length} mods — auto-split into ≤50 KB files (cleaned descriptions)`;
 
     if (modsToSort > 100) {
       warning.classList.remove('hidden');
@@ -6387,7 +6602,7 @@ function buildPromptHeader(catNames, expectedCount, endMarker) {
   h += `${endMarker}\n\n`;
   h += 'BEFORE doing ANY sorting, you MUST verify BOTH:\n';
   h += `1. You can see the exact end marker line "${endMarker}" at the bottom of this input.\n`;
-  h += `2. You actually received all ${expectedCount} mods (not a truncated subset).\n\n`;
+  h += `2. The last mod index reaches ${expectedCount} (of ${expectedCount}) and you actually received all ${expectedCount} mods.\n\n`;
   h += `IF the end marker is missing OR you received fewer than ${expectedCount} mods:\n`;
   h += '- DO NOT output a partial sorted list.\n';
   h += `- STOP immediately and tell the user directly (in the user's language) that the input was truncated / read incompletely (state how many mods you actually received out of ${expectedCount}), and advise them to use "Split into Batches" / "Compact" mode or upload the file as an attachment.\n`;
@@ -6415,29 +6630,89 @@ function buildPromptHeader(catNames, expectedCount, endMarker) {
   return h;
 }
 
-function buildModEntry(mod, workshopDetails) {
-  let e = `=== MOD: ${mod.displayName} ===\n`;
+function toonCell(val) {
+  return String(val ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+}
+
+function buildToonTable(name, columns, rows) {
+  if (!rows || rows.length === 0) return '';
+  let out = `${name}[${rows.length}\t]{${columns.join('\t')}}:\n`;
+  for (const row of rows) {
+    out += '  ' + row.map(toonCell).join('\t') + '\n';
+  }
+  return out;
+}
+
+function stripBbcodeLossless(raw) {
+  if (!raw) return '';
+  let text = String(raw);
+  // Drop [img]...[/img] blocks completely
+  text = text.replace(/\[img\][\s\S]*?\[\/img\]/gi, '');
+  // Keep readable link text from [url=...]text[/url]
+  text = text.replace(/\[url=[^\]]*\]([\s\S]*?)\[\/url\]/gi, '$1');
+  // Strip remaining BBCode tags without dropping text content
+  text = text.replace(/\[\/?[a-z*][^\]]*\]/gi, '');
+  // Normalize whitespace only (no truncation, no section removal)
+  return text.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+const LOAD_ORDER_HINT_RE = /\b(?:load\s*order|load\s*(?:after|before|below|above)|put\s*(?:below|above|under|after|before)|at\s+the\s+(?:bottom|top)|incompatib\w*|compatib\w*|conflict\w*|patch(?:es)?|require[sd]?|depend(?:s|enc\w*)?|overhaul)\b|(?:加载顺序|排序|置于.*(?:下|上|后|前)|放在.*(?:下|上|后|前)|兼容|冲突|前置|依赖|补丁)/i;
+
+function compactDescriptionWithHints(raw, maxLen = 240) {
+  const clean = stripBbcodeLossless(raw);
+  if (!clean) return '';
+  const flat = clean.replace(/[\t\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  if (flat.length <= maxLen) return flat;
+
+  // Preserve load-order / compatibility / dependency sentences before truncating
+  const lines = clean.split(/\n+/).map((l) => l.replace(/[\t\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim()).filter(Boolean);
+  const hints = [];
+  let hintLen = 0;
+  for (const line of lines) {
+    if (LOAD_ORDER_HINT_RE.test(line)) {
+      const clipped = line.length > 120 ? line.slice(0, 120).trimEnd() + '...' : line;
+      if (hintLen + clipped.length + 3 <= Math.floor(maxLen * 0.6)) {
+        hints.push(clipped);
+        hintLen += clipped.length + 3;
+      }
+    }
+  }
+
+  if (hints.length === 0) {
+    return flat.slice(0, maxLen).trimEnd() + '...';
+  }
+  const hintBlock = `[Order/Compat: ${hints.join('; ')}]`;
+  const remain = maxLen - hintBlock.length - 1;
+  if (remain <= 30) {
+    return hintBlock.slice(0, maxLen);
+  }
+  return `${flat.slice(0, remain).trimEnd()}... ${hintBlock}`;
+}
+
+function buildModEntry(mod, workshopDetails, index = null, total = null) {
+  const numTag = (index != null && total != null) ? ` [${index}/${total}]` : '';
+  let e = `=== MOD${numTag}: ${mod.displayName} ===\n`;
   e += `Filename: ${mod.filename}\n`;
   e += `Source: ${mod.source}\n`;
   if (mod.author) e += `Author: ${mod.author}\n`;
-  let desc = mod.description || '';
+  let rawDesc = mod.description || '';
   const wid = getWorkshopId(mod);
-  if (wid && workshopDetails[wid]) desc = workshopDetails[wid].description || desc;
+  if (wid && workshopDetails[wid]) rawDesc = workshopDetails[wid].description || rawDesc;
+  const desc = stripBbcodeLossless(rawDesc);
   if (desc) e += `\nDescription:\n${desc}\n`;
   e += '\n---\n\n';
   return e;
 }
 
-function buildModEntryCompact(mod, workshopDetails) {
-  let e = `${mod.filename}`;
-  const wid = getWorkshopId(mod);
-  const detail = wid ? workshopDetails[wid] : null;
-  const tags = detail?.tags;
-  if (tags && tags.length > 0) e += ` | Tags: ${tags.join(', ')}`;
-  let desc = (detail?.description || mod.description || '').replace(/\[.*?\]/g, '').replace(/\n/g, ' ').trim();
-  if (desc.length > 200) desc = desc.substring(0, 200) + '...';
-  if (desc) e += ` | ${desc}`;
-  return e + '\n';
+function buildCompactModTable(modList, workshopDetails, tableName = 'mods') {
+  const rows = modList.map((mod, idx) => {
+    const wid = getWorkshopId(mod);
+    const detail = wid ? workshopDetails[wid] : null;
+    const tags = detail?.tags?.length ? detail.tags.join('|') : '';
+    const desc = compactDescriptionWithHints(detail?.description || mod.description || '', 240);
+    return [idx + 1, mod.filename, tags, desc];
+  });
+  return buildToonTable(tableName, ['idx', 'file', 'tags', 'desc'], rows);
 }
 
 function buildPromptFooter(count, endMarker) {
@@ -6499,40 +6774,72 @@ function buildConflictSummarySection(focusFilenames = null) {
 
   const pairs = [...pairMap.values()]
     .sort((p1, p2) => p2.count - p1.count)
-    .slice(0, 40);
+    .slice(0, 60);
 
   if (deadList.length === 0 && pairs.length === 0) return '';
 
-  let s = '=== DETECTED BINARY CONFLICTS (real record overlaps from conflict scan) ===\n';
+  let s = '=== DETECTED BINARY CONFLICTS (TOON tabular format, tab-delimited) ===\n';
   s += 'In Kenshi, mods loaded LATER overwrite earlier mods on overlapping records.\n';
-  s += 'Use this conflict data together with each mod\'s description to decide the intentional winner:\n';
-  s += '- Compatibility patches, fixes, and translations MUST load AFTER the mods they patch.\n';
-  s += '- If a feature mod is completely overridden ("dead") unintentionally, move it AFTER the mod overriding it.\n\n';
+  s += 'Rules: compatibility patches, fixes, and translations MUST load AFTER targets; move unintentionally dead mods AFTER their overriders.\n\n';
 
   if (deadList.length > 0) {
-    s += `Completely overridden (0 winning records) mods (${deadList.length}):\n`;
-    for (const fn of deadList.slice(0, 20)) {
+    const deadRows = deadList.slice(0, 25).map((fn) => {
       const winners = new Set();
       for (const c of conflictData.modConflicts[fn] || []) {
         if (c.winner && c.winner !== fn) winners.add(c.winner);
       }
       const total = (conflictData.modConflicts[fn] || []).length;
-      s += `- ${fn} (${total} overridden records; currently overwritten by: ${[...winners].slice(0, 4).join(', ')})\n`;
-    }
-    s += '\n';
+      return [fn, total, [...winners].slice(0, 4).join('|')];
+    });
+    s += buildToonTable('dead_mods', ['file', 'overridden', 'overwritten_by'], deadRows) + '\n';
   }
 
   if (pairs.length > 0) {
-    s += `Top overlapping mod pairs (showing ${pairs.length} of ${pairMap.size}):\n`;
-    for (const p of pairs) {
+    const pairRows = pairs.map((p) => {
       const curWinner = p.winsA >= p.winsB ? p.a : p.b;
-      const typeList = [...p.types].slice(0, 4).join(', ');
-      s += `- ${p.a} <-> ${p.b}: ${p.count} overlapping records (${typeList}); currently ${curWinner} wins\n`;
-    }
-    s += '\n';
+      const typeList = [...p.types].slice(0, 4).join('|');
+      return [p.a, p.b, p.count, typeList, curWinner];
+    });
+    s += `# Top ${pairs.length} of ${pairMap.size} overlapping mod pairs:\n`;
+    s += buildToonTable('conflicts', ['a', 'b', 'records', 'types', 'winner'], pairRows) + '\n';
   }
 
   return s;
+}
+
+function setAiExportProgress(stepText, detailText = '') {
+  let overlay = document.getElementById('ai-export-progress-overlay');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'ai-export-progress-overlay';
+    overlay.className = 'modal-overlay';
+    overlay.style.zIndex = '1200';
+    overlay.innerHTML = `
+      <div class="modal-box" style="max-width:420px;text-align:center;padding:24px 28px;">
+        <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px;">
+          <span class="ai-export-spinner" style="width:18px;height:18px;border:2.5px solid rgba(255,255,255,0.2);border-top-color:var(--accent,#d4a03a);border-radius:50%;display:inline-block;animation:spin 0.8s linear infinite;"></span>
+          <strong id="ai-export-progress-title" style="font-size:15px;"></strong>
+        </div>
+        <div id="ai-export-progress-detail" style="font-size:12.5px;color:var(--text-muted,#a0a4b0);line-height:1.5;"></div>
+      </div>`;
+    if (!document.getElementById('ai-export-spinner-style')) {
+      const st = document.createElement('style');
+      st.id = 'ai-export-spinner-style';
+      st.textContent = '@keyframes spin { to { transform: rotate(360deg); } }';
+      document.head.appendChild(st);
+    }
+    document.body.appendChild(overlay);
+  }
+  const titleEl = document.getElementById('ai-export-progress-title');
+  const detailEl = document.getElementById('ai-export-progress-detail');
+  if (titleEl) titleEl.textContent = stepText;
+  if (detailEl) detailEl.textContent = detailText;
+  overlay.classList.remove('hidden');
+}
+
+function hideAiExportProgress() {
+  const overlay = document.getElementById('ai-export-progress-overlay');
+  if (overlay) overlay.classList.add('hidden');
 }
 
 aiExportBtn.addEventListener('click', async () => {
@@ -6557,13 +6864,21 @@ aiExportBtn.addEventListener('click', async () => {
   }
 
   const modsToDescribe = (choice === 'all' || choice === 'compact' || choice === 'split') ? activeMods : uncatMods;
+  const isZh = (typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh'));
+  const origBtnText = aiExportBtn.textContent;
   aiExportBtn.disabled = true;
   aiExportBtn.dataset.busy = '1';
-  setBusy(t('status.fetchingSteam', { count: modsToDescribe.length }));
+  aiExportBtn.textContent = isZh ? '导出中...' : 'Exporting...';
 
   try {
-    // Ensure fresh binary conflict data so AI can make informed conflict-resolution decisions.
+    // Step 1: Ensure fresh binary conflict data so AI can make informed conflict-resolution decisions.
     if (!conflictData || conflictsStale) {
+      const scanMsg = isZh ? '步骤 1/3：正在扫描模组冲突...' : 'Step 1/3: Scanning mod conflicts...';
+      setBusy(scanMsg);
+      setAiExportProgress(
+        scanMsg,
+        isZh ? `正在分析 ${activeMods.length} 个已启用模组的记录覆盖关系，请稍候` : `Analyzing record overlaps across ${activeMods.length} active mods...`
+      );
       try {
         await runConflictCheck();
       } catch {
@@ -6572,54 +6887,98 @@ aiExportBtn.addEventListener('click', async () => {
     }
 
     const workshopIds = modsToDescribe
-    .filter((m) => m.source === 'steam')
-    .map(getWorkshopId)
-    .filter(Boolean);
+      .filter((m) => m.source === 'steam')
+      .map(getWorkshopId)
+      .filter(Boolean);
 
-  let workshopDetails = {};
-  if (workshopIds.length > 0) {
-    workshopDetails = await window.api.fetchWorkshopDetails(workshopIds);
-  }
-
-  if (choice === 'split') {
-    // === SPLIT MODE — multiple files ===
-    const batches = [];
-    for (let i = 0; i < modsToDescribe.length; i += BATCH_SIZE) {
-      batches.push(modsToDescribe.slice(i, i + BATCH_SIZE));
+    // Step 2: Fetch Steam Workshop descriptions (runConflictCheck clears busy on finish, so re-assert it here).
+    let workshopDetails = {};
+    if (workshopIds.length > 0) {
+      const fetchMsg = isZh
+        ? `步骤 2/3：正在获取 Steam 简介（${workshopIds.length} 个模组）...`
+        : `Step 2/3: Fetching Steam descriptions (${workshopIds.length} mods)...`;
+      setBusy(fetchMsg);
+      setAiExportProgress(
+        fetchMsg,
+        isZh ? '正在从 Steam 创意工坊拉取模组标签与简介，通常需要 3–10 秒' : 'Fetching Workshop tags and descriptions from Steam (typically 3–10s)...'
+      );
+      workshopDetails = await window.api.fetchWorkshopDetails(workshopIds);
     }
 
-    const filePath = await window.api.saveFileDialog('kenshi_ai_sort_batch_1.txt');
-    if (!filePath) {
+    // Step 3: Build content
+    const buildMsg = isZh ? '步骤 3/3：正在生成导出内容...' : 'Step 3/3: Generating export content...';
+    setBusy(buildMsg);
+    setAiExportProgress(buildMsg, isZh ? '正在组装排序提示词与冲突数据' : 'Building sort prompt and conflict summary...');
+
+  if (choice === 'split') {
+    // === SPLIT MODE — dedicated folder containing <=50 KB batch files ===
+    const encoder = new TextEncoder();
+    const byteLen = (str) => encoder.encode(str).length;
+    // Reserve ~6 KB for prompt header, conflict table, and footer so each final file stays <= ~50 KB
+    const maxBodyBytes = Math.max(12 * 1024, SPLIT_MAX_BYTES - 6 * 1024);
+
+    const batches = [];
+    let currentBatch = [];
+    let currentBytes = 0;
+    for (const mod of modsToDescribe) {
+      const sampleEntry = buildModEntry(mod, workshopDetails, currentBatch.length + 1, modsToDescribe.length);
+      const entryBytes = byteLen(sampleEntry);
+      if (currentBatch.length > 0 && currentBytes + entryBytes > maxBodyBytes) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentBytes = 0;
+      }
+      currentBatch.push(mod);
+      currentBytes += entryBytes;
+    }
+    if (currentBatch.length > 0) batches.push(currentBatch);
+
+    // Hide overlay while OS folder picker is open
+    hideAiExportProgress();
+    const parentDir = await window.api.pickFolder();
+    if (!parentDir) {
       setStatus(t('status.exportCancelled'));
-      aiExportBtn.disabled = false;
       return;
     }
 
-    const sep = filePath.includes('\\') ? '\\' : '/';
-    const baseDir = filePath.replace(/[/\\][^/\\]+$/, '');
-    const baseName = filePath.replace(/^.*[/\\]/, '').replace(/\.txt$/i, '').replace(/_?\d+$/, '') || 'kenshi_ai_sort_batch';
+    const saveMsg = isZh ? `正在写入 ${batches.length} 个分批文件...` : `Writing ${batches.length} batch files...`;
+    setBusy(saveMsg);
+    setAiExportProgress(saveMsg, isZh ? '正在创建专属导出文件夹并写入所有批次' : 'Creating dedicated batch folder and writing files...');
 
+    const sep = parentDir.includes('\\') ? '\\' : '/';
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+    const cleanParent = parentDir.replace(/[/\\]+$/, '');
+    const batchDir = `${cleanParent}${sep}kenshi_ai_sort_batches_${stamp}`;
+
+    let firstBatchPath = null;
     for (let i = 0; i < batches.length; i++) {
       const batch = batches[i];
       const endMarker = `=== END OF BATCH ${i + 1}/${batches.length} (${batch.length}/${batch.length} mods) ===`;
       let output = buildPromptHeader(catNames, batch.length, endMarker);
 
       output += `This is Batch ${i + 1} of ${batches.length} (${batch.length} mods in this batch, ${modsToDescribe.length} active mods total).\n`;
+      output += 'Upload/send ONE batch file per message so the AI does not truncate across multiple attachments.\n';
       output += 'Sort ONLY the mods listed in this batch into the categories above.\n\n';
       output += buildConflictSummarySection(batch.map((m) => m.filename));
 
       output += `=== MODS TO SORT — BATCH ${i + 1} of ${batches.length} (${batch.length} mods) ===\n\n`;
 
-      for (const mod of batch) {
-        output += buildModEntry(mod, workshopDetails);
+      for (let mIdx = 0; mIdx < batch.length; mIdx++) {
+        output += buildModEntry(batch[mIdx], workshopDetails, mIdx + 1, batch.length);
       }
 
       output += buildPromptFooter(batch.length, endMarker);
 
-      const batchPath = `${baseDir}${sep}${baseName}_${i + 1}.txt`;
+      const batchPath = `${batchDir}${sep}batch_${i + 1}_of_${batches.length}.txt`;
+      if (!firstBatchPath) firstBatchPath = batchPath;
       await window.api.writeFile(batchPath, output);
     }
 
+    if (firstBatchPath && typeof window.api.showInFolder === 'function') {
+      try { await window.api.showInFolder(firstBatchPath); } catch { /* ignore */ }
+    }
     setStatus(t('status.exportedBatch', { mods: modsToDescribe.length, batches: batches.length }), 'success');
   } else {
     // === SINGLE FILE MODE ===
@@ -6632,13 +6991,10 @@ aiExportBtn.addEventListener('click', async () => {
     if (choice === 'uncategorized-compact') {
       output += 'I already have some mods sorted. Keep them in their current categories and positions.\n';
       output += 'I need you to place ONLY the unsorted mods into the right categories.\n';
-      output += 'Each unsorted mod line has: filename | Steam tags | short description.\n\n';
+      output += 'Unsorted mods below are encoded in TOON tab-delimited tabular format: unsorted_mods[N]{idx, file, tags, desc}.\n\n';
       output += buildCurrentSortSection(sortedCats);
       output += buildConflictSummarySection(uncatMods.map((m) => m.filename));
-      output += `=== UNSORTED MODS (${uncatMods.length} mods — place these into the right categories) ===\n\n`;
-      for (const mod of uncatMods) {
-        output += buildModEntryCompact(mod, workshopDetails);
-      }
+      output += buildCompactModTable(uncatMods, workshopDetails, 'unsorted_mods');
       output += '\n';
       output += `That is all. Place the ${uncatMods.length} unsorted mods while keeping sorted mods in place.\n\n`;
       output += 'IMPORTANT: I am pasting your response directly into a machine parser.\n';
@@ -6647,18 +7003,16 @@ aiExportBtn.addEventListener('click', async () => {
       output += `${endMarker}\n`;
     } else if (choice === 'compact') {
       output += 'Sort ALL of these mods from scratch.\n';
-      output += 'Each line below has: filename | Steam tags | short description.\n\n';
+      output += 'Mods below are encoded in TOON tab-delimited tabular format: mods[N]{idx, file, tags, desc}.\n\n';
       output += buildConflictSummarySection();
-      for (const mod of activeMods) {
-        output += buildModEntryCompact(mod, workshopDetails);
-      }
+      output += buildCompactModTable(activeMods, workshopDetails, 'mods');
       output += '\n';
       output += buildPromptFooter(activeMods.length, endMarker);
     } else if (choice === 'all') {
       output += 'Sort ALL of these mods from scratch:\n\n';
       output += buildConflictSummarySection();
-      for (const mod of activeMods) {
-        output += buildModEntry(mod, workshopDetails);
+      for (let mIdx = 0; mIdx < activeMods.length; mIdx++) {
+        output += buildModEntry(activeMods[mIdx], workshopDetails, mIdx + 1, activeMods.length);
       }
       output += buildPromptFooter(activeMods.length, endMarker);
     } else {
@@ -6667,8 +7021,8 @@ aiExportBtn.addEventListener('click', async () => {
       output += buildCurrentSortSection(sortedCats);
       output += buildConflictSummarySection(uncatMods.map((m) => m.filename));
       output += `=== UNSORTED MODS (${uncatMods.length} mods — place these into the right categories) ===\n\n`;
-      for (const mod of uncatMods) {
-        output += buildModEntry(mod, workshopDetails);
+      for (let mIdx = 0; mIdx < uncatMods.length; mIdx++) {
+        output += buildModEntry(uncatMods[mIdx], workshopDetails, mIdx + 1, uncatMods.length);
       }
       output += '---\n\n';
       output += `That is all. Place the ${uncatMods.length} unsorted mods into the right categories while keeping the already-sorted mods in place.\n\n`;
@@ -6678,10 +7032,10 @@ aiExportBtn.addEventListener('click', async () => {
       output += `${endMarker}\n`;
     }
 
+    hideAiExportProgress();
     const filePath = await window.api.saveFileDialog('kenshi_ai_sort_prompt.txt');
     if (!filePath) {
       setStatus(t('status.exportCancelled'));
-      aiExportBtn.disabled = false;
       return;
     }
     await window.api.writeFile(filePath, output);
@@ -6689,8 +7043,10 @@ aiExportBtn.addEventListener('click', async () => {
   }
 
   } finally {
+    hideAiExportProgress();
     delete aiExportBtn.dataset.busy;
     aiExportBtn.disabled = false;
+    aiExportBtn.textContent = origBtnText;
     clearBusy();
   }
 });

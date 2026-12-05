@@ -135,7 +135,17 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
     query_ids.push(collection_id.clone());
     query_ids.extend(child_ids.iter().cloned());
 
-    let mut meta_map: HashMap<String, (String, String)> = HashMap::new();
+    #[derive(Clone, Default)]
+    struct ItemMeta {
+        title: String,
+        preview: String,
+        file_size: u64,
+        time_updated: i64,
+        subscriptions: u64,
+        tags: Vec<String>,
+    }
+
+    let mut meta_map: HashMap<String, ItemMeta> = HashMap::new();
     for chunk in query_ids.chunks(100) {
         let mut form = format!("itemcount={}", chunk.len());
         for (i, id) in chunk.iter().enumerate() {
@@ -166,7 +176,50 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
                                 .and_then(|x| x.as_str())
                                 .unwrap_or("")
                                 .to_string();
-                            meta_map.insert(id.to_string(), (title, preview));
+                            let file_size = item
+                                .get("file_size")
+                                .and_then(|x| {
+                                    x.as_u64()
+                                        .or_else(|| x.as_str().and_then(|s| s.parse::<u64>().ok()))
+                                })
+                                .unwrap_or(0);
+                            let time_updated = item
+                                .get("time_updated")
+                                .and_then(|x| {
+                                    x.as_i64()
+                                        .or_else(|| x.as_str().and_then(|s| s.parse::<i64>().ok()))
+                                })
+                                .unwrap_or(0);
+                            let subscriptions = item
+                                .get("subscriptions")
+                                .and_then(|x| {
+                                    x.as_u64()
+                                        .or_else(|| x.as_str().and_then(|s| s.parse::<u64>().ok()))
+                                })
+                                .unwrap_or(0);
+                            let tags: Vec<String> = item
+                                .get("tags")
+                                .and_then(|x| x.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|t| t.get("tag").and_then(|s| s.as_str()))
+                                        .map(|s| s.trim().to_string())
+                                        .filter(|s| !s.is_empty())
+                                        .take(3)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            meta_map.insert(
+                                id.to_string(),
+                                ItemMeta {
+                                    title,
+                                    preview,
+                                    file_size,
+                                    time_updated,
+                                    subscriptions,
+                                    tags,
+                                },
+                            );
                         }
                     }
                 }
@@ -174,28 +227,32 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
         }
     }
 
-    let collection_title = meta_map
-        .get(&collection_id)
-        .map(|(t, _)| t.clone())
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| format!("Collection {collection_id}"));
+    let col_meta = meta_map.get(&collection_id).cloned().unwrap_or_default();
+    let collection_title = if col_meta.title.is_empty() {
+        format!("Collection {collection_id}")
+    } else {
+        col_meta.title.clone()
+    };
 
+    let mut total_size: u64 = 0;
     let items: Vec<Value> = child_ids
         .into_iter()
         .map(|id| {
-            let (title, preview) = meta_map
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| (format!("Workshop #{id}"), String::new()));
-            let display_title = if title.is_empty() {
+            let meta = meta_map.get(&id).cloned().unwrap_or_default();
+            total_size = total_size.saturating_add(meta.file_size);
+            let display_title = if meta.title.is_empty() {
                 format!("Workshop #{id}")
             } else {
-                title
+                meta.title
             };
             json!({
                 "workshopId": id,
                 "title": display_title,
-                "previewUrl": preview,
+                "previewUrl": meta.preview,
+                "fileSize": meta.file_size,
+                "timeUpdated": meta.time_updated,
+                "subscriptions": meta.subscriptions,
+                "tags": meta.tags,
                 "url": format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"),
             })
         })
@@ -205,6 +262,9 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
         "ok": true,
         "collectionId": collection_id,
         "title": collection_title,
+        "totalSize": total_size,
+        "timeUpdated": col_meta.time_updated,
+        "subscriptions": col_meta.subscriptions,
         "url": format!("https://steamcommunity.com/sharedfiles/filedetails/?id={collection_id}"),
         "items": items,
     })

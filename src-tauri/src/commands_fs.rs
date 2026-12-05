@@ -80,7 +80,13 @@ pub async fn save_file_dialog(app: tauri::AppHandle, default_name: Option<String
 
 #[command]
 pub fn write_file(file_path: String, content: String) -> Result<(), String> {
-    fs::write(PathBuf::from(file_path), content).map_err(|e| e.to_string())
+    let path = PathBuf::from(file_path);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::write(path, content).map_err(|e| e.to_string())
 }
 
 /// Grant the asset protocol access to one file. Mod preview images live

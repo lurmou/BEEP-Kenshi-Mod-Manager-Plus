@@ -758,14 +758,14 @@ Test.mod</pre>
 
   <!-- Steam Collection Import Modal -->
   <div id="collection-modal" class="modal-overlay hidden">
-    <div class="modal-box health-modal">
-      <div class="modal-title" data-i18n="collection.title">Import Steam Workshop Collection</div>
-      <div class="health-body" id="collection-body">
-        <div class="path-picker" style="margin-bottom: 10px;">
+    <div class="modal-box collection-modal-box">
+      <div class="modal-title" data-i18n="collection.title">Use Steam Workshop Collection</div>
+      <div class="collection-body" id="collection-body">
+        <div class="path-picker collection-url-bar">
           <input type="text" id="collection-url-input" data-i18n-placeholder="collection.placeholder" placeholder="Paste Steam Workshop collection URL or ID...">
           <button id="collection-fetch-btn" class="btn btn-primary" data-i18n="collection.fetch">Fetch</button>
         </div>
-        <div id="collection-result"></div>
+        <div id="collection-result" class="collection-result"></div>
       </div>
       <div class="modal-buttons">
         <button id="collection-close-btn" class="btn" data-i18n="health.close">Close</button>
