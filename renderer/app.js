@@ -4025,6 +4025,67 @@ async function runTranslateSync(provider) {
   }
 }
 
+let unilangInstalling = false;
+let unilangInstallStatus = '';
+
+async function startOneClickInstallUnilang() {
+  if (unilangInstalling || !window.api.installUnilangExtension) return;
+  const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
+  unilangInstalling = true;
+  unilangInstallStatus = isZh ? '正在查询 Unilang 最新版本…' : 'Checking latest Unilang release…';
+  renderTranslatePanels();
+
+  let unsub = null;
+  if (window.api.onUnilangInstallProgress) {
+    unsub = window.api.onUnilangInstallProgress((p) => {
+      if (!p) return;
+      if (p.phase === 'downloading') {
+        const mbRec = ((p.received || 0) / (1024 * 1024)).toFixed(1);
+        if (p.total && p.total > 0) {
+          const mbTot = (p.total / (1024 * 1024)).toFixed(1);
+          const pct = Math.min(100, Math.round((p.received / p.total) * 100));
+          unilangInstallStatus = isZh
+            ? `正在下载 Unilang… ${mbRec} / ${mbTot} MB (${pct}%)`
+            : `Downloading Unilang… ${mbRec} / ${mbTot} MB (${pct}%)`;
+        } else {
+          unilangInstallStatus = isZh
+            ? `正在下载 Unilang… ${mbRec} MB`
+            : `Downloading Unilang… ${mbRec} MB`;
+        }
+      } else if (p.message) {
+        unilangInstallStatus = p.message;
+      }
+      renderTranslatePanels();
+    });
+  }
+
+  try {
+    const res = await window.api.installUnilangExtension();
+    if (res && res.ok) {
+      unilangInstallStatus = '';
+      setStatus(
+        isZh
+          ? `Unilang ${res.version || ''} 安装并注册完成！`
+          : `Unilang ${res.version || ''} installed and registered!`,
+        'success',
+      );
+      await refreshTranslateProviders();
+    } else {
+      const errMsg = res?.error || (isZh ? '安装失败' : 'Install failed');
+      unilangInstallStatus = errMsg;
+      setStatus(errMsg, 'error');
+    }
+  } catch (err) {
+    const errMsg = String(err?.message || err);
+    unilangInstallStatus = errMsg;
+    setStatus(errMsg, 'error');
+  } finally {
+    if (typeof unsub === 'function') unsub();
+    unilangInstalling = false;
+    renderTranslatePanels();
+  }
+}
+
 function appendTranslateSection(container = healthBody) {
   if (!window.api?.discoverTranslateProviders || !container) return;
   const section = document.createElement('div');
@@ -4036,12 +4097,55 @@ function appendTranslateSection(container = healthBody) {
 
   const provider = translateProviders[0];
   if (!provider) {
-    section.appendChild(healthRow({
-      label: t('health.translateNoProvider'),
-      detail: t('health.translateNoProviderHint'),
-      actionLabel: t('health.translateRedetect'),
-      onAction: () => refreshTranslateProviders(),
-    }));
+    const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
+    const card = document.createElement('div');
+    card.className = 'ext-card';
+
+    const head = document.createElement('div');
+    head.className = 'ext-card-head';
+    const infoWrap = document.createElement('div');
+    infoWrap.className = 'ext-card-info';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'ext-card-title';
+    titleEl.textContent = isZh ? 'Unilang · 未安装' : 'Unilang · Not installed';
+    const detailEl = document.createElement('div');
+    detailEl.className = 'ext-card-detail';
+    detailEl.textContent = unilangInstallStatus || t('health.translateNoProviderHint');
+    infoWrap.append(titleEl, detailEl);
+    head.appendChild(infoWrap);
+    card.appendChild(head);
+
+    const footer = document.createElement('div');
+    footer.className = 'ext-card-footer';
+    const actions = document.createElement('div');
+    actions.className = 'ext-card-actions';
+
+    const installBtn = healthButton(
+      unilangInstalling
+        ? (isZh ? '正在安装…' : 'Installing…')
+        : (isZh ? '一键安装 Unilang' : 'Install Unilang'),
+      () => startOneClickInstallUnilang(),
+    );
+    installBtn.classList.add('btn-primary');
+    installBtn.disabled = unilangInstalling;
+    actions.appendChild(installBtn);
+
+    const manualBtn = healthButton(
+      isZh ? '打开发布页' : 'Releases',
+      () => window.api.openExternal('https://github.com/lurmou/Unilang/releases'),
+    );
+    actions.appendChild(manualBtn);
+
+    const redetectBtn = healthButton(
+      t('health.translateRedetect'),
+      () => refreshTranslateProviders(),
+    );
+    redetectBtn.disabled = unilangInstalling;
+    actions.appendChild(redetectBtn);
+
+    footer.appendChild(actions);
+    card.appendChild(footer);
+    section.appendChild(card);
     container.appendChild(section);
     return;
   }

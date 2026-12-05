@@ -1552,6 +1552,334 @@ pub async fn eco_translate_cancel(provider_id: String, job_id: String) -> Value 
     }
 }
 
+const UNILANG_GITHUB_REPO: &str = "lurmou/Unilang";
+const UNILANG_RELEASES_URL: &str = "https://github.com/lurmou/Unilang/releases";
+
+fn unilang_install_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("Unilang"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
+            })
+            .map(|p| p.join("Unilang"))
+    }
+}
+
+fn unilang_runtime_file() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("Unilang").join("server.json"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
+            })
+            .map(|p| p.join("Unilang").join("server.json"))
+    }
+}
+
+fn pick_unilang_asset(assets: &[Value]) -> Option<(String, String)> {
+    // Prefer direct Windows standalone server/CLI exe (e.g. unilang.exe / unilang-windows-x64.exe),
+    // excluding desktop shell if a lighter plain unilang exe exists; fall back to any unilang*.exe.
+    let mut preferred: Option<(String, String)> = None;
+    let mut fallback_exe: Option<(String, String)> = None;
+
+    for a in assets {
+        let name = match a.get("name").and_then(|v| v.as_str()) {
+            Some(s) => s,
+            None => continue,
+        };
+        let url = match a.get("browser_download_url").and_then(|v| v.as_str()) {
+            Some(s) => s,
+            None => continue,
+        };
+        let lower = name.to_lowercase();
+        if !lower.contains("unilang") {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            if lower.ends_with(".exe") {
+                if !lower.contains("desktop") && !lower.contains("setup") {
+                    preferred = Some((name.to_string(), url.to_string()));
+                    break;
+                }
+                if fallback_exe.is_none() {
+                    fallback_exe = Some((name.to_string(), url.to_string()));
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            if lower.contains("linux") && !lower.ends_with(".sig") && !lower.ends_with(".sha256") {
+                preferred = Some((name.to_string(), url.to_string()));
+                break;
+            }
+        }
+    }
+
+    preferred.or(fallback_exe)
+}
+
+fn write_unilang_app_card(exe_path: &Path, version: &str) -> Result<PathBuf, String> {
+    let apps_dir = ecosystem_apps_dir().ok_or_else(|| "无法定位本地应用发现目录".to_string())?;
+    fs::create_dir_all(&apps_dir).map_err(|e| format!("创建发现目录失败：{e}"))?;
+    let runtime_file = unilang_runtime_file()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let card = json!({
+        "schemaVersion": 1,
+        "id": "unilang",
+        "name": "Unilang",
+        "version": version.trim_start_matches('v'),
+        "capabilities": [CAPABILITY_TRANSLATE_V1, CAPABILITY_UNITS_V1],
+        "games": ["app-json", "barotrauma", "kenshi", "minecraft", "stellaris"],
+        "runtimeFile": runtime_file,
+        "headlessLaunch": {
+            "exe": exe_path.to_string_lossy(),
+            "args": ["serve", "--idle-exit-min", "15"]
+        },
+        "uiLaunch": {
+            "urlTemplate": "http://127.0.0.1:{port}/{route}"
+        },
+        "updatedAt": now_secs
+    });
+    let card_path = apps_dir.join("unilang.json");
+    let tmp_path = apps_dir.join("unilang.json.tmp");
+    let body = serde_json::to_string_pretty(&card).map_err(|e| e.to_string())?;
+    fs::write(&tmp_path, body).map_err(|e| format!("写入发现清单失败：{e}"))?;
+    fs::rename(&tmp_path, &card_path).map_err(|e| format!("注册发现清单失败：{e}"))?;
+    Ok(card_path)
+}
+
+#[command]
+pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
+    let emit_progress = |phase: &str, received: u64, total: u64, message: &str| {
+        let _ = app.emit(
+            "unilang-install-progress",
+            json!({
+                "phase": phase,
+                "received": received,
+                "total": total,
+                "message": message,
+            }),
+        );
+    };
+
+    let mut builder = reqwest::Client::builder()
+        .user_agent("beep-kenshi-mod-manager-plus")
+        .timeout(Duration::from_secs(180));
+    if let Some(proxy_url) = crate::state::proxy_url(&app) {
+        if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    let client = match builder.build() {
+        Ok(c) => c,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "error": format!("初始化下载客户端失败：{e}"),
+                "releasesUrl": UNILANG_RELEASES_URL,
+            });
+        }
+    };
+
+    emit_progress("checking", 0, 0, "正在查询 Unilang 最新版本…");
+    let api_url = format!("https://api.github.com/repos/{UNILANG_GITHUB_REPO}/releases/latest");
+    let resp = match client.get(&api_url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "error": format!("无法连接 GitHub Releases：{e}"),
+                "releasesUrl": UNILANG_RELEASES_URL,
+            });
+        }
+    };
+    if resp.status().as_u16() == 404 {
+        return json!({
+            "ok": false,
+            "error": "Unilang 尚未在 GitHub Releases 发布安装包，请稍后再试或前往仓库手动下载。",
+            "releasesUrl": UNILANG_RELEASES_URL,
+        });
+    }
+    if !resp.status().is_success() {
+        return json!({
+            "ok": false,
+            "error": format!("查询 Unilang 发布信息失败（HTTP {}）", resp.status().as_u16()),
+            "releasesUrl": UNILANG_RELEASES_URL,
+        });
+    }
+    let release: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "error": format!("解析 GitHub Release 响应失败：{e}"),
+                "releasesUrl": UNILANG_RELEASES_URL,
+            });
+        }
+    };
+
+    let version = release
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0.1.0")
+        .to_string();
+    let assets = release
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let Some((asset_name, download_url)) = pick_unilang_asset(&assets) else {
+        return json!({
+            "ok": false,
+            "error": format!("最新版本 {version} 中未找到适用的 unilang.exe 安装包，请前往发布页手动下载。"),
+            "releasesUrl": UNILANG_RELEASES_URL,
+        });
+    };
+
+    let Some(install_dir) = unilang_install_dir() else {
+        return json!({
+            "ok": false,
+            "error": "无法定位本地安装目录（LOCALAPPDATA）",
+            "releasesUrl": UNILANG_RELEASES_URL,
+        });
+    };
+    if let Err(e) = fs::create_dir_all(&install_dir) {
+        return json!({
+            "ok": false,
+            "error": format!("创建安装目录失败：{e}"),
+            "releasesUrl": UNILANG_RELEASES_URL,
+        });
+    }
+
+    let bin_name = if cfg!(windows) { "unilang.exe" } else { "unilang" };
+    let target_exe = install_dir.join(bin_name);
+    let tmp_exe = install_dir.join(format!("{bin_name}.downloading"));
+
+    emit_progress("downloading", 0, 0, &format!("正在下载 {asset_name}…"));
+    let dl_resp = match client.get(&download_url).send().await {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => {
+            return json!({
+                "ok": false,
+                "error": format!("下载失败（HTTP {}）", r.status().as_u16()),
+                "releasesUrl": UNILANG_RELEASES_URL,
+            });
+        }
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "error": format!("下载中断：{e}"),
+                "releasesUrl": UNILANG_RELEASES_URL,
+            });
+        }
+    };
+
+    let total_bytes = dl_resp.content_length().unwrap_or(0);
+    let mut file = match fs::File::create(&tmp_exe) {
+        Ok(f) => f,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "error": format!("创建临时文件失败：{e}"),
+                "releasesUrl": UNILANG_RELEASES_URL,
+            });
+        }
+    };
+
+    let mut stream = dl_resp.bytes_stream();
+    let mut received: u64 = 0;
+    let mut last_emit = Instant::now();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = match chunk_res {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_exe);
+                return json!({
+                    "ok": false,
+                    "error": format!("下载流中断：{e}"),
+                    "releasesUrl": UNILANG_RELEASES_URL,
+                });
+            }
+        };
+        if let Err(e) = std::io::Write::write_all(&mut file, &chunk) {
+            let _ = fs::remove_file(&tmp_exe);
+            return json!({
+                "ok": false,
+                "error": format!("写入文件失败：{e}"),
+                "releasesUrl": UNILANG_RELEASES_URL,
+            });
+        }
+        received += chunk.len() as u64;
+        if last_emit.elapsed() >= Duration::from_millis(120) {
+            emit_progress("downloading", received, total_bytes, &asset_name);
+            last_emit = Instant::now();
+        }
+    }
+    drop(file);
+
+    if received == 0 {
+        let _ = fs::remove_file(&tmp_exe);
+        return json!({
+            "ok": false,
+            "error": "下载文件为空，安装已取消。",
+            "releasesUrl": UNILANG_RELEASES_URL,
+        });
+    }
+
+    emit_progress("registering", received, total_bytes, "正在注册 Unilang 扩展…");
+    if target_exe.exists() {
+        let _ = fs::remove_file(&target_exe);
+    }
+    if let Err(e) = fs::rename(&tmp_exe, &target_exe) {
+        let _ = fs::remove_file(&tmp_exe);
+        return json!({
+            "ok": false,
+            "error": format!("替换可执行文件失败（可能正在运行中）：{e}"),
+            "releasesUrl": UNILANG_RELEASES_URL,
+        });
+    }
+
+    let card_path = match write_unilang_app_card(&target_exe, &version) {
+        Ok(p) => p,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "error": e,
+                "releasesUrl": UNILANG_RELEASES_URL,
+            });
+        }
+    };
+
+    emit_progress("done", received, total_bytes, "安装完成");
+    json!({
+        "ok": true,
+        "version": version,
+        "exePath": target_exe.to_string_lossy(),
+        "cardPath": card_path.to_string_lossy(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

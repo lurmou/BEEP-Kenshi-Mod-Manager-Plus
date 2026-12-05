@@ -93,6 +93,20 @@
       targetLang: options?.targetLang,
     }),
     ecoTranslateCancel: (providerId, jobId) => invoke('eco_translate_cancel', { providerId, jobId }),
+    installUnilangExtension: () => invoke('install_unilang_extension'),
+    onUnilangInstallProgress: (callback) => {
+      const globalTauri = window.__TAURI__;
+      if (globalTauri?.event?.listen) {
+        const unlisten = globalTauri.event.listen('unilang-install-progress', (event) => {
+          callback(event.payload);
+        });
+        if (unlisten && typeof unlisten.then === 'function') {
+          return () => { unlisten.then((fn) => fn()); };
+        }
+        return unlisten;
+      }
+      return subscribable('unilangInstallProgress')(callback);
+    },
     onTranslateProgress: (callback) => {
       const globalTauri = window.__TAURI__;
       if (globalTauri?.event?.listen) {

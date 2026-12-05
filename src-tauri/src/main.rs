@@ -88,6 +88,7 @@ fn main() {
             commands_ecosystem::eco_translate_preview,
             commands_ecosystem::eco_translate_sync,
             commands_ecosystem::eco_translate_cancel,
+            commands_ecosystem::install_unilang_extension,
             updater::check_for_update,
             updater::download_update,
             mods::discover_mods,
