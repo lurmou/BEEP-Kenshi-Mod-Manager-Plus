@@ -325,5 +325,11 @@
   "health.translatePhaseCovered": "Tümü kapsandı ({patch} içinde {covered} girdi korundu)",
   "health.translatePhaseNone": "Tüm etkin modlar zaten çevrilmiş",
   "health.translatePhaseCancelledSaved": "İptal edildi ({done}/{total}; {saved} girdi {patch} içine kaydedildi)",
-  "health.translatePhaseCancelled": "İptal edildi ({done}/{total}; ilerleme Unilang TM içine kaydedildi)"
+  "health.translatePhaseCancelled": "İptal edildi ({done}/{total}; ilerleme Unilang TM içine kaydedildi)",
+  "toolbar.extensions": "Uzantılar",
+  "extensions.title": "Uzantılar",
+  "extensions.tooltip": "Yerel uzantıları yönet (mod çevirisi vb.)",
+  "extensions.refresh": "Yenile",
+  "extensions.openPanel": "Uzantıları aç",
+  "health.translateSection": "Mod Çevirisi"
 }

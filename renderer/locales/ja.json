@@ -325,5 +325,11 @@
   "health.translatePhaseCovered": "すべて翻訳済み（{patch} の {covered} 箇所を保持）",
   "health.translatePhaseNone": "翻訳が必要な項目はありません",
   "health.translatePhaseCancelledSaved": "キャンセル済み（{done}/{total} 完了・{saved} 件を {patch} に保存）",
-  "health.translatePhaseCancelled": "キャンセル済み（{done}/{total} 完了・TMに保存済み）"
+  "health.translatePhaseCancelled": "キャンセル済み（{done}/{total} 完了・TMに保存済み）",
+  "toolbar.extensions": "拡張機能",
+  "extensions.title": "拡張機能",
+  "extensions.tooltip": "ローカル拡張機能（MOD翻訳など）を管理",
+  "extensions.refresh": "更新",
+  "extensions.openPanel": "拡張機能を開く",
+  "health.translateSection": "MOD 翻訳"
 }

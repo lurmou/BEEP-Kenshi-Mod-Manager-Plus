@@ -325,5 +325,11 @@
   "health.translatePhaseCovered": "Tudo coberto ({covered} entradas mantidas em {patch})",
   "health.translatePhaseNone": "Todos os mods ativos já estão traduzidos",
   "health.translatePhaseCancelledSaved": "Cancelado ({done}/{total}; {saved} entradas salvas em {patch})",
-  "health.translatePhaseCancelled": "Cancelado ({done}/{total}; progresso salvo no Unilang TM)"
+  "health.translatePhaseCancelled": "Cancelado ({done}/{total}; progresso salvo no Unilang TM)",
+  "toolbar.extensions": "Extensões",
+  "extensions.title": "Extensões",
+  "extensions.tooltip": "Gerenciar extensões locais (tradução de mods, etc.)",
+  "extensions.refresh": "Atualizar",
+  "extensions.openPanel": "Abrir extensões",
+  "health.translateSection": "Tradução de mods"
 }

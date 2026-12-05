@@ -325,5 +325,11 @@
   "health.translatePhaseCovered": "Всё покрыто (сохранено {covered} строк в {patch})",
   "health.translatePhaseNone": "Все активные моды уже переведены",
   "health.translatePhaseCancelledSaved": "Отменено ({done}/{total}; {saved} строк сохранено в {patch})",
-  "health.translatePhaseCancelled": "Отменено ({done}/{total}; прогресс сохранён в Unilang TM)"
+  "health.translatePhaseCancelled": "Отменено ({done}/{total}; прогресс сохранён в Unilang TM)",
+  "toolbar.extensions": "Расширения",
+  "extensions.title": "Расширения",
+  "extensions.tooltip": "Управление локальными расширениями (перевод модов и др.)",
+  "extensions.refresh": "Обновить",
+  "extensions.openPanel": "Открыть расширения",
+  "health.translateSection": "Перевод модов"
 }

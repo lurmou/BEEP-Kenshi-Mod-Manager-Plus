@@ -325,5 +325,11 @@
   "health.translatePhaseCovered": "모두 번역됨 ({patch}의 {covered}개 항목 유지)",
   "health.translatePhaseNone": "추가로 번역할 항목이 없습니다",
   "health.translatePhaseCancelledSaved": "취소됨 ({done}/{total} 완료 · {saved}개 항목을 {patch}에 저장)",
-  "health.translatePhaseCancelled": "취소됨 ({done}/{total} 완료 · Unilang TM에 저장됨)"
+  "health.translatePhaseCancelled": "취소됨 ({done}/{total} 완료 · Unilang TM에 저장됨)",
+  "toolbar.extensions": "확장",
+  "extensions.title": "확장",
+  "extensions.tooltip": "로컬 확장 기능 관리 (모드 번역 등)",
+  "extensions.refresh": "새로고침",
+  "extensions.openPanel": "확장 열기",
+  "health.translateSection": "모드 번역"
 }

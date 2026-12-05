@@ -119,6 +119,9 @@
           <button id="ai-sort-menu-btn" class="btn dropdown-trigger" data-i18n="toolbar.aiSort">AI Sort</button>
         </div>
         <div class="btn-group">
+          <button id="extensions-btn" class="btn" data-i18n="toolbar.extensions" data-i18n-title="extensions.tooltip" title="Manage local extensions">Extensions</button>
+        </div>
+        <div class="btn-group">
           <button id="save-btn" class="btn btn-primary" data-i18n="toolbar.save">Save Load Order</button>
           <button id="play-btn" class="btn btn-play">&#9654; <span data-i18n="toolbar.play">Play</span></button>
         </div>
@@ -737,6 +740,18 @@ Test.mod</pre>
       <div class="modal-buttons">
         <button id="health-refresh-btn" class="btn" data-i18n="health.recheck">Re-check</button>
         <button id="health-close-btn" class="btn btn-primary" data-i18n="health.close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Extensions Modal -->
+  <div id="extensions-modal" class="modal-overlay hidden">
+    <div class="modal-box health-modal">
+      <div class="modal-title" data-i18n="extensions.title">Extensions</div>
+      <div id="extensions-body" class="health-body"></div>
+      <div class="modal-buttons">
+        <button id="extensions-refresh-btn" class="btn" data-i18n="extensions.refresh">Refresh</button>
+        <button id="extensions-close-btn" class="btn btn-primary" data-i18n="health.close">Close</button>
       </div>
     </div>
   </div>

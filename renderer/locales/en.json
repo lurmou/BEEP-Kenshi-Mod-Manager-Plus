@@ -165,7 +165,7 @@
   "health.depSourceRequired": "Required item",
   "health.depSourceSearch": "Workshop search",
   "health.openInSteam": "Open in Steam",
-  "health.translateSection": "Mod Translation (Ecosystem)",
+  "health.translateSection": "Mod Translation",
   "health.translateNoProvider": "No local translation provider detected",
   "health.translateNoProviderHint": "Install Unilang (or any mod.translate.v1 tool) to generate incremental Chinese patches.",
   "health.translateRedetect": "Re-scan",
@@ -609,5 +609,10 @@
   "health.translatePhaseCovered": "All enabled mods covered ({covered} entries preserved in {patch})",
   "health.translatePhaseNone": "All enabled mods are already localized",
   "health.translatePhaseCancelledSaved": "Cancelled ({done}/{total} done; saved {saved} entries to {patch})",
-  "health.translatePhaseCancelled": "Cancelled ({done}/{total} done; progress saved in Unilang TM)"
+  "health.translatePhaseCancelled": "Cancelled ({done}/{total} done; progress saved in Unilang TM)",
+  "toolbar.extensions": "Extensions",
+  "extensions.title": "Extensions",
+  "extensions.tooltip": "Manage local extensions (e.g. mod translation)",
+  "extensions.refresh": "Refresh",
+  "extensions.openPanel": "Open Extensions"
 }

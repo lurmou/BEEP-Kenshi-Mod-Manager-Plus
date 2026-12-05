@@ -154,7 +154,7 @@
   "health.depSourceRequired": "作者声明前置",
   "health.depSourceSearch": "工坊搜索",
   "health.openInSteam": "在 Steam 打开",
-  "health.translateSection": "模组汉化扩展（生态联动）",
+  "health.translateSection": "模组翻译",
   "health.translateNoProvider": "未检测到本机翻译扩展",
   "health.translateNoProviderHint": "安装并启动过一次 Unilang（或任意实现 mod.translate.v1 的工具）即可一键生成增量汉化补丁。",
   "health.translateRedetect": "重新检测",
@@ -609,5 +609,10 @@
   "health.translatePhaseCovered": "所有启用模组均已完成（已保留 {patch} 中的 {covered} 处译文）",
   "health.translatePhaseNone": "所有启用模组均已覆盖，无需额外翻译",
   "health.translatePhaseCancelledSaved": "已取消（完成 {done}/{total}，已将 {saved} 处译文写入 {patch}）",
-  "health.translatePhaseCancelled": "已取消（完成 {done}/{total}，进度已保存至 Unilang 主库）"
+  "health.translatePhaseCancelled": "已取消（完成 {done}/{total}，进度已保存至 Unilang 主库）",
+  "toolbar.extensions": "扩展",
+  "extensions.title": "扩展",
+  "extensions.tooltip": "管理本地扩展（如模组翻译）",
+  "extensions.refresh": "刷新状态",
+  "extensions.openPanel": "打开扩展"
 }

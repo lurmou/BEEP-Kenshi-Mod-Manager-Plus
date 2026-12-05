@@ -3036,6 +3036,9 @@ const healthModal = document.getElementById('health-modal');
 const healthBody = document.getElementById('health-body');
 const healthBtn = document.getElementById('health-btn');
 const healthBadge = document.getElementById('health-badge');
+const extensionsModal = document.getElementById('extensions-modal');
+const extensionsBody = document.getElementById('extensions-body');
+const extensionsBtn = document.getElementById('extensions-btn');
 
 let pendingWorkshopUpdates = [];
 let checkingWorkshopUpdates = false;
@@ -3637,12 +3640,21 @@ let translateJob = null;
 let translateBusy = false;
 let translateUnlisten = null;
 
+function renderTranslatePanels() {
+  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+    renderExtensionsModal();
+  }
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+}
+
 function ensureTranslateListener() {
   if (translateUnlisten || !window.api?.onTranslateProgress) return;
   translateUnlisten = window.api.onTranslateProgress(async (payload) => {
     if (!payload) return;
     translateJob = payload;
-    renderHealthModal();
+    renderTranslatePanels();
     if (payload.state === 'succeeded') {
       translateBusy = false;
       await autoEnqueueTranslationPatch(payload.patchFilename || 'Unilang_ZH_Patch.mod');
@@ -3655,7 +3667,7 @@ function ensureTranslateListener() {
     } else if (payload.state === 'cancelled') {
       translateBusy = false;
       setStatus(payload.message || t('health.translateCancelled'), 'info');
-      renderHealthModal();
+      renderTranslatePanels();
     }
   });
 }
@@ -3665,7 +3677,7 @@ async function refreshTranslateProviders() {
   try {
     const res = await window.api.discoverTranslateProviders();
     translateProviders = res?.providers || [];
-    renderHealthModal();
+    renderTranslatePanels();
   } catch { /* ignore */ }
 }
 
@@ -3766,14 +3778,14 @@ function setTranslateTargetLang(code) {
   try {
     localStorage.setItem('beep.translate.targetLang', code);
   } catch (_) {}
-  renderHealthModal();
+  renderTranslatePanels();
 }
 
 async function runTranslatePreview(provider) {
   if (translateBusy || !provider) return;
   translateBusy = true;
   translatePreview = null;
-  renderHealthModal();
+  renderTranslatePanels();
   try {
     const mods = buildOrderedTranslateMods();
     const targetLang = currentTranslateTargetLang();
@@ -3788,7 +3800,7 @@ async function runTranslatePreview(provider) {
     setStatus(String(e?.message || e || t('health.translateFailed')), 'error');
   } finally {
     translateBusy = false;
-    renderHealthModal();
+    renderTranslatePanels();
   }
 }
 
@@ -3797,7 +3809,7 @@ async function runTranslateSync(provider) {
   ensureTranslateListener();
   translateBusy = true;
   translateJob = { state: 'queued', done: 0, total: 0, message: t('health.translateStarting') };
-  renderHealthModal();
+  renderTranslatePanels();
   try {
     const mods = buildOrderedTranslateMods();
     const targetLang = currentTranslateTargetLang();
@@ -3811,21 +3823,21 @@ async function runTranslateSync(provider) {
       translateBusy = false;
       translateJob = null;
       setStatus(res?.error || t('health.translateFailed'), 'error');
-      renderHealthModal();
+      renderTranslatePanels();
     } else if (res.jobId) {
       translateJob = { ...translateJob, jobId: res.jobId };
-      renderHealthModal();
+      renderTranslatePanels();
     }
   } catch (e) {
     translateBusy = false;
     translateJob = null;
     setStatus(String(e?.message || e || t('health.translateFailed')), 'error');
-    renderHealthModal();
+    renderTranslatePanels();
   }
 }
 
-function appendTranslateSection() {
-  if (!window.api?.discoverTranslateProviders) return;
+function appendTranslateSection(container = healthBody) {
+  if (!window.api?.discoverTranslateProviders || !container) return;
   const section = document.createElement('div');
   section.className = 'health-section';
   const heading = document.createElement('div');
@@ -3841,7 +3853,7 @@ function appendTranslateSection() {
       actionLabel: t('health.translateRedetect'),
       onAction: () => refreshTranslateProviders(),
     }));
-    healthBody.appendChild(section);
+    container.appendChild(section);
     return;
   }
 
@@ -4047,7 +4059,7 @@ function formatTranslatePhaseMessage(job, pct) {
         isCancelling ? t('health.translateCancelling') : t('health.translateCancel'),
         () => {
           translateJob = { ...translateJob, state: 'cancelling', message: t('health.translateCancelling') };
-          renderHealthModal();
+          renderTranslatePanels();
           window.api.ecoTranslateCancel(provider.id, translateJob.jobId).catch(() => {});
         },
       );
@@ -4057,7 +4069,58 @@ function formatTranslatePhaseMessage(job, pct) {
     section.appendChild(progRow);
   }
 
+  container.appendChild(section);
+}
+
+function appendTranslateHealthShortcut() {
+  if (!window.api?.discoverTranslateProviders) return;
+  const provider = translateProviders[0];
+  if (!provider) return;
+  const section = document.createElement('div');
+  section.className = 'health-section';
+  const heading = document.createElement('div');
+  heading.className = 'health-section-title';
+  heading.textContent = t('extensions.title');
+  section.appendChild(heading);
+
+  const statusText = provider.online
+    ? t('health.translateOnline', { version: provider.version || '' })
+    : t('health.translateOffline');
+  const detail = translatePreview
+    ? (translatePreview.totalMissingUnits === 0 && Number(translatePreview.patchCoveredUnits || 0) > 0
+      ? t('health.translateAllCovered', { covered: Number(translatePreview.patchCoveredUnits || 0) })
+      : t('health.translatePreviewSummary', {
+        units: translatePreview.totalMissingUnits,
+        chars: translatePreview.missingChars,
+      }))
+    : t('health.translateReadyHint');
+  section.appendChild(healthRow({
+    label: `${provider.name} · ${statusText}`,
+    detail,
+    actionLabel: t('extensions.openPanel'),
+    onAction: () => {
+      closeHealthModal();
+      openExtensionsModal();
+    },
+  }));
   healthBody.appendChild(section);
+}
+
+function renderExtensionsModal() {
+  if (!extensionsBody) return;
+  extensionsBody.innerHTML = '';
+  appendTranslateSection(extensionsBody);
+}
+
+function openExtensionsModal() {
+  renderExtensionsModal();
+  refreshTranslateProviders();
+  extensionsModal?.classList.remove('hidden');
+  document.getElementById('extensions-close-btn')?.focus();
+}
+
+function closeExtensionsModal() {
+  extensionsModal?.classList.add('hidden');
 }
 
 function appendUpdateSection(health) {
@@ -4260,8 +4323,8 @@ function renderHealthModal() {
     summary.appendChild(row);
   }
 
-  // The long lists stay behind a toggle so the modal opens on decisions only.
-  appendTranslateSection();
+  // Keep Health Check focused on diagnostics, with a compact jump to Extensions.
+  appendTranslateHealthShortcut();
 
   const toggle = document.createElement('button');
   toggle.className = 'btn btn-small health-more-toggle';
@@ -4434,6 +4497,15 @@ document.getElementById('health-refresh-btn').addEventListener('click', () => {
 });
 healthModal.addEventListener('click', (e) => {
   if (e.target === healthModal) closeHealthModal();
+});
+extensionsBtn?.addEventListener('click', openExtensionsModal);
+document.getElementById('extensions-close-btn')?.addEventListener('click', closeExtensionsModal);
+document.getElementById('extensions-refresh-btn')?.addEventListener('click', () => {
+  refreshTranslateProviders();
+  renderExtensionsModal();
+});
+extensionsModal?.addEventListener('click', (e) => {
+  if (e.target === extensionsModal) closeExtensionsModal();
 });
 
 // ===== Dependency graph =====
