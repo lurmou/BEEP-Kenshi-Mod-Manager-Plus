@@ -3797,14 +3797,21 @@ function appendTranslateSection() {
   const previewDetail = (() => {
     if (!translatePreview) return t('health.translateReadyHint');
     const covered = Number(translatePreview.patchCoveredUnits || 0);
+    const keptOriginal = Number(translatePreview.patchKeptOriginalUnits || 0);
+    const translatedZh = Math.max(0, covered - keptOriginal);
     if (translatePreview.totalMissingUnits === 0 && covered > 0) {
-      return `已全部汉化（Unilang 补丁已覆盖 ${covered} 条）`;
+      return keptOriginal > 0
+        ? `已全部汉化（补丁译文 ${translatedZh} 条 · 另有 ${keptOriginal} 条短词/代号保留原文）`
+        : `已全部汉化（Unilang 补丁已覆盖 ${covered} 条）`;
     }
     const base = t('health.translatePreviewSummary', {
       units: translatePreview.totalMissingUnits,
       chars: translatePreview.missingChars,
     });
-    return covered > 0 ? `${base} · 补丁已覆盖 ${covered} 条` : base;
+    if (covered <= 0) return base;
+    return keptOriginal > 0
+      ? `${base} · 补丁译文 ${translatedZh} 条（${keptOriginal} 条保留原文）`
+      : `${base} · 补丁已覆盖 ${covered} 条`;
   })();
   const row = healthActionRow({
     label: `${provider.name} · ${statusText}`,

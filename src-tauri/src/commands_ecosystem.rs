@@ -517,6 +517,7 @@ pub async fn eco_translate_preview(
                 "runningGame": running_game,
                 "patchFilename": PATCH_FILENAME,
                 "patchCoveredUnits": analysis.covered_by_patch.len(),
+                "patchKeptOriginalUnits": analysis.patch_kept_original_units,
                 "totalMissingUnits": analysis.total_missing_units,
                 "missingChars": analysis.missing_chars,
                 "mods": mod_rows,

@@ -141,6 +141,7 @@ pub struct KenshiOrderAnalysis {
     pub mods: Vec<KenshiModSummary>,
     pub missing: Vec<KenshiStringEntry>,
     pub covered_by_patch: Vec<(KenshiStringEntry, String)>,
+    pub patch_kept_original_units: usize,
     pub total_missing_units: usize,
     pub missing_chars: usize,
 }
@@ -589,6 +590,7 @@ pub fn analyze_load_order(
 
     let mut missing = Vec::new();
     let mut covered_by_patch = Vec::new();
+    let mut patch_kept_original_units = 0usize;
     let mut total_missing_units = 0usize;
     let mut missing_chars = 0usize;
 
@@ -608,6 +610,9 @@ pub fn analyze_load_order(
                 if let (Some(p_idx), Some(zh)) = (patch_idx, patch_entries.get(&key)) {
                     if p_idx > idx {
                         translated += 1;
+                        if !contains_cjk(zh) {
+                            patch_kept_original_units += 1;
+                        }
                         covered_by_patch.push((e, zh.clone()));
                         continue;
                     }
@@ -631,6 +636,7 @@ pub fn analyze_load_order(
         mods: summaries,
         missing,
         covered_by_patch,
+        patch_kept_original_units,
         total_missing_units,
         missing_chars,
     }
@@ -979,6 +985,7 @@ mod tests {
         );
         assert_eq!(kept_latin.total_missing_units, 0);
         assert_eq!(kept_latin.covered_by_patch.len(), 2);
+        assert_eq!(kept_latin.patch_kept_original_units, 1);
 
         let _ = fs::remove_dir_all(&dir);
     }
