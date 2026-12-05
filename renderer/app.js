@@ -5081,7 +5081,7 @@ function renderProfileMenu() {
       del.textContent = t('profiles.delete');
       if (!canDelete) {
         del.disabled = true;
-        del.title = (currentLang || '').startsWith('zh')
+        del.title = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh')
           ? '至少保留一个档案'
           : 'At least one profile must remain';
       } else {
@@ -6793,7 +6793,7 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
 
       const colTitle = col?.querySelector('.column-title')?.textContent?.trim() || '';
       const label = targetMod.displayName || targetMod.filename;
-      const isZh = (currentLang || '').startsWith('zh');
+      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
       setStatus(
         colTitle
           ? (isZh ? `已定位：${label}（${colTitle}）` : `Located: ${label} (${colTitle})`)
@@ -6823,7 +6823,7 @@ function renderCollapsibleDepList(container, items, renderItem, limit = 6) {
       const toggle = document.createElement('button');
       toggle.type = 'button';
       toggle.className = 'dep-toggle-btn';
-      const isZh = (currentLang || '').startsWith('zh');
+      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
       toggle.textContent = expanded
         ? (isZh ? '收起 ▴' : 'Show less ▴')
         : (isZh ? `展开全部 (共 ${items.length} 项) ▾` : `Show all (${items.length}) ▾`);
