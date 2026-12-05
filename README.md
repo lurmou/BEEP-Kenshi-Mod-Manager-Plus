@@ -24,7 +24,11 @@ Download the latest archive from [Releases](https://github.com/lurmou/BEEP-Kensh
 
 ## What's new in 1.4
 
-- **Tauri 2 and Rust backend** — the Electron shell was replaced while the renderer was kept, cutting the download from about 116 MB to about 6.4 MB.
+- **Tauri 2 and Rust backend** — the Electron shell was replaced while the renderer was kept, cutting the release binary to ~11 MB (down from ~158 MB), with Rayon parallel `.mod` scanning and zero-admin NTFS directory junctions.
+- **Extensions & multi-language mod translation ([Unilang](https://github.com/lurmou/Unilang))** — dedicated **Extensions** toolbar entry supporting 11 target languages (`zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `ru`, `pl`, `tr`), official Kenshi `.po` glossary seeding across 8 languages, cross-mod deduplication, adaptive concurrency, incremental `Unilang_<LANG>_Patch.mod` merging, and partial patch saving on cancel.
+- **Steam Workshop Collection import** — paste any Steam Collection URL or ID from the Profile menu to compare installed vs. missing mods, open direct subscribe links, and apply the collection order as a new Profile without touching your current setup.
+- **Import List diff preview** — preview `+enabled / -disabled / ~moved / !missing` changes before importing a `.txt` mod list, with a choice to import as a new Profile or overwrite the current one.
+- **Auto-find missing dependencies** — resolves missing required mods via Steam Workshop metadata and links directly to their Workshop pages.
 - **Health Check** — one place that lists only the decisions that need attention, with direct fixes for missing or inactive dependencies, load-order problems, duplicate copies, Workshop updates and unreadable mod files.
 - **Load-order backups** — every change keeps the previous `mods.cfg`, with the latest ten timestamped copies available for restore from the application.
 - **Load profiles** — save and switch between different sets of enabled mods. Switching a profile does not rewrite `mods.cfg` until you save or launch the game.
