@@ -3819,13 +3819,21 @@ function appendTranslateSection() {
   previewBtn.disabled = translateBusy;
   actions.appendChild(previewBtn);
 
-  const syncBtn = healthButton(t('health.translateSync'), () => runTranslateSync(provider));
+  const coveredUnits = Number(translatePreview?.patchCoveredUnits || 0);
+  const missingUnits = Number(translatePreview?.totalMissingUnits || 0);
+  const syncLabel = !translatePreview || coveredUnits === 0
+    ? t('health.translateSync')
+    : (missingUnits === 0 ? '刷新汉化包' : '增量更新汉化包');
+  const syncBtn = healthButton(syncLabel, () => runTranslateSync(provider));
+  syncBtn.title = coveredUnits > 0
+    ? '仅翻译新增缺译条目，并与现有 Unilang_ZH_Patch.mod 合并更新（不会新建第二个补丁）'
+    : '扫描缺译并生成 Unilang_ZH_Patch.mod 增量汉化补丁';
   syncBtn.disabled = translateBusy || (translatePreview && translatePreview.runningGame);
   actions.appendChild(syncBtn);
 
   if (provider.hasUi) {
     actions.appendChild(healthButton(t('health.translateOpenUi'), () => {
-      const route = translatePreview && !translatePreview.hasEngine ? '#/engines' : '';
+      const route = translatePreview && !translatePreview.hasEngine ? '#/engines' : '#/?game=kenshi';
       window.api.openTranslateProviderUi(provider.id, route).catch(() => {});
     }));
   }

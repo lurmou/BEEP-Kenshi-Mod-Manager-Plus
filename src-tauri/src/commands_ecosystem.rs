@@ -346,7 +346,7 @@ async fn ensure_endpoint(card: &AppCard) -> Result<ResolvedEndpoint, String> {
     cmd.args(&launch.args);
     #[cfg(windows)]
     {
-        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd.spawn()
         .map_err(|e| format!("启动 {} 后台服务失败：{e}", card.name))?;

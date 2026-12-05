@@ -515,7 +515,10 @@ pub fn analyze_load_order(
             if let Ok(entries) = parse_kenshi_mod_strings(&m.path, &m.id, &m.name) {
                 patch_idx = Some(idx);
                 for e in entries {
-                    if contains_cjk(&e.text) {
+                    // Any non-empty entry already written to Unilang_ZH_Patch.mod has been
+                    // processed (including short proper nouns / codes intentionally kept in
+                    // Latin script like "MK-II"), so count it as covered to avoid infinite loops.
+                    if !e.text.trim().is_empty() {
                         patch_entries.insert((e.item_type, e.string_id, e.field), e.text);
                     }
                 }
@@ -950,6 +953,32 @@ mod tests {
         );
         assert_eq!(before.total_missing_units, 2);
         assert!(before.covered_by_patch.is_empty());
+
+        // Non-CJK entries intentionally kept as-is inside Unilang_ZH_Patch.mod (e.g. "MK-II")
+        // should still count as covered and not loop forever as missing.
+        let code_mod = dir.join("Code.mod");
+        let code_patch = dir.join("CodePatch.mod");
+        write_sample_mod(&code_mod, 16, "MK-II", "Standard issue.");
+        write_sample_mod(&code_patch, 16, "MK-II", "标准制式。");
+        let kept_latin = analyze_load_order(
+            &[
+                KenshiModInput {
+                    id: "Code.mod".into(),
+                    name: "Code".into(),
+                    path: code_mod,
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: PATCH_FILENAME.into(),
+                    name: PATCH_FOLDER.into(),
+                    path: code_patch,
+                    enabled: true,
+                },
+            ],
+            &[],
+        );
+        assert_eq!(kept_latin.total_missing_units, 0);
+        assert_eq!(kept_latin.covered_by_patch.len(), 2);
 
         let _ = fs::remove_dir_all(&dir);
     }
