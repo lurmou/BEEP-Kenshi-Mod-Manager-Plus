@@ -4,7 +4,7 @@
 //! Maintained solely in BEEP Plus so Unilang stays game-format agnostic via
 //! `units.translate.v1`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -633,6 +633,155 @@ pub fn analyze_load_order(
     }
 }
 
+fn unescape_po_quoted(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let inner = trimmed.strip_prefix('"')?.strip_suffix('"')?;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => break,
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
+fn is_official_glossary_record_type(record_type: &str) -> bool {
+    matches!(
+        record_type,
+        "FACTION"
+            | "TOWN"
+            | "RACE"
+            | "WEAPON"
+            | "ARMOUR"
+            | "ITEM"
+            | "BUILDING"
+            | "RESEARCH"
+            | "CROSSBOW"
+            | "ANIMAL_CHARACTER"
+    )
+}
+
+/// Extract authoritative Chinese terminology strictly from Kenshi's official
+/// `locale/zh_CN/gamedata.po` (never from third-party fan-translation mods).
+///
+/// Only short name entries (`msgctxt "<TYPE>,<NAME>,"` with empty field suffix)
+/// for core entity types (factions, towns, races, weapons, armour, items,
+/// buildings, research, crossbows, animals) are included.
+pub fn extract_official_kenshi_terms(game_dir: &Path) -> Vec<(String, String, String)> {
+    let po_path = game_dir.join("locale").join("zh_CN").join("gamedata.po");
+    let Ok(content) = fs::read_to_string(&po_path) else {
+        return Vec::new();
+    };
+    parse_official_kenshi_po_terms(&content)
+}
+
+pub fn parse_official_kenshi_po_terms(content: &str) -> Vec<(String, String, String)> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Field {
+        None,
+        Ctx,
+        Id,
+        Str,
+    }
+
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cur_field = Field::None;
+    let mut msgctxt = String::new();
+    let mut msgid = String::new();
+    let mut msgstr = String::new();
+
+    let flush = |msgctxt: &mut String,
+                 msgid: &mut String,
+                 msgstr: &mut String,
+                 seen: &mut HashSet<String>,
+                 out: &mut Vec<(String, String, String)>| {
+        let ctx = msgctxt.trim();
+        let src = msgid.trim();
+        let tgt = msgstr.trim();
+        // Official Kenshi name entries use `msgctxt "<TYPE>,<NAME>,"` (trailing comma, no field name).
+        if ctx.ends_with(',') {
+            if let Some(rec_type) = ctx.split(',').next() {
+                let src_len = src.chars().count();
+                if is_official_glossary_record_type(rec_type)
+                    && (3..=48).contains(&src_len)
+                    && !src.contains('\n')
+                    && !tgt.is_empty()
+                    && !tgt.contains('\n')
+                    && src != tgt
+                    && contains_cjk(tgt)
+                    && src.chars().any(|c| c.is_ascii_alphabetic())
+                {
+                    let key = src.to_ascii_lowercase();
+                    if seen.insert(key) {
+                        out.push((
+                            src.to_string(),
+                            tgt.to_string(),
+                            format!("official:{rec_type}"),
+                        ));
+                    }
+                }
+            }
+        }
+        msgctxt.clear();
+        msgid.clear();
+        msgstr.clear();
+    };
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            flush(&mut msgctxt, &mut msgid, &mut msgstr, &mut seen, &mut out);
+            cur_field = Field::None;
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("msgctxt ") {
+            if let Some(s) = unescape_po_quoted(rest) {
+                msgctxt.push_str(&s);
+                cur_field = Field::Ctx;
+            }
+        } else if let Some(rest) = line.strip_prefix("msgid ") {
+            if let Some(s) = unescape_po_quoted(rest) {
+                msgid.push_str(&s);
+                cur_field = Field::Id;
+            }
+        } else if let Some(rest) = line.strip_prefix("msgstr ") {
+            if let Some(s) = unescape_po_quoted(rest) {
+                msgstr.push_str(&s);
+                cur_field = Field::Str;
+            }
+        } else if line.starts_with('"') {
+            if let Some(s) = unescape_po_quoted(line) {
+                match cur_field {
+                    Field::Ctx => msgctxt.push_str(&s),
+                    Field::Id => msgid.push_str(&s),
+                    Field::Str => msgstr.push_str(&s),
+                    Field::None => {}
+                }
+            }
+        }
+    }
+    flush(&mut msgctxt, &mut msgid, &mut msgstr, &mut seen, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -803,5 +952,38 @@ mod tests {
         assert!(before.covered_by_patch.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_official_kenshi_po_terms_keeps_entity_names_and_skips_descriptions() {
+        let po = r#"
+msgctxt "FACTION,The Holy Nation,"
+msgid "The Holy Nation"
+msgstr "圣国"
+
+msgctxt "BUILDING,Ancient Citadel,Description"
+msgid "A bad place"
+msgstr "恶土"
+
+msgctxt "WEAPON,Falling Sun,"
+msgid "Falling Sun"
+msgstr "落日"
+"#;
+        let terms = parse_official_kenshi_po_terms(po);
+        assert_eq!(
+            terms,
+            vec![
+                (
+                    "The Holy Nation".to_string(),
+                    "圣国".to_string(),
+                    "official:FACTION".to_string()
+                ),
+                (
+                    "Falling Sun".to_string(),
+                    "落日".to_string(),
+                    "official:WEAPON".to_string()
+                ),
+            ]
+        );
     }
 }

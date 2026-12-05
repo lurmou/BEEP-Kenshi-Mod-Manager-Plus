@@ -7,7 +7,7 @@
 
 use crate::kenshi_patch::{
     KenshiModInput, KenshiStringEntry, PATCH_FILENAME, analyze_load_order, build_override_records,
-    is_kenshi_running, patch_path, write_kenshi_patch_mod,
+    extract_official_kenshi_terms, is_kenshi_running, patch_path, write_kenshi_patch_mod,
 };
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
@@ -828,9 +828,78 @@ async fn run_units_stream_sync(
         return;
     }
 
+fn seeded_official_games() -> &'static Mutex<HashSet<String>> {
+    static SEEDED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SEEDED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+async fn seed_official_kenshi_terms_once(
+    client: &reqwest::Client,
+    ep: &ResolvedEndpoint,
+    game_dir: &Path,
+) {
+    let key = game_dir.to_string_lossy().to_ascii_lowercase();
+    if let Ok(guard) = seeded_official_games().lock() {
+        if guard.contains(&key) {
+            return;
+        }
+    }
+    let dir_owned = game_dir.to_path_buf();
+    let terms = match tokio::task::spawn_blocking(move || extract_official_kenshi_terms(&dir_owned))
+        .await
+    {
+        Ok(t) if !t.is_empty() => t,
+        _ => return,
+    };
+    let payload_terms: Vec<Value> = terms
+        .into_iter()
+        .map(|(source, target, note)| json!({ "source": source, "target": target, "note": note }))
+        .collect();
+    let mut req = client
+        .post(format!("{}/api/v1/terms/import", ep.base_url))
+        .json(&json!({
+            "game": "kenshi",
+            "targetLang": "zh-CN",
+            "terms": payload_terms,
+        }));
+    if !ep.token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", ep.token));
+    }
+    if let Ok(resp) = req.send().await {
+        if resp.status().is_success() {
+            if let Ok(mut guard) = seeded_official_games().lock() {
+                guard.insert(key);
+            }
+        }
+    }
+}
+
+fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let mut out: String = trimmed.chars().take(max_chars).collect();
+        out.push('…');
+        out
+    }
+}
+
     // Cross-mod source deduplication: translate each unique normalized source
     // string once, then fan translations back out to every matching mod entry.
     let all_missing = analysis.missing;
+    let mut entity_siblings: HashMap<(String, i32, String), Vec<(String, String)>> = HashMap::new();
+    for entry in &all_missing {
+        entity_siblings
+            .entry((
+                entry.mod_id.clone(),
+                entry.item_type,
+                entry.string_id.clone(),
+            ))
+            .or_default()
+            .push((entry.field_type_hint(), entry.text.clone()));
+    }
+    let entity_siblings = Arc::new(entity_siblings);
     let mut mod_order: Vec<(String, String)> = Vec::new();
     let mut by_mod: HashMap<String, Vec<KenshiStringEntry>> = HashMap::new();
     let mut seen_norm: HashSet<String> = HashSet::new();
@@ -872,6 +941,10 @@ async fn run_units_stream_sync(
             return;
         }
     };
+
+    // Best-effort seed official Kenshi terminology (from locale/zh_CN/gamedata.po only)
+    // into Unilang's game:kenshi glossary once per session.
+    seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path)).await;
 
     let shared = Arc::new(Mutex::new(StreamProgressState {
         dedup_saved,
@@ -971,6 +1044,7 @@ async fn run_units_stream_sync(
                 emit_rich(&st_guard, "running");
             }
 
+            let siblings_ref = Arc::clone(&entity_siblings);
             in_flight.push(async move {
                 if cancel.load(Ordering::Relaxed) {
                     return BatchOutcome::Cancelled;
@@ -979,10 +1053,24 @@ async fn run_units_stream_sync(
                     .entries
                     .iter()
                     .map(|e| {
+                        let hint = e.field_type_hint();
+                        let related: Vec<String> = siblings_ref
+                            .get(&(e.mod_id.clone(), e.item_type, e.string_id.clone()))
+                            .map(|list| {
+                                list.iter()
+                                    .filter(|(f, t)| *f != hint && t != &e.text)
+                                    .take(2)
+                                    .map(|(f, t)| {
+                                        format!("{f}: {}", truncate_related_snippet(t, 140))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
                         json!({
                             "key": e.unit_key(),
                             "source": e.text,
-                            "fieldType": e.field_type_hint(),
+                            "fieldType": hint,
+                            "related": related,
                             "existingTarget": Value::Null,
                         })
                     })
