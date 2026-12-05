@@ -2460,7 +2460,7 @@ function syncModCategories() {
 
 // ===== Rendering =====
 
-function renderColumns() {
+function renderColumns(opts = {}) {
   // Two copies of one filename must never land in different columns.
   syncDuplicateCategories();
   // Preserve scroll position across re-renders
@@ -2545,19 +2545,21 @@ function renderColumns() {
   // Clear just-moved tracking after cards are created
   justMovedMods.clear();
 
-  // Restore scroll positions after layout
-  requestAnimationFrame(() => {
-    columnsContainer.scrollTop = savedScrollTop;
-    columnsContainer.scrollLeft = savedScrollLeft;
-    // Restore pinned panel scroll
-    const newPinnedMods = document.querySelector('#pinned-uncat-panel .column-mods');
-    if (newPinnedMods) newPinnedMods.scrollTop = savedPinnedScroll;
-    // Restore per-column scroll positions
-    for (const col of document.querySelectorAll('.column-mods')) {
-      const catId = col.closest('.category-column')?.dataset.category;
-      if (catId && savedColScrolls[catId]) col.scrollTop = savedColScrolls[catId];
-    }
-  });
+  // Restore scroll positions after layout (skipped when locateAndSelectMod is scrolling to a target)
+  if (!opts.skipScrollRestore) {
+    requestAnimationFrame(() => {
+      columnsContainer.scrollTop = savedScrollTop;
+      columnsContainer.scrollLeft = savedScrollLeft;
+      // Restore pinned panel scroll
+      const newPinnedMods = document.querySelector('#pinned-uncat-panel .column-mods');
+      if (newPinnedMods) newPinnedMods.scrollTop = savedPinnedScroll;
+      // Restore per-column scroll positions
+      for (const col of document.querySelectorAll('.column-mods')) {
+        const catId = col.closest('.category-column')?.dataset.category;
+        if (catId && savedColScrolls[catId]) col.scrollTop = savedColScrolls[catId];
+      }
+    });
+  }
 
   updateDetailPanel();
   updateDepStatus();
@@ -3023,6 +3025,7 @@ function createModCard(mod, catColor, globalOrder) {
     }
     selectedMod = mod;
     lastClickedMod = mod;
+    detailBackStack.length = 0;
     renderColumns();
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
   });
@@ -6676,6 +6679,13 @@ function resolveInstalledModByDep(depName) {
 function renderDetailBackBar() {
   const bar = document.getElementById('detail-back-bar');
   if (!bar) return;
+  while (
+    detailBackStack.length > 0 &&
+    selectedMod &&
+    detailBackStack[detailBackStack.length - 1].filename === selectedMod.filename
+  ) {
+    detailBackStack.pop();
+  }
   if (detailBackStack.length === 0) {
     bar.classList.add('hidden');
     bar.innerHTML = '';
@@ -6724,60 +6734,49 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
   selectedMod = targetMod;
   selectedMods = new Set([targetMod.filename]);
   lastClickedMod = targetMod;
-  renderColumns();
+  renderColumns({ skipScrollRestore: true });
   switchTab(tabDetails);
   renderDetailBackBar();
 
-  // Wait two frames so renderColumns()'s single-rAF scroll restoration finishes first,
-  // then center BOTH the category column on the board and the mod card inside its column.
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      const matches = Array.from(document.querySelectorAll('.mod-card')).filter(
-        (el) => el.dataset.filename === targetMod.filename,
-      );
-      const card =
-        matches.find((el) => !el.classList.contains('mod-shadowed')) || matches[0];
-      if (!card) return;
+  const scrollAndHighlight = (playPulse) => {
+    const matches = Array.from(document.querySelectorAll('.mod-card')).filter(
+      (el) => el.dataset.filename === targetMod.filename,
+    );
+    const card =
+      matches.find((el) => !el.classList.contains('mod-shadowed')) || matches[0];
+    if (!card) return;
 
-      const col = card.closest('.category-column');
-      const modsList = card.closest('.column-mods');
+    const col = card.closest('.category-column');
+    const modsList = card.closest('.column-mods');
 
-      // 1. Center the target category column inside #category-columns using exact rect delta.
-      if (col && columnsContainer && columnsContainer.contains(col)) {
-        const cRect = columnsContainer.getBoundingClientRect();
-        const colRect = col.getBoundingClientRect();
-        if (verticalLayout) {
-          const deltaTop = colRect.top - cRect.top - (cRect.height - colRect.height) / 2;
-          const maxTop = Math.max(0, columnsContainer.scrollHeight - columnsContainer.clientHeight);
-          columnsContainer.scrollTo({
-            top: Math.min(maxTop, Math.max(0, columnsContainer.scrollTop + deltaTop)),
-            behavior: 'smooth',
-          });
-        } else {
-          const deltaLeft = colRect.left - cRect.left - (cRect.width - colRect.width) / 2;
-          const maxLeft = Math.max(0, columnsContainer.scrollWidth - columnsContainer.clientWidth);
-          columnsContainer.scrollTo({
-            left: Math.min(maxLeft, Math.max(0, columnsContainer.scrollLeft + deltaLeft)),
-            behavior: 'smooth',
-          });
-        }
-      }
-
-      // 2. Center the target card vertically inside its column mod list.
-      if (modsList) {
-        const listRect = modsList.getBoundingClientRect();
-        const cardRect = card.getBoundingClientRect();
-        const deltaTop = cardRect.top - listRect.top - (listRect.height - cardRect.height) / 2;
-        const maxTop = Math.max(0, modsList.scrollHeight - modsList.clientHeight);
-        modsList.scrollTo({
-          top: Math.min(maxTop, Math.max(0, modsList.scrollTop + deltaTop)),
-          behavior: 'smooth',
-        });
+    // 1. Scroll the target category column into center of #category-columns directly
+    // (direct scrollLeft/scrollTop assignment cannot be cancelled by WebView2 smooth-scroll quirks).
+    if (col && columnsContainer && columnsContainer.contains(col)) {
+      const cRect = columnsContainer.getBoundingClientRect();
+      const colRect = col.getBoundingClientRect();
+      if (verticalLayout) {
+        const deltaTop = colRect.top - cRect.top - (cRect.height - colRect.height) / 2;
+        const maxTop = Math.max(0, columnsContainer.scrollHeight - columnsContainer.clientHeight);
+        columnsContainer.scrollTop = Math.min(maxTop, Math.max(0, columnsContainer.scrollTop + deltaTop));
       } else {
-        card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        const deltaLeft = colRect.left - cRect.left - (cRect.width - colRect.width) / 2;
+        const maxLeft = Math.max(0, columnsContainer.scrollWidth - columnsContainer.clientWidth);
+        columnsContainer.scrollLeft = Math.min(maxLeft, Math.max(0, columnsContainer.scrollLeft + deltaLeft));
       }
+    }
 
-      // 3. Play unmistakable high-contrast amber pulse highlight on card and column header.
+    // 2. Scroll the target card vertically into center of its column mod list.
+    if (modsList) {
+      const listRect = modsList.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const deltaTop = cardRect.top - listRect.top - (listRect.height - cardRect.height) / 2;
+      const maxTop = Math.max(0, modsList.scrollHeight - modsList.clientHeight);
+      modsList.scrollTop = Math.min(maxTop, Math.max(0, modsList.scrollTop + deltaTop));
+    } else {
+      card.scrollIntoView({ block: 'center', inline: 'center' });
+    }
+
+    if (playPulse) {
       card.classList.remove('jump-highlight');
       void card.offsetWidth;
       card.classList.add('jump-highlight');
@@ -6791,8 +6790,21 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
         col.classList.add('jump-col-highlight');
         setTimeout(() => col.classList.remove('jump-col-highlight'), 2000);
       }
-    });
-  });
+
+      const colTitle = col?.querySelector('.column-title')?.textContent?.trim() || '';
+      const label = targetMod.displayName || targetMod.filename;
+      const isZh = (currentLang || '').startsWith('zh');
+      setStatus(
+        colTitle
+          ? (isZh ? `已定位：${label}（${colTitle}）` : `Located: ${label} (${colTitle})`)
+          : (isZh ? `已定位：${label}` : `Located: ${label}`),
+        'info',
+      );
+    }
+  };
+
+  requestAnimationFrame(() => scrollAndHighlight(true));
+  setTimeout(() => scrollAndHighlight(false), 80);
 }
 
 function renderCollapsibleDepList(container, items, renderItem, limit = 6) {
