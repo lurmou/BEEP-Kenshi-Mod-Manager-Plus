@@ -240,6 +240,7 @@ pub async fn discover_translate_providers() -> Value {
             "id": card.id,
             "name": card.name,
             "version": if !live_version.is_empty() { live_version } else { card.version },
+            "capabilities": card.capabilities,
             "online": online,
             "port": port,
             "canAutoStart": card.headless_launch.is_some(),
@@ -527,8 +528,12 @@ mod tests {
               "id": "unilang",
               "name": "Unilang",
               "version": "0.1.0",
-              "capabilities": ["mod.translate.v1"],
+              "capabilities": ["mod.translate.v1", "units.translate.v1"],
               "games": ["kenshi", "barotrauma"],
+              "headlessLaunch": {
+                "exe": "C:\\Unilang\\unilang.exe",
+                "args": ["serve", "--idle-exit-min", "15"]
+              },
               "futureField": "ignored"
             }"#,
         )
@@ -549,6 +554,11 @@ mod tests {
         let cards = load_app_cards_from(&dir);
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].id, "unilang");
+        assert!(cards[0].capabilities.contains(&"units.translate.v1".to_string()));
+        assert_eq!(
+            cards[0].headless_launch.as_ref().unwrap().args,
+            vec!["serve", "--idle-exit-min", "15"]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
