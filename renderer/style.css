@@ -4627,3 +4627,179 @@ body.kenshi-theme .mod-note-badge {
 .search-hidden-hint.hidden {
   display: none;
 }
+
+/* Kenshi Theme overrides for Extensions, AI Export, Steam Collection & Toolbar additions */
+body.kenshi-theme .ext-card {
+  background: #362d25;
+  border-color: #6b5b49;
+}
+
+body.kenshi-theme .ext-card-title {
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .ext-card-detail,
+body.kenshi-theme .ext-lang-label {
+  color: #bfa98a;
+}
+
+body.kenshi-theme .ext-card-footer {
+  border-top-color: #57493a;
+}
+
+body.kenshi-theme .ext-lang-select {
+  background: #2b231c;
+  color: #f0e2c8;
+  border-color: #6e5d4b;
+}
+
+body.kenshi-theme .ext-lang-select:hover,
+body.kenshi-theme .ext-lang-select:focus {
+  border-color: #d4a862;
+}
+
+body.kenshi-theme .ext-lang-select option {
+  background: #2b231c;
+  color: #f0e2c8;
+}
+
+body.kenshi-theme .ai-export-option {
+  background: #362d25;
+  border-color: #6b5b49;
+}
+
+body.kenshi-theme .ai-export-option:hover {
+  background: #3f352c;
+  border-color: #d4a862;
+}
+
+body.kenshi-theme .ai-export-option-title {
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .ai-export-option p {
+  color: #c2ae92;
+}
+
+body.kenshi-theme .ai-export-count {
+  color: #e0b36a !important;
+}
+
+body.kenshi-theme .ai-export-recommended {
+  color: #93c47d;
+}
+
+body.kenshi-theme .collection-overview {
+  background: #362d25;
+  border-color: #6b5b49;
+}
+
+body.kenshi-theme .collection-title-text,
+body.kenshi-theme .collection-stat-val,
+body.kenshi-theme .collection-row-title {
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .collection-meta-sub,
+body.kenshi-theme .collection-stat-label,
+body.kenshi-theme .collection-row-meta,
+body.kenshi-theme .collection-row-idx,
+body.kenshi-theme .collection-mode-label,
+body.kenshi-theme .collection-empty {
+  color: #bfa98a;
+}
+
+body.kenshi-theme .collection-stat-card {
+  background: #2c241d;
+  border-color: #5c4d3e;
+}
+
+body.kenshi-theme .collection-stat-val.is-installed {
+  color: #93c47d;
+}
+
+body.kenshi-theme .collection-stat-val.is-missing {
+  color: #e6b450;
+}
+
+body.kenshi-theme .collection-progress-track {
+  background: #272019;
+}
+
+body.kenshi-theme .collection-progress-fill {
+  background: linear-gradient(90deg, #b86842, #d4a862);
+}
+
+body.kenshi-theme .collection-mode-bar {
+  background: #2d251e;
+  border-color: #5c4d3e;
+}
+
+body.kenshi-theme .collection-mode-group {
+  background: #231c16;
+}
+
+body.kenshi-theme .collection-mode-btn {
+  color: #bfa98a;
+}
+
+body.kenshi-theme .collection-mode-btn.active {
+  background: rgba(171, 90, 66, 0.38);
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .collection-tab {
+  background: #362d25;
+  border-color: #6b5b49;
+  color: #d4c3a8;
+}
+
+body.kenshi-theme .collection-tab:hover {
+  background: #44392f;
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .collection-tab.active {
+  background: rgba(171, 90, 66, 0.35);
+  border-color: #c47654;
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .collection-search-input {
+  background: #2b231c;
+  border-color: #6e5d4b;
+  color: #f0e2c8;
+}
+
+body.kenshi-theme .collection-search-input:focus {
+  border-color: #d4a862;
+}
+
+body.kenshi-theme .collection-list {
+  background: #2d251e;
+  border-color: #5c4d3e;
+}
+
+body.kenshi-theme .collection-row {
+  border-bottom-color: #45392d;
+}
+
+body.kenshi-theme .collection-row:hover {
+  background: rgba(212, 168, 98, 0.08);
+}
+
+body.kenshi-theme .collection-tag-chip {
+  background: rgba(212, 168, 98, 0.14);
+  color: #d4c3a8;
+}
+
+body.kenshi-theme .uncat-warning-bar {
+  background: rgba(212, 168, 98, 0.14);
+  border-bottom-color: rgba(212, 168, 98, 0.38);
+  color: #f4dca6;
+}
+
+body.kenshi-theme .search-hidden-hint {
+  color: #e0b36a;
+  border-color: rgba(212, 168, 98, 0.45);
+}

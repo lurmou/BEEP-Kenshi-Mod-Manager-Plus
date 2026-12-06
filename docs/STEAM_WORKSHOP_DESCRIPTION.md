@@ -59,7 +59,7 @@ A lightweight (~11 MB), fast, open-source mod manager for Kenshi (Windows 10/11)
 [*][b]100% Open Source (MIT License):[/b] [url=https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus]BEEP Kenshi Mod Manager Plus[/url] · [url=https://github.com/lurmou/Unilang]Unilang Translator[/url].
 [*][b]Privacy & Permissions:[/b] Only accesses Kenshi/Workshop folders and its own settings folder. No telemetry, no background service, and never reads Steam account credentials. Connects to the internet only when you check updates, look up Workshop info/collections, or run translations.
 [*][b]Windows SmartScreen Notice:[/b] Because the app does not use a paid commercial certificate, Windows may show a prompt on first launch — click [b]More info → Run anyway[/b].
-[*][b]Main Executable (v1.5.0) SHA-256:[/b] [code]199c9d787e59f3f2727cdd3397c23c92986eae97eab7db5f51214511374de8e9[/code] (verifiable on GitHub Releases & VirusTotal).
+[*][b]Main Executable (v1.5.0) SHA-256:[/b] [code]88c941764f4b9a77aac2088df55e0d6be8a31c10e4f8ce2263e5a39e308cffb5[/code] (verifiable on GitHub Releases & VirusTotal).
 [*][b]Unilang Extension (v0.1.0) SHA-256:[/b] [code]838fa31073d2af0b4d3157acdeaff4c41abaad4c36e19343c12dcb3cbd36b117[/code] (verifiable on GitHub Releases & VirusTotal).
 [/list]
 
@@ -124,7 +124,7 @@ Based on [url=https://github.com/Derthi/BEEP-Kenshi-Mod-Manager]BEEP Kenshi Mod 
 [*][b]完全开源（MIT 协议）：[/b][url=https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus]BEEP Kenshi Mod Manager Plus[/url] · [url=https://github.com/lurmou/Unilang]Unilang 翻译扩展[/url]，全部源码公开，可随时审查或自行编译。
 [*][b]权限与隐私透明：[/b]仅访问 Kenshi 游戏目录、创意工坊目录及程序自身设置目录；无后台常驻、无数据统计、不读取 Steam 账号信息。仅在你主动检查更新、查询工坊信息/合集或执行翻译时联网。
 [*][b]Windows 安全提示说明：[/b]因未使用付费商业证书签名，首次打开可能弹出系统提示，点击「更多信息 → 仍要运行」即可。
-[*][b]主程序校验（v1.5.0）：[/b]SHA-256 [code]199c9d787e59f3f2727cdd3397c23c92986eae97eab7db5f51214511374de8e9[/code]（可在 GitHub Releases 与 VirusTotal 核验）。
+[*][b]主程序校验（v1.5.0）：[/b]SHA-256 [code]88c941764f4b9a77aac2088df55e0d6be8a31c10e4f8ce2263e5a39e308cffb5[/code]（可在 GitHub Releases 与 VirusTotal 核验）。
 [*][b]Unilang 扩展校验（v0.1.0）：[/b]SHA-256 [code]838fa31073d2af0b4d3157acdeaff4c41abaad4c36e19343c12dcb3cbd36b117[/code]（可在 GitHub Releases 与 VirusTotal 核验）。
 [/list]
 
