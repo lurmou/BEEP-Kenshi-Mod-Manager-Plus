@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: README (English)
+    url: https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/blob/main/README.md
+    about: Features, installation, and usage guide
+  - name: 中文说明 (README.zh-CN)
+    url: https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/blob/main/README.zh-CN.md
+    about: 功能介绍与使用说明
+  - name: Contributing Guide
+    url: https://github.com/lurmou/BEEP-Kenshi-Mod-Manager-Plus/blob/main/CONTRIBUTING.md
+    about: Development setup, conventions, and verification checklist
