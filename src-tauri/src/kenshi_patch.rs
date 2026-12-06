@@ -4,6 +4,8 @@
 //! Maintained solely in BEEP Plus so Unilang stays game-format agnostic via
 //! `units.translate.v1`.
 
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -168,6 +170,7 @@ pub struct KenshiOverrideRecord {
     pub id_number: i32,
     pub string_id: String,
     pub item_name: String,
+    pub renamed: bool,
     pub string_props: Vec<(String, String)>,
 }
 
@@ -191,11 +194,174 @@ pub struct KenshiModSummary {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PatchManifestEntry {
+    pub source_hash: String,
+    pub target: String,
+    pub status: String, // "translated" | "kept_original"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PatchManifest {
+    pub version: u32,
+    pub target_lang: String,
+    pub entries: HashMap<String, PatchManifestEntry>,
+}
+
+pub fn manifest_path_for_patch(patch_path: &Path) -> PathBuf {
+    let mut name = patch_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| PATCH_FOLDER.to_string());
+    name.push_str(".manifest.json");
+    patch_path.with_file_name(name)
+}
+
+pub fn source_text_hash(text: &str) -> String {
+    let norm = text.trim().replace("\r\n", "\n");
+    let digest = Sha256::digest(norm.as_bytes());
+    let mut hex = String::with_capacity(16);
+    for b in &digest[..8] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+fn manifest_entry_key(item_type: i32, string_id: &str, field: &KenshiField) -> String {
+    match field {
+        KenshiField::Name => format!("{item_type}|{string_id}|name"),
+        KenshiField::Prop(p) => format!("{item_type}|{string_id}|prop:{p}"),
+    }
+}
+
+fn is_short_verbatim_code(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let char_count = trimmed.chars().count();
+    let word_count = trimmed.split_whitespace().count();
+    word_count == 1 || (word_count <= 2 && char_count <= 12)
+}
+
+pub fn load_patch_manifest(patch_path: &Path) -> Option<PatchManifest> {
+    let mpath = manifest_path_for_patch(patch_path);
+    let raw = fs::read_to_string(&mpath).ok()?;
+    let manifest: PatchManifest = serde_json::from_str(&raw).ok()?;
+    if manifest.version >= 1 {
+        Some(manifest)
+    } else {
+        None
+    }
+}
+
+pub fn write_patch_manifest(patch_path: &Path, manifest: &PatchManifest) -> Result<(), String> {
+    let mpath = manifest_path_for_patch(patch_path);
+    if let Some(parent) = mpath.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?;
+    let tmp = mpath.with_extension("json.tmp");
+    fs::write(&tmp, body).map_err(|e| e.to_string())?;
+    if mpath.exists() {
+        let _ = fs::remove_file(&mpath);
+    }
+    fs::rename(&tmp, &mpath).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Atomically write both `Unilang_<LANG>_Patch.mod` (game override binary) and
+/// `Unilang_<LANG>_Patch.manifest.json` (source-of-truth state with `source_hash`).
+/// Returns `(override_record_count, translated_entry_count)`.
+pub fn write_kenshi_patch_bundle(
+    patch_path: &Path,
+    target_lang: &str,
+    pairs: &[(KenshiStringEntry, String)],
+    existing_kept_original: &[KenshiStringEntry],
+) -> Result<(usize, usize), String> {
+    let lang = canonical_target_lang(target_lang);
+    let non_latin = uses_non_latin_script(&lang);
+
+    let mut manifest = PatchManifest {
+        version: 1,
+        target_lang: lang.clone(),
+        entries: HashMap::with_capacity(pairs.len() + existing_kept_original.len()),
+    };
+
+    for e in existing_kept_original {
+        let key = manifest_entry_key(e.item_type, &e.string_id, &e.field);
+        manifest.entries.insert(
+            key,
+            PatchManifestEntry {
+                source_hash: source_text_hash(&e.text),
+                target: e.text.clone(),
+                status: "kept_original".to_string(),
+            },
+        );
+    }
+
+    let mut mod_pairs: Vec<(KenshiStringEntry, String)> = Vec::with_capacity(pairs.len());
+    let mut deps_seen = HashSet::new();
+    let mut deps = Vec::new();
+
+    for (entry, target) in pairs {
+        let trimmed_target = target.trim();
+        if trimmed_target.is_empty() {
+            continue;
+        }
+        let is_translated = if non_latin {
+            text_matches_target_script(trimmed_target, &lang)
+                || (lang == "ja" && contains_cjk(trimmed_target))
+        } else {
+            !trimmed_target.eq_ignore_ascii_case(entry.text.trim())
+        };
+
+        let key = manifest_entry_key(entry.item_type, &entry.string_id, &entry.field);
+        let src_hash = source_text_hash(&entry.text);
+
+        if is_translated {
+            manifest.entries.insert(
+                key,
+                PatchManifestEntry {
+                    source_hash: src_hash,
+                    target: target.clone(),
+                    status: "translated".to_string(),
+                },
+            );
+            if deps_seen.insert(entry.mod_id.clone()) {
+                deps.push(entry.mod_id.clone());
+            }
+            mod_pairs.push((entry.clone(), target.clone()));
+        } else if is_short_verbatim_code(&entry.text) {
+            // Short proper nouns / codes (e.g. "MK-II", "Ray") kept verbatim:
+            // record in manifest so they do not infinite-loop, without polluting `.mod`.
+            manifest.entries.insert(
+                key,
+                PatchManifestEntry {
+                    source_hash: src_hash,
+                    target: entry.text.clone(),
+                    status: "kept_original".to_string(),
+                },
+            );
+        }
+        // Long multi-word English strings echoed verbatim by a rate-limited/failing
+        // engine are intentionally NOT recorded as covered so the next sync retries them.
+    }
+
+    let overrides = build_override_records(&mod_pairs);
+    let override_count = overrides.len();
+    write_kenshi_patch_mod(patch_path, &deps, &overrides)?;
+    write_patch_manifest(patch_path, &manifest)?;
+    Ok((override_count, mod_pairs.len()))
+}
+
 #[derive(Debug, Clone)]
 pub struct KenshiOrderAnalysis {
     pub mods: Vec<KenshiModSummary>,
     pub missing: Vec<KenshiStringEntry>,
     pub covered_by_patch: Vec<(KenshiStringEntry, String)>,
+    pub kept_original_entries: Vec<KenshiStringEntry>,
     pub patch_kept_original_units: usize,
     pub total_missing_units: usize,
     pub missing_chars: usize,
@@ -315,23 +481,48 @@ fn is_translatable_name_type(item_type: i32) -> bool {
         | 7 // RACE
         | 10 // FACTION
         | 13 // TOWN
+        | 16 // LIMB / BODY_PART
         | 21 // RESEARCH
         | 46 // CONTAINER
+        | 50 // WEAPON_MODEL
+        | 51 // WEAPON_MANUFACTURER
         | 52 // SQUAD_TEMPLATE
         | 64 // NEW_GAME_STARTOFF
+        | 71 // FACTION_CAMPAIGN
         | 76 // ANIMAL_CHARACTER
         | 77 // UNIQUE_SQUAD_TEMPLATE
         | 78 // FACTION_TEMPLATE
+        | 86 // NEST_ITEM
+        | 87 // BELT / LANTERN_ITEM
+        | 95 // BIOME_GROUP
         | 97 // FARM_DATA
+        | 100 // RACE_GROUP
+        | 101 // ARTIFACTS
+        | 102 // MAP_ITEM
+        | 104 // CULTURE / FACTION_STYLE
         | 107 // CROSSBOW
+        | 111 // LIMB_REPLACEMENT
     )
 }
 
-fn is_translatable_prop_key(key: &str) -> bool {
+fn is_translatable_prop_key(item_type: i32, key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
     if matches!(
         lower.as_str(),
         "description" | "text" | "title" | "notes" | "word" | "name"
+    ) {
+        return true;
+    }
+    if matches!(
+        (item_type, lower.as_str()),
+        (0, "building category" | "building group" | "inventory content name")
+            | (13, "unexplored name")
+            | (21, "category")
+            | (51, "company description")
+            | (52, "building name")
+            | (62, "string")
+            | (64, "difficulty" | "style")
+            | (93, "display name")
     ) {
         return true;
     }
@@ -345,13 +536,19 @@ fn is_translatable_prop_key(key: &str) -> bool {
 
 fn looks_like_internal_identifier(trimmed: &str) -> bool {
     // Pure snake_case / SCREAMING_SNAKE_CASE code IDs without spaces (e.g. `armour_plate_01`, `NPC_01`).
+    // Keep mixed-case prefixed UI names like `SP_CageOfShame` translatable.
     if !trimmed.contains(' ')
         && trimmed.contains('_')
         && trimmed
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
-        return true;
+        let has_camel_word = trimmed
+            .split('_')
+            .any(|seg| seg.len() >= 4 && seg.chars().any(|c| c.is_ascii_uppercase()) && seg.chars().any(|c| c.is_ascii_lowercase()));
+        if !has_camel_word {
+            return true;
+        }
     }
     // Pure version tags like `v1.0`, `v2.3.1`, `V1.0b`.
     if let Some(rest) = trimmed
@@ -446,6 +643,15 @@ pub fn parse_kenshi_mod_strings(
     mod_id: &str,
     mod_name: &str,
 ) -> Result<Vec<KenshiStringEntry>, String> {
+    parse_kenshi_mod_strings_inner(path, mod_id, mod_name, false)
+}
+
+fn parse_kenshi_mod_strings_inner(
+    path: &Path,
+    mod_id: &str,
+    mod_name: &str,
+    patch_mode: bool,
+) -> Result<Vec<KenshiStringEntry>, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.len() > MAX_FILE_BYTES {
         return Err(format!("file too large ({} bytes)", meta.len()));
@@ -460,14 +666,19 @@ pub fn parse_kenshi_mod_strings(
     if file_version <= 15 {
         return Err(format!("unsupported .mod version {file_version}"));
     }
-    let _version = cur.read_i32()?;
     if file_version >= 17 {
-        let _extra = cur.read_i32()?;
+        let header_len = cur.read_i32()?;
+        if header_len < 0 || 8usize.saturating_add(header_len as usize) > buf.len() {
+            return Err(format!("invalid v17 header length {header_len}"));
+        }
+        cur.offset = 8 + header_len as usize;
+    } else {
+        let _version = cur.read_i32()?;
+        let _author = cur.read_string()?;
+        let _description = cur.read_string()?;
+        let _dependencies = cur.read_string()?;
+        let _references = cur.read_string()?;
     }
-    let _author = cur.read_string()?;
-    let _description = cur.read_string()?;
-    let _dependencies = cur.read_string()?;
-    let _references = cur.read_string()?;
     let _last_id = cur.read_i32()?;
 
     let item_count = cur.read_count()?;
@@ -479,9 +690,15 @@ pub fn parse_kenshi_mod_strings(
         let id_number = cur.read_i32()?;
         let item_name = cur.read_string()?;
         let string_id = cur.read_string()?;
-        let _flags = cur.read_i32()?;
+        let flags = cur.read_i32()? as u32;
+        // In patch_mode (reading our own Unilang_*_Patch.mod), only treat `item_name`
+        // as an actual override when the Kenshi RENAMED bit (0x02) is set. Records that
+        // only translated Description/text0 carry flags = 0x80000001 (bit 0x02 clear),
+        // so their placeholder English `item_name` must NOT mark Name as translated.
+        let name_is_override = !patch_mode || (flags & 0x0000_0002) != 0;
 
-        if !string_id.is_empty()
+        if name_is_override
+            && !string_id.is_empty()
             && is_translatable_name_type(item_type)
             && looks_like_translatable_text(&item_name)
         {
@@ -527,7 +744,7 @@ pub fn parse_kenshi_mod_strings(
             let key = cur.read_string()?;
             let value = cur.read_string()?;
             if !string_id.is_empty()
-                && is_translatable_prop_key(&key)
+                && is_translatable_prop_key(item_type, &key)
                 && looks_like_translatable_text(&value)
             {
                 entries.push(KenshiStringEntry {
@@ -619,7 +836,15 @@ pub fn write_kenshi_patch_mod(
         write_i32(&mut out, rec.id_number);
         write_string(&mut out, &rec.item_name);
         write_string(&mut out, &rec.string_id);
-        write_i32(&mut out, 0);
+        // Kenshi v16 override flags:
+        // 0x80000003 = MODIFIED | RENAMED (required for Kenshi to apply item_name overrides)
+        // 0x80000001 = MODIFIED only (for string_props overrides such as text0 / Description)
+        let flags: i32 = if rec.renamed {
+            0x8000_0003u32 as i32
+        } else {
+            0x8000_0001u32 as i32
+        };
+        write_i32(&mut out, flags);
 
         write_i32(&mut out, 0); // bools
         write_i32(&mut out, 0); // floats
@@ -658,11 +883,13 @@ pub fn build_override_records(
             id_number: entry.id_number,
             string_id: entry.string_id.clone(),
             item_name: entry.original_name.clone(),
+            renamed: false,
             string_props: Vec::new(),
         });
         match &entry.field {
             KenshiField::Name => {
                 rec.item_name = zh.clone();
+                rec.renamed = true;
             }
             KenshiField::Prop(prop) => {
                 if let Some(existing) = rec.string_props.iter_mut().find(|(k, _)| k == prop) {
@@ -698,6 +925,7 @@ pub fn analyze_load_order_for_lang(
     let mut summaries: Vec<KenshiModSummary> = Vec::with_capacity(mods.len());
     let mut winners: HashMap<(i32, String, KenshiField), (usize, String)> = HashMap::new();
     let mut patch_entries: HashMap<(i32, String, KenshiField), String> = HashMap::new();
+    let mut patch_manifest: Option<PatchManifest> = None;
     let mut patch_idx: Option<usize> = None;
 
     for (idx, m) in mods.iter().enumerate() {
@@ -728,12 +956,13 @@ pub fn analyze_load_order_for_lang(
             continue;
         }
         if m.id.eq_ignore_ascii_case(&patch_filename) {
-            if let Ok(entries) = parse_kenshi_mod_strings(&m.path, &m.id, &m.name) {
-                patch_idx = Some(idx);
+            patch_idx = Some(idx);
+            if let Some(manifest) = load_patch_manifest(&m.path) {
+                patch_manifest = Some(manifest);
+            } else if let Ok(entries) = parse_kenshi_mod_strings_inner(&m.path, &m.id, &m.name, true)
+            {
+                // Legacy fallback when no `.manifest.json` exists yet.
                 for e in entries {
-                    // Any non-empty entry already written to our Unilang patch has been
-                    // processed (including short proper nouns / codes intentionally kept
-                    // verbatim like "MK-II"), so count it as covered to avoid infinite loops.
                     if !e.text.trim().is_empty() {
                         patch_entries.insert((e.item_type, e.string_id, e.field), e.text);
                     }
@@ -823,6 +1052,7 @@ pub fn analyze_load_order_for_lang(
 
     let mut missing = Vec::new();
     let mut covered_by_patch = Vec::new();
+    let mut kept_original_entries = Vec::new();
     let mut patch_kept_original_units = 0usize;
     let mut total_missing_units = 0usize;
     let mut missing_chars = 0usize;
@@ -855,19 +1085,37 @@ pub fn analyze_load_order_for_lang(
             if winner_is_target_script {
                 translated += 1;
             } else if *winner_idx == idx {
-                if let (Some(p_idx), Some(localized)) = (patch_idx, patch_entries.get(&key)) {
+                if let Some(p_idx) = patch_idx {
                     if p_idx > idx {
-                        translated += 1;
-                        let is_kept_original = if non_latin {
-                            !text_matches_target_script(localized, &target_lang)
-                        } else {
-                            localized.trim().eq_ignore_ascii_case(e.text.trim())
-                        };
-                        if is_kept_original {
-                            patch_kept_original_units += 1;
+                        if let Some(ref manifest) = patch_manifest {
+                            let mkey = manifest_entry_key(e.item_type, &e.string_id, &e.field);
+                            if let Some(me) = manifest.entries.get(&mkey) {
+                                if me.source_hash == source_text_hash(&e.text) {
+                                    translated += 1;
+                                    if me.status == "kept_original" {
+                                        patch_kept_original_units += 1;
+                                        kept_original_entries.push(e);
+                                    } else {
+                                        covered_by_patch.push((e, me.target.clone()));
+                                    }
+                                    continue;
+                                }
+                            }
+                        } else if let Some(localized) = patch_entries.get(&key) {
+                            translated += 1;
+                            let is_kept_original = if non_latin {
+                                !text_matches_target_script(localized, &target_lang)
+                            } else {
+                                localized.trim().eq_ignore_ascii_case(e.text.trim())
+                            };
+                            if is_kept_original {
+                                patch_kept_original_units += 1;
+                                kept_original_entries.push(e);
+                            } else {
+                                covered_by_patch.push((e, localized.clone()));
+                            }
+                            continue;
                         }
-                        covered_by_patch.push((e, localized.clone()));
-                        continue;
                     }
                 }
                 let chars = e.text.chars().count();
@@ -889,6 +1137,7 @@ pub fn analyze_load_order_for_lang(
         mods: summaries,
         missing,
         covered_by_patch,
+        kept_original_entries,
         patch_kept_original_units,
         total_missing_units,
         missing_chars,
@@ -1099,14 +1348,25 @@ mod tests {
     fn write_sample_mod(path: &Path, file_version: i32, weapon_name: &str, desc: &str) {
         let mut out = Vec::new();
         write_i32(&mut out, file_version);
-        write_i32(&mut out, 2);
         if file_version >= 17 {
-            write_i32(&mut out, 0);
+            let mut hdr = Vec::new();
+            write_i32(&mut hdr, 2); // mod version
+            write_string(&mut hdr, "Author");
+            write_string(&mut hdr, "Sample mod");
+            write_string(&mut hdr, "gamedata.base");
+            write_string(&mut hdr, "");
+            write_i32(&mut hdr, 0); // v17 trailing header fields
+            write_i32(&mut hdr, 0);
+            hdr.push(0);
+            write_i32(&mut out, hdr.len() as i32);
+            out.extend_from_slice(&hdr);
+        } else {
+            write_i32(&mut out, 2);
+            write_string(&mut out, "Author");
+            write_string(&mut out, "Sample mod");
+            write_string(&mut out, "gamedata.base");
+            write_string(&mut out, "");
         }
-        write_string(&mut out, "Author");
-        write_string(&mut out, "Sample mod");
-        write_string(&mut out, "gamedata.base");
-        write_string(&mut out, "");
         write_i32(&mut out, 10);
         write_i32(&mut out, 1);
 
@@ -1202,7 +1462,19 @@ mod tests {
         let base = dir.join("Base.mod");
         let patch = dir.join(PATCH_FILENAME);
         write_sample_mod(&base, 16, "Desert Katana", "A sharp desert blade.");
-        write_sample_mod(&patch, 16, "沙漠武士刀", "一把锋利的沙漠之刃。");
+        write_kenshi_patch_mod(
+            &patch,
+            &["Base.mod".into()],
+            &[KenshiOverrideRecord {
+                item_type: 2,
+                id_number: 77,
+                string_id: "100-Sample.mod".into(),
+                item_name: "沙漠武士刀".into(),
+                renamed: true,
+                string_props: vec![("description".into(), "一把锋利的沙漠之刃。".into())],
+            }],
+        )
+        .unwrap();
 
         // Patch loaded AFTER Base.mod covers both entries.
         let after = analyze_load_order(
@@ -1252,7 +1524,19 @@ mod tests {
         let code_mod = dir.join("Code.mod");
         let code_patch = dir.join("CodePatch.mod");
         write_sample_mod(&code_mod, 16, "MK-II", "Standard issue.");
-        write_sample_mod(&code_patch, 16, "MK-II", "标准制式。");
+        write_kenshi_patch_mod(
+            &code_patch,
+            &["Code.mod".into()],
+            &[KenshiOverrideRecord {
+                item_type: 2,
+                id_number: 77,
+                string_id: "100-Sample.mod".into(),
+                item_name: "MK-II".into(),
+                renamed: true,
+                string_props: vec![("description".into(), "标准制式。".into())],
+            }],
+        )
+        .unwrap();
         let kept_latin = analyze_load_order(
             &[
                 KenshiModInput {
@@ -1271,7 +1555,8 @@ mod tests {
             &[],
         );
         assert_eq!(kept_latin.total_missing_units, 0);
-        assert_eq!(kept_latin.covered_by_patch.len(), 2);
+        assert_eq!(kept_latin.covered_by_patch.len(), 1);
+        assert_eq!(kept_latin.kept_original_entries.len(), 1);
         assert_eq!(kept_latin.patch_kept_original_units, 1);
 
         let _ = fs::remove_dir_all(&dir);
@@ -1321,7 +1606,19 @@ msgstr "落日"
         let base = dir.join("Base.mod");
         let es_patch = dir.join("Unilang_ES_Patch.mod");
         write_sample_mod(&base, 16, "MK-II", "A sharp desert blade.");
-        write_sample_mod(&es_patch, 16, "MK-II", "Una hoja afilada del desierto.");
+        write_kenshi_patch_mod(
+            &es_patch,
+            &["Base.mod".into()],
+            &[KenshiOverrideRecord {
+                item_type: 2,
+                id_number: 77,
+                string_id: "100-Sample.mod".into(),
+                item_name: "MK-II".into(),
+                renamed: true,
+                string_props: vec![("description".into(), "Una hoja afilada del desierto.".into())],
+            }],
+        )
+        .unwrap();
 
         let analysis = analyze_load_order_for_lang(
             &[
@@ -1342,8 +1639,48 @@ msgstr "落日"
             "es",
         );
         assert_eq!(analysis.total_missing_units, 0);
-        assert_eq!(analysis.covered_by_patch.len(), 2);
+        assert_eq!(analysis.covered_by_patch.len(), 1);
+        assert_eq!(analysis.kept_original_entries.len(), 1);
         assert_eq!(analysis.patch_kept_original_units, 1);
+
+        // Description-only override (renamed=false -> flags=0x80000001) must NOT mark even a short Name as covered.
+        let desc_only_dir = temp_dir("desc-only-short-name");
+        let mug_base = desc_only_dir.join("Base.mod");
+        let mug_patch = desc_only_dir.join(PATCH_FILENAME);
+        write_sample_mod(&mug_base, 16, "Iron Mug", "A heavy iron mug.");
+        write_kenshi_patch_mod(
+            &mug_patch,
+            &["Base.mod".into()],
+            &[KenshiOverrideRecord {
+                item_type: 2,
+                id_number: 77,
+                string_id: "100-Sample.mod".into(),
+                item_name: "Iron Mug".into(),
+                renamed: false,
+                string_props: vec![("description".into(), "一只沉重的铁杯。".into())],
+            }],
+        )
+        .unwrap();
+        let mug_analysis = analyze_load_order(
+            &[
+                KenshiModInput {
+                    id: "Base.mod".into(),
+                    name: "Base".into(),
+                    path: mug_base,
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: PATCH_FILENAME.into(),
+                    name: PATCH_FOLDER.into(),
+                    path: mug_patch,
+                    enabled: true,
+                },
+            ],
+            &[],
+        );
+        assert_eq!(mug_analysis.total_missing_units, 1);
+        assert_eq!(mug_analysis.missing[0].field, KenshiField::Name);
+        let _ = fs::remove_dir_all(&desc_only_dir);
 
         // Internal code identifiers and pure version strings are filtered out.
         assert!(!looks_like_translatable_text("armour_plate_01"));
@@ -1410,6 +1747,84 @@ msgstr "落日"
         );
         // Both pure-Kanji `聖国` and Kana description are recognized as Japanese!
         assert_eq!(ja_native.total_missing_units, 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manifest_tracks_source_hash_invalidation_and_echoed_english_retry() {
+        let dir = temp_dir("manifest-sot");
+        let base = dir.join("Base.mod");
+        let patch = dir.join(PATCH_FILENAME);
+        write_sample_mod(&base, 17, "Storage Shed: Empire Cuisine", "Stores imperial rations.");
+
+        let parsed = parse_kenshi_mod_strings(&base, "Base.mod", "Base").unwrap();
+        assert_eq!(parsed.len(), 2);
+        let name_entry = parsed.iter().find(|e| e.field == KenshiField::Name).unwrap().clone();
+        let desc_entry = parsed
+            .iter()
+            .find(|e| matches!(e.field, KenshiField::Prop(_)))
+            .unwrap()
+            .clone();
+
+        // Simulate engine echoing long English Name verbatim while translating Description.
+        let (recs, written) = write_kenshi_patch_bundle(
+            &patch,
+            "zh-CN",
+            &[
+                (name_entry.clone(), "Storage Shed: Empire Cuisine".into()),
+                (desc_entry.clone(), "储存帝国口粮。".into()),
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(recs, 1);
+        assert_eq!(written, 1); // Only Description was genuinely translated.
+
+        let after_echo = analyze_load_order(
+            &[
+                KenshiModInput { id: "Base.mod".into(), name: "Base".into(), path: base.clone(), enabled: true },
+                KenshiModInput { id: PATCH_FILENAME.into(), name: PATCH_FOLDER.into(), path: patch.clone(), enabled: true },
+            ],
+            &[],
+        );
+        // Echoed long English Name stays missing (retryable!), Description is covered.
+        assert_eq!(after_echo.total_missing_units, 1);
+        assert_eq!(after_echo.missing[0].field, KenshiField::Name);
+        assert_eq!(after_echo.covered_by_patch.len(), 1);
+
+        // Now translate both properly.
+        write_kenshi_patch_bundle(
+            &patch,
+            "zh-CN",
+            &[
+                (name_entry, "储藏棚：帝国料理".into()),
+                (desc_entry, "储存帝国口粮。".into()),
+            ],
+            &[],
+        )
+        .unwrap();
+
+        let all_done = analyze_load_order(
+            &[
+                KenshiModInput { id: "Base.mod".into(), name: "Base".into(), path: base.clone(), enabled: true },
+                KenshiModInput { id: PATCH_FILENAME.into(), name: PATCH_FOLDER.into(), path: patch.clone(), enabled: true },
+            ],
+            &[],
+        );
+        assert_eq!(all_done.total_missing_units, 0);
+
+        // Upstream mod updates its Description text -> source_hash changes -> auto-marked missing!
+        write_sample_mod(&base, 17, "Storage Shed: Empire Cuisine", "Stores imperial rations and spices.");
+        let after_update = analyze_load_order(
+            &[
+                KenshiModInput { id: "Base.mod".into(), name: "Base".into(), path: base, enabled: true },
+                KenshiModInput { id: PATCH_FILENAME.into(), name: PATCH_FOLDER.into(), path: patch, enabled: true },
+            ],
+            &[],
+        );
+        assert_eq!(after_update.total_missing_units, 1);
+        assert!(matches!(after_update.missing[0].field, KenshiField::Prop(_)));
 
         let _ = fs::remove_dir_all(&dir);
     }

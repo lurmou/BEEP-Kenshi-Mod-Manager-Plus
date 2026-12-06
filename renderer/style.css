@@ -4551,3 +4551,79 @@ body.kenshi-theme .mod-note-badge {
   color: #8c95a8;
   font-size: 13px;
 }
+
+.collection-mode-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.collection-mode-label {
+  font-size: 12px;
+  color: #9ba4b8;
+  font-weight: 500;
+}
+
+.collection-mode-group {
+  display: inline-flex;
+  gap: 4px;
+  background: rgba(0, 0, 0, 0.28);
+  padding: 3px;
+  border-radius: 6px;
+}
+
+.collection-mode-btn {
+  border: none;
+  background: transparent;
+  color: #9aa3b8;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.collection-mode-btn.active {
+  background: rgba(78, 168, 222, 0.22);
+  color: #e6f2ff;
+  font-weight: 600;
+}
+
+.uncat-warning-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  background: rgba(251, 191, 36, 0.1);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+  font-size: 12.5px;
+}
+
+.uncat-warning-bar.hidden {
+  display: none;
+}
+
+.uncat-warning-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.search-hidden-hint {
+  white-space: nowrap;
+  color: #93c5fd;
+  border-color: rgba(147, 197, 253, 0.35);
+  font-size: 12px;
+}
+
+.search-hidden-hint.hidden {
+  display: none;
+}

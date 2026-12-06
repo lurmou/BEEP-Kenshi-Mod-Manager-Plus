@@ -17,6 +17,7 @@ let conflictsStale = false; // load order changed since the last conflict scan
 let selectedMods = new Set(); // multi-select filenames
 let lastClickedMod = null; // for shift-click range select
 let uncategorizedPinned = false;
+let activeOnlyFilter = false;
 let tutorialDismissed = false;
 let minimizedCategories = new Set();
 const DEFAULT_MAP_ZOOM_SPEED = 0.1;       // half of the original 0.2 per wheel notch
@@ -424,8 +425,10 @@ refreshBtn.addEventListener('click', loadMods);
 
 // Global search — filters mod cards across all categories (skips pinned panel)
 const globalSearchInput = document.getElementById('global-search-input');
-globalSearchInput.addEventListener('input', () => {
-  const query = globalSearchInput.value.toLowerCase();
+const searchHiddenHintBtn = document.getElementById('search-hidden-hint');
+
+function applyGlobalSearchFilter() {
+  const query = (globalSearchInput?.value || '').toLowerCase();
   const pinnedEl = document.getElementById('pinned-uncat-panel');
   // Filter mod cards
   document.querySelectorAll('.mod-card').forEach((card) => {
@@ -439,6 +442,34 @@ globalSearchInput.addEventListener('input', () => {
     const visibleCards = col.querySelectorAll('.mod-card:not([style*="display: none"])');
     col.style.display = (query && visibleCards.length === 0) ? 'none' : '';
   });
+  // Surface hidden inactive matches when Active Only filter is enabled
+  if (searchHiddenHintBtn) {
+    if (activeOnlyFilter && query) {
+      const hiddenMatches = mods.filter(
+        (m) => !m.shadowed && !m.active
+          && ((m.displayName || '').toLowerCase().includes(query) || (m.filename || '').toLowerCase().includes(query)),
+      ).length;
+      if (hiddenMatches > 0) {
+        const isZh = typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh');
+        searchHiddenHintBtn.textContent = isZh
+          ? `另有 ${hiddenMatches} 个未启用匹配 · 显示全部`
+          : `+${hiddenMatches} inactive match · Show all`;
+        searchHiddenHintBtn.classList.remove('hidden');
+      } else {
+        searchHiddenHintBtn.classList.add('hidden');
+      }
+    } else {
+      searchHiddenHintBtn.classList.add('hidden');
+    }
+  }
+}
+
+globalSearchInput.addEventListener('input', applyGlobalSearchFilter);
+searchHiddenHintBtn?.addEventListener('click', () => {
+  activeOnlyFilter = false;
+  updateActiveOnlyBtn();
+  renderColumns();
+  applyGlobalSearchFilter();
 });
 
 const settingsBtn = document.getElementById('settings-btn');
@@ -558,6 +589,50 @@ pinUncatBtn.addEventListener('click', () => {
   persistConfig();
   renderColumns();
 });
+
+// Active Only view filter toggle
+const activeOnlyBtn = document.getElementById('active-only-btn');
+function updateActiveOnlyBtn() {
+  if (!activeOnlyBtn) return;
+  activeOnlyBtn.classList.toggle('btn-pinned-active', activeOnlyFilter);
+  const activeCount = activePrimaryMods().length;
+  const totalCount = uniqueModCount();
+  activeOnlyBtn.textContent = activeOnlyFilter && totalCount > 0
+    ? `${t('toolbar.activeOnly')} (${activeCount}/${totalCount})`
+    : t('toolbar.activeOnly');
+}
+activeOnlyBtn?.addEventListener('click', () => {
+  activeOnlyFilter = !activeOnlyFilter;
+  updateActiveOnlyBtn();
+  renderColumns();
+  applyGlobalSearchFilter();
+});
+
+function updateUncatWarningBar() {
+  const bar = document.getElementById('uncat-warning-bar');
+  if (!bar) return;
+  const uncatActive = mods.filter((m) => isActiveSlot(m) && m.category === UNCATEGORIZED).length;
+  if (categories.length === 0 || uncatActive === 0) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  const isZh = typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh');
+  bar.innerHTML = '';
+  const msg = document.createElement('span');
+  msg.textContent = isZh
+    ? `提示：「未分类」中有 ${uncatActive} 个已启用模组，将在「汉化」与「补丁」之后加载，可能覆盖汉化或引发冲突。`
+    : `Notice: ${uncatActive} active mod(s) in Uncategorized will load after Translations and Patches, which may override translations or patches.`;
+  const actions = document.createElement('div');
+  actions.className = 'uncat-warning-actions';
+  const aiBtn = document.createElement('button');
+  aiBtn.className = 'btn btn-small btn-primary';
+  aiBtn.textContent = isZh ? '去 AI 排序' : 'AI Sort';
+  aiBtn.addEventListener('click', () => aiExportBtn?.click());
+  actions.appendChild(aiBtn);
+  bar.append(msg, actions);
+  bar.classList.remove('hidden');
+}
 
 // ===== Panel Resize =====
 
@@ -1088,7 +1163,9 @@ function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
       for (const { filename, active } of catMods) {
         const mod = mods.find((m) => m.filename === filename);
         if (!mod) continue;
-        mod.category = catId;
+        for (const m of mods) {
+          if (m.filename === filename) m.category = catId;
+        }
         setModActive(mod.filename, active);
         if (catId !== UNCATEGORIZED) modCategories[mod.filename] = catId;
         else delete modCategories[mod.filename];
@@ -1110,7 +1187,9 @@ function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
     for (const fn of parsed.filenames) {
       const mod = mods.find((m) => m.filename === fn);
       if (mod) {
-        mod.category = UNCATEGORIZED;
+        for (const m of mods) {
+          if (m.filename === fn) m.category = UNCATEGORIZED;
+        }
         delete modCategories[mod.filename];
         newOrder.push(fn);
       }
@@ -1151,12 +1230,21 @@ function openImportDiffModal(parsed, fileName) {
   importDiffBody.innerHTML = '';
   const summary = document.createElement('div');
   summary.className = 'health-row';
-  summary.innerHTML = `<div class="health-row-text"><div class="health-row-label">${baseName}</div><div class="health-row-detail">${t('importDiff.summary', {
+  const summaryText = document.createElement('div');
+  summaryText.className = 'health-row-text';
+  const summaryLabel = document.createElement('div');
+  summaryLabel.className = 'health-row-label';
+  summaryLabel.textContent = baseName;
+  const summaryDetail = document.createElement('div');
+  summaryDetail.className = 'health-row-detail';
+  summaryDetail.textContent = t('importDiff.summary', {
     added: diff.addedActive.length,
     removed: diff.removedActive.length,
     moved: diff.moved.length,
     missing: diff.missingLocal.length,
-  })}</div></div>`;
+  });
+  summaryText.append(summaryLabel, summaryDetail);
+  summary.appendChild(summaryText);
   importDiffBody.appendChild(summary);
 
   const listWrap = document.createElement('div');
@@ -2564,6 +2652,9 @@ function renderColumns(opts = {}) {
   updateDetailPanel();
   updateDepStatus();
   updateHealthBadge();
+  updateActiveOnlyBtn();
+  updateUncatWarningBar();
+  if (globalSearchInput?.value) applyGlobalSearchFilter();
 }
 
 // ===== Category drag-reorder =====
@@ -2603,6 +2694,7 @@ function createColumn(catId, name, color, globalOrder) {
 
   const catMods = getModsForCategory(catId);
   const activeInCat = catMods.filter(isActiveSlot);
+  const visibleCatMods = activeOnlyFilter ? catMods.filter((m) => m.active) : catMods;
 
   const headerName = document.createElement('span');
   headerName.className = 'column-header-name';
@@ -2629,7 +2721,7 @@ function createColumn(catId, name, color, globalOrder) {
   const headerCount = document.createElement('span');
   headerCount.className = 'column-header-count';
   // Duplicate copies share a filename, so count mod slots, not cards.
-  const modCountText = `${new Set(catMods.map((m) => m.filename)).size}`;
+  const modCountText = `${new Set(visibleCatMods.map((m) => m.filename)).size}`;
   if (activeInCat.length > 0) {
     const first = globalOrder[activeInCat[0].filename];
     const last = globalOrder[activeInCat[activeInCat.length - 1].filename];
@@ -2771,12 +2863,12 @@ function createColumn(catId, name, color, globalOrder) {
   if (minimizedCategories.has(catId)) modsList.classList.add('hidden');
   modsList.dataset.category = catId;
 
-  for (const mod of catMods) {
+  for (const mod of visibleCatMods) {
     modsList.appendChild(createModCard(mod, color, globalOrder));
   }
 
   // An empty column used to be a blank rectangle. Say what goes there instead.
-  if (catMods.length === 0) {
+  if (visibleCatMods.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'column-empty';
     empty.textContent = t(catId === UNCATEGORIZED ? 'category.emptyUncat' : 'category.emptyColumn');
@@ -3838,23 +3930,51 @@ function renderTranslatePanels() {
   }
 }
 
+async function refreshTranslatePreviewAfterJob() {
+  const provider = translateProviders[0];
+  if (!provider || !window.api?.ecoTranslatePreview) return;
+  try {
+    const ordered = buildOrderedTranslateMods();
+    const targetLang = currentTranslateTargetLang();
+    const previewRes = await window.api.ecoTranslatePreview(
+      provider.id,
+      config.gamePath || '',
+      ordered,
+      targetLang,
+    );
+    if (previewRes?.ok && previewRes.data) {
+      translatePreview = previewRes.data;
+    }
+  } catch { /* non-fatal */ }
+}
+
 function ensureTranslateListener() {
   if (translateUnlisten || !window.api?.onTranslateProgress) return;
   translateUnlisten = window.api.onTranslateProgress(async (payload) => {
     if (!payload) return;
     translateJob = payload;
     renderTranslatePanels();
+    const patchName = payload.patchFilename || payload.details?.patch || 'Unilang_ZH_Patch.mod';
     if (payload.state === 'succeeded') {
       translateBusy = false;
-      await autoEnqueueTranslationPatch(payload.patchFilename || 'Unilang_ZH_Patch.mod');
+      await autoEnqueueTranslationPatch(patchName);
+      await refreshTranslatePreviewAfterJob();
       setStatus(payload.message || t('health.translateDone'), 'success');
-      renderHealthModal();
+      renderTranslatePanels();
     } else if (payload.state === 'failed') {
       translateBusy = false;
+      if (payload.outputPath) {
+        await autoEnqueueTranslationPatch(patchName);
+      }
+      await refreshTranslatePreviewAfterJob();
       setStatus(payload.error || payload.message || t('health.translateFailed'), 'error');
-      renderHealthModal();
+      renderTranslatePanels();
     } else if (payload.state === 'cancelled') {
       translateBusy = false;
+      if (payload.phase === 'cancelled_saved' || payload.outputPath) {
+        await autoEnqueueTranslationPatch(patchName);
+      }
+      await refreshTranslatePreviewAfterJob();
       setStatus(payload.message || t('health.translateCancelled'), 'info');
       renderTranslatePanels();
     }
@@ -3895,15 +4015,20 @@ async function autoEnqueueTranslationPatch(patchFilename) {
   const lower = patchFilename.toLowerCase();
   const patchMod = mods.find((m) => m.filename.toLowerCase() === lower && !m.shadowed);
   if (patchMod) {
-    patchMod.active = true;
-    const lastCat = config.categories[config.categories.length - 1];
+    setModActive(patchMod.filename, true);
+    const sortedCats = [...categories].sort((a, b) => a.order - b.order);
+    const lastCat = sortedCats[sortedCats.length - 1];
     if (lastCat) {
-      config.modCategories[patchMod.filename] = lastCat.id;
-      const list = (config.modOrders[lastCat.id] || []).filter(
-        (f) => f.toLowerCase() !== lower,
-      );
+      for (const m of mods) {
+        if (m.filename.toLowerCase() === lower) m.category = lastCat.id;
+      }
+      modCategories[patchMod.filename] = lastCat.id;
+      for (const key of Object.keys(modOrders)) {
+        modOrders[key] = (modOrders[key] || []).filter((f) => f.toLowerCase() !== lower);
+      }
+      const list = modOrders[lastCat.id] || [];
       list.push(patchMod.filename);
-      config.modOrders[lastCat.id] = list;
+      modOrders[lastCat.id] = list;
     }
     await persistConfig();
   }
@@ -4302,6 +4427,37 @@ function formatTranslatePhaseMessage(job, pct) {
       return job.message || `${pct}%`;
   }
 }
+
+    if (translateJob && ['succeeded', 'failed', 'cancelled'].includes(translateJob.state)) {
+      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
+      const banner = document.createElement('div');
+      const isOk = translateJob.state === 'succeeded';
+      const isErr = translateJob.state === 'failed';
+      banner.style.cssText = [
+        'margin-top: 10px',
+        'padding: 8px 12px',
+        'border-radius: 6px',
+        'font-size: 12.5px',
+        'line-height: 1.5',
+        isOk
+          ? 'background: rgba(74, 222, 128, 0.12); border: 1px solid rgba(74, 222, 128, 0.35); color: #86efac;'
+          : isErr
+            ? 'background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35); color: #fca5a5;'
+            : 'background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(251, 191, 36, 0.35); color: #fde68a;',
+      ].join(';');
+      const mainMsg = isErr
+        ? (translateJob.error || translateJob.message || t('health.translateFailed'))
+        : formatTranslatePhaseMessage(translateJob, 100);
+      const prefix = isOk ? '✓ ' : isErr ? '✕ ' : '• ';
+      let text = `${prefix}${mainMsg}`;
+      if (isOk && translatePreview && translatePreview.totalMissingUnits > 0) {
+        text += isZh
+          ? `（仍有 ${translatePreview.totalMissingUnits} 条因引擎返回空值或限流未写入，可点击“打开界面”检查引擎或重试）`
+          : ` (${translatePreview.totalMissingUnits} entries still untranslated due to empty engine response or rate limit — check engine in Unilang or retry)`;
+      }
+      banner.textContent = text;
+      card.appendChild(banner);
+    }
 
   if (translateJob && ['queued', 'running', 'cancelling'].includes(translateJob.state)) {
     const progRow = document.createElement('div');
@@ -5024,7 +5180,10 @@ function renderRestoreList(backups) {
           return;
         }
         closeRestoreModal();
+        const activeProfile = currentProfile();
+        if (activeProfile) activeProfile.activeMods = null;
         await loadMods();
+        await persistConfig();
         setStatus(t('status.loadOrderRestored'), 'success');
       } catch (err) {
         setStatus(t('status.restoreError', { error: err.message }), 'error');
@@ -5553,6 +5712,41 @@ function renderCollectionResult() {
   track.appendChild(fill);
   overview.appendChild(track);
 
+  // Dual-mode selector for "Apply as New Profile"
+  if (installed.length > 0) {
+    const modeBar = document.createElement('div');
+    modeBar.className = 'collection-mode-bar';
+    const modeLabel = document.createElement('span');
+    modeLabel.className = 'collection-mode-label';
+    modeLabel.textContent = isZh ? '新方案布局：' : 'New Profile Layout:';
+    const modeGroup = document.createElement('div');
+    modeGroup.className = 'collection-mode-group';
+    const modeDefs = [
+      {
+        id: 'standard',
+        label: isZh ? '标准 12 分类（推荐，便于排序）' : 'Standard 12 Categories (Recommended)',
+      },
+      {
+        id: 'linear',
+        label: isZh ? '保留合集原序（单列整合包）' : 'Keep Collection Order (Single Column)',
+      },
+    ];
+    for (const def of modeDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'collection-mode-btn' + (collectionApplyMode === def.id ? ' active' : '');
+      btn.textContent = def.label;
+      btn.addEventListener('click', () => {
+        collectionApplyMode = def.id;
+        modeGroup.querySelectorAll('.collection-mode-btn').forEach((el) => el.classList.remove('active'));
+        btn.classList.add('active');
+      });
+      modeGroup.appendChild(btn);
+    }
+    modeBar.append(modeLabel, modeGroup);
+    overview.appendChild(modeBar);
+  }
+
   // Action buttons bar
   const actionsBar = document.createElement('div');
   actionsBar.className = 'collection-actions-bar';
@@ -5743,27 +5937,73 @@ async function fetchCollection() {
   }
 }
 
+let collectionApplyMode = 'standard';
+
 async function applyCollectionAsNewProfile(installedList) {
   if (!installedList.length) return;
   const baseName = (fetchedCollection?.title || 'Steam Collection').slice(0, 48).trim();
   await persistConfig();
   const id = `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const activeSet = new Set(installedList.map((x) => x.mod.filename));
-  const catId = `cat-col-${Date.now().toString(36)}`;
-  const newCat = { id: catId, name: baseName, color: '#4ea8de', collapsed: false };
-  const newAssignments = {};
-  const newOrder = {};
-  installedList.forEach((x, idx) => {
-    newAssignments[x.mod.filename] = catId;
-    newOrder[x.mod.filename] = idx;
-  });
+  const orderedFilenames = [];
+  const seen = new Set();
+  for (const x of installedList) {
+    const fn = x.mod.filename;
+    if (seen.has(fn)) continue;
+    seen.add(fn);
+    orderedFilenames.push(fn);
+  }
+  const now = Date.now();
+
+  let newCategories = [];
+  const newModCategories = {};
+  const newModOrders = {};
+
+  if (collectionApplyMode === 'linear') {
+    const catId = `cat-col-${Date.now().toString(36)}`;
+    newCategories = [{ id: catId, name: baseName, color: '#4ea8de', order: 0, collapsed: false }];
+    for (const fn of orderedFilenames) newModCategories[fn] = catId;
+    newModOrders[catId] = orderedFilenames;
+  } else {
+    // Standard 12 Kenshi categories: reuse prior standard-category assignments
+    // and place newly-installed uncategorized collection mods at the top of Uncategorized.
+    newCategories = DEFAULT_CATEGORIES.map((def, i) => ({
+      id: generateId(),
+      name: def.name,
+      color: def.color,
+      order: i,
+    }));
+    const stdIdByKey = new Map(newCategories.map((c) => [normalizeKey(c.name), c.id]));
+    const curCatNameById = new Map(categories.map((c) => [c.id, normalizeKey(c.name)]));
+    const uncatColOrder = [];
+
+    for (const fn of orderedFilenames) {
+      const oldCatId = modCategories[fn];
+      const oldCatKey = oldCatId ? curCatNameById.get(oldCatId) : null;
+      const mappedStdId = oldCatKey ? stdIdByKey.get(oldCatKey) : null;
+      if (mappedStdId) {
+        newModCategories[fn] = mappedStdId;
+        if (!newModOrders[mappedStdId]) newModOrders[mappedStdId] = [];
+        newModOrders[mappedStdId].push(fn);
+      } else {
+        uncatColOrder.push(fn);
+      }
+    }
+    if (uncatColOrder.length > 0) {
+      newModOrders[UNCATEGORIZED] = uncatColOrder;
+    }
+  }
+
   config.profiles[id] = {
     id,
     name: baseName,
-    categories: [newCat],
-    modAssignments: newAssignments,
-    modOrder: newOrder,
+    categories: newCategories,
+    modCategories: newModCategories,
+    modOrders: newModOrders,
+    modNotes: {},
     activeMods: Array.from(activeSet),
+    createdAt: now,
+    updatedAt: now,
   };
   config.activeProfileId = id;
   loadProfileIntoWorking(config.profiles[id]);
@@ -5772,6 +6012,7 @@ async function applyCollectionAsNewProfile(installedList) {
   sanitizeModOrders();
   undoStack.length = 0;
   conflictData = null;
+  activeOnlyFilter = true;
   await persistConfig();
   updateProfileLabel();
   renderColumns();
@@ -5781,8 +6022,9 @@ async function applyCollectionAsNewProfile(installedList) {
 
 async function enableCollectionInCurrentProfile(installedList) {
   if (!installedList.length) return;
+  pushUndo();
   for (const x of installedList) {
-    x.mod.enabled = true;
+    setModActive(x.mod.filename, true);
   }
   await persistConfig();
   renderColumns();
@@ -6854,7 +7096,11 @@ aiExportBtn.addEventListener('click', async () => {
 
   const uncatMods = activeMods.filter((m) => m.category === UNCATEGORIZED);
   const sortedCats = [...categories].sort((a, b) => a.order - b.order);
-  const catNames = sortedCats.map((c) => c.name);
+  // Decouple AI Sort from single-column linear collection profiles: fall back to
+  // the built-in 12 standard Kenshi categories so AI always has real targets.
+  const catNames = sortedCats.length <= 1
+    ? DEFAULT_CATEGORIES.map((c) => c.name)
+    : sortedCats.map((c) => c.name);
   catNames.push('Uncategorized');
 
   const isUncatMode = choice === 'uncategorized' || choice === 'uncategorized-compact';
@@ -7147,12 +7393,22 @@ function stripListMarker(line) {
   return line
     .replace(/^[-*•+]\s+/, '')
     .replace(/^\d+[.)]\s*/, '')
+    .replace(/^[`"']+/, '')
+    .replace(/^\*\*/, '')
+    .replace(/[`"']+$/, '')
+    .replace(/\*\*$/, '')
     .trim();
 }
+
+const AI_DEFAULT_CAT_PREFIX = '__default_cat__:';
 
 function buildCategoryLookup() {
   const lookup = new Map();
   for (const cat of categories) lookup.set(normalizeKey(cat.name), cat.id);
+  for (const def of DEFAULT_CATEGORIES) {
+    const key = normalizeKey(def.name);
+    if (!lookup.has(key)) lookup.set(key, `${AI_DEFAULT_CAT_PREFIX}${def.name}`);
+  }
   lookup.set('uncategorized', UNCATEGORIZED);
   lookup.set('unsorted', UNCATEGORIZED);
   return lookup;
@@ -7199,7 +7455,7 @@ function parseAiResponse(text) {
     if (!line) continue;
     if (line.startsWith('```')) continue; // markdown fence
 
-    const catMatch = line.match(/^\[([^\]]+)\]\s*$/);
+    const catMatch = line.match(/^(?:#{1,6}\s+)?(?:\*\*)?\[([^\]]+)\](?:\*\*)?\s*$/);
     if (catMatch) {
       currentCatRaw = catMatch[1].trim();
       currentCatId = resolveCategoryId(currentCatRaw, lookup);
@@ -7237,25 +7493,49 @@ function parseAiResponse(text) {
 
 function applyAiAssignments(parsed) {
   pushUndo();
-  const modByFilename = new Map(mods.map((m) => [m.filename, m]));
+  const knownFilenames = new Set(mods.map((m) => m.filename));
   let matched = 0;
 
-  for (const [catId, filenames] of parsed.groups) {
+  for (const [rawCatId, filenames] of parsed.groups) {
+    let catId = rawCatId;
+    if (typeof catId === 'string' && catId.startsWith(AI_DEFAULT_CAT_PREFIX)) {
+      const defName = catId.slice(AI_DEFAULT_CAT_PREFIX.length);
+      const defIdx = DEFAULT_CATEGORIES.findIndex((d) => d.name === defName);
+      const def = DEFAULT_CATEGORIES[defIdx];
+      let existing = categories.find((c) => normalizeKey(c.name) === normalizeKey(defName));
+      if (!existing && def) {
+        existing = {
+          id: generateId(),
+          name: def.name,
+          color: def.color,
+          order: defIdx >= 0 ? defIdx : categories.length,
+        };
+        categories.push(existing);
+      }
+      catId = existing ? existing.id : UNCATEGORIZED;
+    }
+    const valid = [];
     for (const filename of filenames) {
-      const mod = modByFilename.get(filename);
-      if (!mod) continue;
-
-      mod.category = catId;
+      if (!knownFilenames.has(filename)) continue;
+      valid.push(filename);
+      for (const m of mods) {
+        if (m.filename === filename) m.category = catId;
+      }
       setModActive(filename, true);
       if (catId !== UNCATEGORIZED) modCategories[filename] = catId;
       else delete modCategories[filename];
+      for (const key of Object.keys(modOrders)) {
+        if (key !== catId) {
+          modOrders[key] = (modOrders[key] || []).filter((f) => f !== filename);
+        }
+      }
       matched += 1;
     }
 
     // AI order first, then whatever the reply did not mention. Overwriting the
     // whole list is what used to drop mods out of a category silently.
-    const leftovers = (modOrders[catId] || []).filter((f) => !filenames.includes(f));
-    modOrders[catId] = [...filenames, ...leftovers];
+    const leftovers = (modOrders[catId] || []).filter((f) => !valid.includes(f));
+    modOrders[catId] = [...valid, ...leftovers];
   }
 
   syncModCategories();

@@ -143,7 +143,7 @@ pub fn cache_clear() {
 // the fingerprint cannot see asset files changed inside a mod folder.
 // ---------------------------------------------------------------------------
 
-const DISK_CACHE_VERSION: u64 = 1;
+const DISK_CACHE_VERSION: u64 = 2;
 const DISK_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const DISK_CACHE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 

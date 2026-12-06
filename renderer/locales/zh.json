@@ -22,6 +22,8 @@
   "setup.required": "*",
   "toolbar.pinUncat": "固定未分类",
   "toolbar.unpinUncat": "取消固定未分类",
+  "toolbar.activeOnly": "仅看已启用",
+  "toolbar.activeOnlyTooltip": "只显示当前方案中已启用的模组，隐藏未启用的本地模组",
   "toolbar.aiSort": "AI 排序",
   "toolbar.more": "更多",
   "toolbar.update": "检查更新",

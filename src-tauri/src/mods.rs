@@ -62,10 +62,12 @@ fn parse_mod_file(path: &Path) -> Option<Value> {
     if header <= 15 {
         return None;
     }
-    let version = r.i32()?;
-    if header >= 17 {
-        r.i32()?; // skip extra field
-    }
+    let version = if header >= 17 {
+        let _header_len = r.i32()?; // v17 header byte length
+        r.i32()? // actual mod version
+    } else {
+        r.i32()?
+    };
     let author = r.string()?;
     let description = r.string()?;
     let deps_raw = r.string()?;
@@ -91,6 +93,8 @@ fn read_mods_cfg(game_path: &Path) -> Vec<String> {
     let path = game_path.join("data").join("mods.cfg");
     match fs::read_to_string(path) {
         Ok(text) => text
+            .strip_prefix('\u{feff}')
+            .unwrap_or(&text)
             .lines()
             .map(|line| line.trim().to_string())
             .filter(|line| !line.is_empty())
@@ -431,13 +435,21 @@ mod tests {
     ) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&header.to_le_bytes());
-        out.extend_from_slice(&version.to_le_bytes());
         if header >= 17 {
-            out.extend_from_slice(&0i32.to_le_bytes());
-        }
-        for s in [author, description, deps, refs] {
-            out.extend_from_slice(&(s.len() as i32).to_le_bytes());
-            out.extend_from_slice(s.as_bytes());
+            let mut body = Vec::new();
+            body.extend_from_slice(&version.to_le_bytes());
+            for s in [author, description, deps, refs] {
+                body.extend_from_slice(&(s.len() as i32).to_le_bytes());
+                body.extend_from_slice(s.as_bytes());
+            }
+            out.extend_from_slice(&(body.len() as i32).to_le_bytes());
+            out.extend_from_slice(&body);
+        } else {
+            out.extend_from_slice(&version.to_le_bytes());
+            for s in [author, description, deps, refs] {
+                out.extend_from_slice(&(s.len() as i32).to_le_bytes());
+                out.extend_from_slice(s.as_bytes());
+            }
         }
         out
     }

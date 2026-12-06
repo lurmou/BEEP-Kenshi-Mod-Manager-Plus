@@ -6,9 +6,9 @@
 //! bridges the 5 `mod.translate.v1` endpoints to the renderer.
 
 use crate::kenshi_patch::{
-    KenshiModInput, KenshiStringEntry, analyze_load_order_for_lang, build_override_records,
+    KenshiModInput, KenshiStringEntry, analyze_load_order_for_lang,
     canonical_target_lang, extract_official_kenshi_terms_for_lang, is_kenshi_running,
-    patch_filename_for_lang, patch_path_for_lang, write_kenshi_patch_mod,
+    patch_filename_for_lang, patch_path_for_lang, write_kenshi_patch_bundle,
 };
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
@@ -541,7 +541,7 @@ pub async fn eco_translate_preview(
         .json(&json!({
             "game": "kenshi",
             "gamePath": game_path,
-            "targetLang": "zh-CN",
+            "targetLang": target_lang,
             "mods": mods,
         }));
     if !ep.token.is_empty() {
@@ -823,19 +823,17 @@ async fn run_units_stream_sync(
     };
 
     let covered_by_patch = analysis.covered_by_patch;
+    let kept_original_entries = analysis.kept_original_entries;
     let total = analysis.missing.len();
     if total == 0 {
         let out_path = patch_path_for_lang(Path::new(&game_path), &target_lang);
-        let mut deps_seen = HashSet::new();
-        let mut deps = Vec::new();
-        for (entry, _) in &covered_by_patch {
-            if deps_seen.insert(entry.mod_id.clone()) {
-                deps.push(entry.mod_id.clone());
-            }
-        }
-        let overrides = build_override_records(&covered_by_patch);
         let covered_count = covered_by_patch.len();
-        if let Err(err) = write_kenshi_patch_mod(&out_path, &deps, &overrides) {
+        if let Err(err) = write_kenshi_patch_bundle(
+            &out_path,
+            &target_lang,
+            &covered_by_patch,
+            &kept_original_entries,
+        ) {
             finish_local_job(&job_id);
             emit_simple(
                 "failed",
@@ -1332,17 +1330,14 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                     partial_pairs.push((entry, zh.clone()));
                 }
             }
-            let mut deps_seen = HashSet::new();
-            let mut deps = Vec::new();
-            for (entry, _) in &partial_pairs {
-                if deps_seen.insert(entry.mod_id.clone()) {
-                    deps.push(entry.mod_id.clone());
-                }
-            }
-            let overrides = build_override_records(&partial_pairs);
             let out_path = patch_path_for_lang(Path::new(&game_path), &target_lang);
-            if write_kenshi_patch_mod(&out_path, &deps, &overrides).is_ok() {
-                saved_units = partial_pairs.len();
+            if let Ok((_, written_entries)) = write_kenshi_patch_bundle(
+                &out_path,
+                &target_lang,
+                &partial_pairs,
+                &kept_original_entries,
+            ) {
+                saved_units = written_entries;
                 saved_patch = Some(out_path.to_string_lossy().into_owned());
             }
         }
@@ -1379,16 +1374,49 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
     }
 
     if let Some(err) = first_error {
+        let mut saved_patch: Option<String> = None;
+        let mut saved_units = 0usize;
+        if !translated_by_norm.is_empty() {
+            let mut partial_pairs: Vec<(KenshiStringEntry, String)> =
+                Vec::with_capacity(covered_by_patch.len() + all_missing.len());
+            partial_pairs.extend(covered_by_patch);
+            for entry in all_missing {
+                let norm = normalize_source_text(&entry.text);
+                if let Some(zh) = translated_by_norm.get(&norm) {
+                    partial_pairs.push((entry, zh.clone()));
+                }
+            }
+            let out_path = patch_path_for_lang(Path::new(&game_path), &target_lang);
+            if let Ok((_, written_entries)) = write_kenshi_patch_bundle(
+                &out_path,
+                &target_lang,
+                &partial_pairs,
+                &kept_original_entries,
+            ) {
+                saved_units = written_entries;
+                saved_patch = Some(out_path.to_string_lossy().into_owned());
+            }
+        }
         finish_local_job(&job_id);
+        let msg = if saved_patch.is_some() {
+            format!("{err} (saved {saved_units} completed entries to {patch_filename})")
+        } else {
+            err.clone()
+        };
         emit_simple(
             "failed",
             "failed",
             done,
             unique_total,
-            err.clone(),
-            None,
+            msg,
+            saved_patch,
             Some(err),
-            json!({}),
+            json!({
+                "done": done,
+                "total": unique_total,
+                "saved": saved_units,
+                "patch": patch_filename,
+            }),
         );
         return;
     }
@@ -1405,48 +1433,45 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         }
     }
 
-    let mut deps_seen = HashSet::new();
-    let mut deps = Vec::new();
-    for (entry, _) in &translated_pairs {
-        if deps_seen.insert(entry.mod_id.clone()) {
-            deps.push(entry.mod_id.clone());
-        }
-    }
-
-    let overrides = build_override_records(&translated_pairs);
-    let override_count = overrides.len();
     let out_path = patch_path_for_lang(Path::new(&game_path), &target_lang);
-    if let Err(err) = write_kenshi_patch_mod(&out_path, &deps, &overrides) {
-        finish_local_job(&job_id);
-        emit_simple(
-            "failed",
-            "failed",
-            done,
-            total,
-            format!("Failed to write patch: {err}"),
-            None,
-            Some(err),
-            json!({}),
-        );
-        return;
-    }
+    let (override_count, written_entries) = match write_kenshi_patch_bundle(
+        &out_path,
+        &target_lang,
+        &translated_pairs,
+        &kept_original_entries,
+    ) {
+        Ok(counts) => counts,
+        Err(err) => {
+            finish_local_job(&job_id);
+            emit_simple(
+                "failed",
+                "failed",
+                done,
+                unique_total,
+                format!("Failed to write patch: {err}"),
+                None,
+                Some(err),
+                json!({}),
+            );
+            return;
+        }
+    };
 
     finish_local_job(&job_id);
     emit_simple(
         "succeeded",
         "succeeded",
         done,
-        total,
+        unique_total,
         format!(
-            "Generated {patch_filename} ({override_count} records, {} entries)",
-            translated_pairs.len()
+            "Generated {patch_filename} ({override_count} records, {written_entries} entries)"
         ),
         Some(out_path.to_string_lossy().into_owned()),
         None,
         json!({
             "patch": patch_filename,
             "records": override_count,
-            "entries": translated_pairs.len(),
+            "entries": written_entries,
         }),
     );
 }

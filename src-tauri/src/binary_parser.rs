@@ -115,6 +115,7 @@ fn item_type_name(id: i32) -> String {
         104 => "ITEMS_CULTURE",
         105 => "ANIMATION_EVENT",
         107 => "CROSSBOW",
+        111 => "LIMB_REPLACEMENT",
         _ => return format!("TYPE_{}", id),
     }
     .to_string()
@@ -573,14 +574,19 @@ pub fn parse_mod_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Touch
         return None;
     }
 
-    cur.read_i32().ok()?; // version
     if file_version >= 17 {
-        cur.read_i32().ok()?; // extra field in v17+
+        let header_len = cur.read_i32().ok()?;
+        if header_len < 0 || 8usize.saturating_add(header_len as usize) > buf.len() {
+            return None;
+        }
+        cur.offset = 8 + header_len as usize;
+    } else {
+        cur.read_i32().ok()?; // version
+        cur.read_string().ok()?; // author
+        cur.read_string().ok()?; // description
+        cur.read_string().ok()?; // dependencies
+        cur.read_string().ok()?; // references
     }
-    cur.read_string().ok()?; // author
-    cur.read_string().ok()?; // description
-    cur.read_string().ok()?; // dependencies
-    cur.read_string().ok()?; // references
     cur.read_i32().ok()?; // lastID
 
     let item_count = cur.read_i32().ok()?;
