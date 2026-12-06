@@ -1,0 +1,31 @@
+name: Feature Request / 功能建议
+description: Propose a new feature, load-order workflow improvement, or UI enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category / 需求类别
+      options:
+        - Load order & Mod management
+        - Conflict scan & Dependency analysis
+        - AI Sort & Collection export
+        - Profiles & Backups
+        - Mod translation / LurmouSuite ecosystem
+        - UI / UX
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem & Proposal / 需求描述与使用场景
+      description: What workflow problem does this solve, and how should it behave?
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility Notes / 兼容性说明 (Optional)
+      description: Any Steam/GOG, mods.cfg CRLF, or config.json compatibility considerations.

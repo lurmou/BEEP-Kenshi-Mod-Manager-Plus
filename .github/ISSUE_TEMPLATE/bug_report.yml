@@ -1,0 +1,64 @@
+name: Bug Report / 问题反馈
+description: Report a bug, load-order/mods.cfg issue, conflict scan error, or UI problem
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先脱敏，**切勿粘贴包含个人本地路径或私人备注的真实 `config.json`**。
+  - type: input
+    id: version
+    attributes:
+      label: BEEP Plus Version / 应用版本
+      description: e.g. v1.5.0, or commit SHA
+      placeholder: "v1.5.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows Version / 系统版本
+      description: e.g. Windows 11 24H2 / Windows 10 22H2
+      placeholder: "Windows 11"
+    validations:
+      required: true
+  - type: dropdown
+    id: game_edition
+    attributes:
+      label: Kenshi Edition / 游戏平台
+      options:
+        - Steam (with Workshop)
+        - GOG
+        - Steam + Local Mods only
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area / 涉及模块
+      options:
+        - Load order & mods.cfg
+        - Conflict scan / Dependency graph
+        - AI Sort / Collection export & import
+        - Profiles & Backups
+        - Mod translation / Unilang integration
+        - In-app updater
+        - UI / Theme
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description & Steps to Reproduce / 问题描述与复现步骤
+      description: Explain what happened, what you expected, and how to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Log Excerpt / 相关日志摘录
+      description: "Logs are under %LOCALAPPDATA%\\com.beepkenshi.modmanagerplus\\logs\\. Redact personal paths or mod notes before pasting."
+      render: text
