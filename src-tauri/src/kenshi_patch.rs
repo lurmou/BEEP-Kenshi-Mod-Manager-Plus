@@ -1104,7 +1104,11 @@ pub fn analyze_load_order_for_lang(
                         } else if let Some(localized) = patch_entries.get(&key) {
                             translated += 1;
                             let is_kept_original = if non_latin {
-                                !text_matches_target_script(localized, &target_lang)
+                                if target_lang == "ja" {
+                                    !(contains_kana(localized) || contains_cjk(localized))
+                                } else {
+                                    !text_matches_target_script(localized, &target_lang)
+                                }
                             } else {
                                 localized.trim().eq_ignore_ascii_case(e.text.trim())
                             };
@@ -1258,7 +1262,11 @@ pub fn parse_official_kenshi_po_terms_for_lang(
             if let Some(rec_type) = ctx.split(',').next() {
                 let src_len = src.chars().count();
                 let script_ok = if non_latin {
-                    text_matches_target_script(tgt, &target_lang)
+                    if target_lang == "ja" {
+                        contains_kana(tgt) || contains_cjk(tgt)
+                    } else {
+                        text_matches_target_script(tgt, &target_lang)
+                    }
                 } else {
                     !tgt.eq_ignore_ascii_case(src)
                 };
