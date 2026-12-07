@@ -1,6 +1,6 @@
 [package]
 name = "beep-kenshi-mod-manager-plus"
-version = "1.5.0"
+version = "1.5.1"
 description = "BEEP Kenshi Mod Manager Plus — Tauri rewrite"
 authors = ["lurmou"]
 edition = "2021"
