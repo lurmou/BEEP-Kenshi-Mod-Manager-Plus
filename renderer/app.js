@@ -3981,12 +3981,33 @@ function ensureTranslateListener() {
   });
 }
 
-async function refreshTranslateProviders() {
+let unilangUpdateInfo = null;
+let unilangUpdateChecking = false;
+
+async function checkUnilangUpdateStatus(force = false) {
+  if (!window.api?.checkUnilangUpdate || unilangUpdateChecking) return;
+  if (!force && unilangUpdateInfo && unilangUpdateInfo.ok) return;
+  unilangUpdateChecking = true;
+  try {
+    const res = await window.api.checkUnilangUpdate();
+    if (res && typeof res === 'object') {
+      unilangUpdateInfo = res;
+      renderTranslatePanels();
+    }
+  } catch { /* ignore */ } finally {
+    unilangUpdateChecking = false;
+  }
+}
+
+async function refreshTranslateProviders(forceUpdateCheck = false) {
   if (!window.api?.discoverTranslateProviders) return;
   try {
     const res = await window.api.discoverTranslateProviders();
     translateProviders = res?.providers || [];
     renderTranslatePanels();
+    if (translateProviders.length > 0) {
+      checkUnilangUpdateStatus(forceUpdateCheck);
+    }
   } catch { /* ignore */ }
 }
 
@@ -4207,13 +4228,14 @@ async function startOneClickInstallUnilang() {
     const res = await window.api.installUnilangExtension();
     if (res && res.ok) {
       unilangInstallStatus = '';
+      unilangUpdateInfo = null;
       setStatus(
         isZh
           ? `Unilang ${res.version || ''} 安装并注册完成！`
           : `Unilang ${res.version || ''} installed and registered!`,
         'success',
       );
-      await refreshTranslateProviders();
+      await refreshTranslateProviders(true);
     } else {
       const errMsg = res?.error || (isZh ? '安装失败' : 'Install failed');
       unilangInstallStatus = errMsg;
@@ -4294,11 +4316,20 @@ function appendTranslateSection(container = healthBody) {
     return;
   }
 
+  const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
   const statusText = provider.online
     ? t('health.translateOnline', { version: provider.version || '' })
     : t('health.translateOffline');
   const previewDetail = (() => {
-    if (!translatePreview) return t('health.translateReadyHint');
+    if (unilangInstalling && unilangInstallStatus) return unilangInstallStatus;
+    if (!translatePreview) {
+      if (unilangUpdateInfo?.hasUpdate && unilangUpdateInfo.latestVersion) {
+        return isZh
+          ? `发现 Unilang 新版本 v${unilangUpdateInfo.latestVersion}（当前 v${unilangUpdateInfo.currentVersion || provider.version || '?'}），可点击右上角一键更新。`
+          : `New Unilang v${unilangUpdateInfo.latestVersion} available (current v${unilangUpdateInfo.currentVersion || provider.version || '?'}).`;
+      }
+      return t('health.translateReadyHint');
+    }
     const covered = Number(translatePreview.patchCoveredUnits || 0);
     const keptOriginal = Number(translatePreview.patchKeptOriginalUnits || 0);
     const translatedZh = Math.max(0, covered - keptOriginal);
@@ -4333,6 +4364,17 @@ function appendTranslateSection(container = healthBody) {
   infoWrap.append(titleEl, detailEl);
   head.appendChild(infoWrap);
 
+  if (unilangUpdateInfo?.hasUpdate && unilangUpdateInfo.latestVersion) {
+    const updBtn = healthButton(
+      unilangInstalling
+        ? (isZh ? '正在更新…' : 'Updating…')
+        : (isZh ? `更新至 v${unilangUpdateInfo.latestVersion}` : `Update v${unilangUpdateInfo.latestVersion}`),
+      () => startOneClickInstallUnilang(),
+    );
+    updBtn.classList.add('btn-primary');
+    updBtn.disabled = unilangInstalling || translateBusy;
+    head.appendChild(updBtn);
+  }
   if (provider.hasUi) {
     head.appendChild(healthButton(t('health.translateOpenUi'), () => {
       const route = translatePreview && !translatePreview.hasEngine ? '#/engines' : '#/?game=kenshi';

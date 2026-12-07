@@ -17,6 +17,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const GITHUB_REPO: &str = "lurmou/BEEP-Kenshi-Mod-Manager-Plus";
+const GITEE_REPO: &str = "lurmoumu/BEEP-Kenshi-Mod-Manager-Plus";
 const USER_AGENT: &str = "beep-kenshi-mod-manager-plus";
 // Static manifests are tried before GitHub. Add URLs here to self-host updates.
 const CUSTOM_SOURCES: &[&str] = &[];
@@ -25,10 +26,8 @@ const CUSTOM_SOURCES: &[&str] = &[];
 /// Releases must publish `<zip>.sig`; an unsigned update is refused.
 const UPDATE_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBOUI5RkJCQTIwNkMyRDQKUldUVXdnYWl1NStiU25oV0JaelZKejNjRUhKOWk0NGxmTmNQc3B0bjFMMTRCSGlNZU9NNXVuWEgK";
 
-/// Last result returned by `check_for_update`: (downloadUrl, fromCustomSource).
-/// Used to decide whether a download URL came from a source we control, which
-/// mirrors `lastResolved` in updater.js.
-static LAST_RESOLVED: Mutex<Option<(String, bool)>> = Mutex::new(None);
+/// Last result returned by `check_for_update`: (downloadUrl, fromCustomSource, fallbackUrl).
+static LAST_RESOLVED: Mutex<Option<(String, bool, Option<String>)>> = Mutex::new(None);
 
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -167,12 +166,29 @@ async fn check_custom_source(app: &tauri::AppHandle, url: &str) -> Option<Value>
     }))
 }
 
-async fn check_github(app: &tauri::AppHandle) -> Option<Value> {
-    let raw = fetch_text(
-        app,
-        &format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO),
-    )
-    .await?;
+fn pick_release_zip_url(release: &Value) -> Option<String> {
+    let assets = release.get("assets")?.as_array()?;
+    for asset in assets {
+        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let url = asset.get("browser_download_url").and_then(|v| v.as_str())?;
+        let lower = name.to_lowercase();
+        if cfg!(windows) && lower.contains("win") && lower.ends_with(".zip") {
+            return Some(url.to_string());
+        }
+        if !cfg!(windows) && lower.contains("linux") && !lower.ends_with(".sig") && !lower.ends_with(".sha256") {
+            return Some(url.to_string());
+        }
+    }
+    None
+}
+
+async fn check_release_api(
+    app: &tauri::AppHandle,
+    api_url: &str,
+    fallback_page: &str,
+    source_name: &str,
+) -> Option<Value> {
+    let raw = fetch_text(app, api_url).await?;
     let release: Value = serde_json::from_str(&raw).ok()?;
     let latest = release
         .get("tag_name")?
@@ -182,26 +198,7 @@ async fn check_github(app: &tauri::AppHandle) -> Option<Value> {
     if latest.is_empty() {
         return None;
     }
-
-    // Pick the asset for THIS OS by name, not upload order.
-    let mut download_url = None;
-    if let Some(assets) = release.get("assets").and_then(|v| v.as_array()) {
-        for asset in assets {
-            let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let url = asset.get("browser_download_url").and_then(|v| v.as_str());
-            if let Some(url) = url {
-                if cfg!(windows) && name.to_lowercase().contains("win") && name.to_lowercase().ends_with(".zip") {
-                    download_url = Some(url.to_string());
-                    break;
-                }
-                if !cfg!(windows) && name.to_lowercase().contains("linux") {
-                    download_url = Some(url.to_string());
-                    break;
-                }
-            }
-        }
-    }
-
+    let download_url = pick_release_zip_url(&release);
     Some(json!({
         "hasUpdate": compare_versions(&latest, &app_version()) == std::cmp::Ordering::Greater,
         "currentVersion": app_version(),
@@ -209,11 +206,48 @@ async fn check_github(app: &tauri::AppHandle) -> Option<Value> {
         "downloadUrl": download_url,
         "releaseUrl": release.get("html_url").and_then(|v| v.as_str())
             .map(|s| s.to_string())
-            .unwrap_or(format!("https://github.com/{}/releases/latest", GITHUB_REPO)),
-        "releaseName": release.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or(format!("v{}", latest)),
+            .unwrap_or_else(|| fallback_page.to_string()),
+        "releaseName": release.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_else(|| format!("v{latest}")),
         "body": release.get("body").and_then(|v| v.as_str()).unwrap_or(""),
-        "source": "github",
+        "source": source_name,
     }))
+}
+
+async fn check_github_and_gitee(app: &tauri::AppHandle) -> Option<Value> {
+    let gh_api = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+    let gh_page = format!("https://github.com/{GITHUB_REPO}/releases/latest");
+    let gitee_api = format!("https://gitee.com/api/v5/repos/{GITEE_REPO}/releases/latest");
+    let gitee_page = format!("https://gitee.com/{GITEE_REPO}/releases");
+
+    let (gh, gitee) = futures_util::future::join(
+        check_release_api(app, &gh_api, &gh_page, "github"),
+        check_release_api(app, &gitee_api, &gitee_page, "gitee"),
+    )
+    .await;
+
+    match (gh, gitee) {
+        (Some(mut g), Some(gt)) => {
+            let g_ver = g.get("latestVersion").and_then(|v| v.as_str()).unwrap_or("");
+            let gt_ver = gt.get("latestVersion").and_then(|v| v.as_str()).unwrap_or("");
+            let g_url = g.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
+            let gt_url = gt.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
+            if compare_versions(gt_ver, g_ver) == std::cmp::Ordering::Greater && !gt_url.is_empty() {
+                let mut out = gt;
+                if !g_url.is_empty() {
+                    out["fallbackUrl"] = json!(g_url);
+                }
+                Some(out)
+            } else {
+                if !gt_url.is_empty() && gt_ver == g_ver {
+                    g["fallbackUrl"] = json!(gt_url);
+                }
+                Some(g)
+            }
+        }
+        (Some(g), None) => Some(g),
+        (None, Some(gt)) => Some(gt),
+        (None, None) => None,
+    }
 }
 
 fn remember_resolved(info: &Value) {
@@ -223,8 +257,13 @@ fn remember_resolved(info: &Value) {
         .unwrap_or("")
         .to_string();
     let custom = info.get("source").and_then(|v| v.as_str()) == Some("custom");
+    let fallback = info
+        .get("fallbackUrl")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
     if let Ok(mut slot) = LAST_RESOLVED.lock() {
-        *slot = Some((url, custom));
+        *slot = Some((url, custom, fallback));
     }
 }
 
@@ -266,7 +305,7 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Value {
             return result;
         }
     }
-    match check_github(&app).await {
+    match check_github_and_gitee(&app).await {
         Some(result) => {
             remember_resolved(&result);
             result
@@ -282,9 +321,89 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Value {
 /// manifest we control (mirrors the trust rule in updater.js).
 fn is_trusted_asset(download_url: &str) -> bool {
     match LAST_RESOLVED.lock() {
-        Ok(slot) => matches!(slot.as_ref(), Some((url, true)) if url == download_url),
+        Ok(slot) => matches!(slot.as_ref(), Some((url, true, _)) if url == download_url),
         Err(_) => false,
     }
+}
+
+fn fallback_url_for(download_url: &str) -> Option<String> {
+    match LAST_RESOLVED.lock() {
+        Ok(slot) => match slot.as_ref() {
+            Some((url, _, Some(fb))) if url == download_url => Some(fb.clone()),
+            _ => None,
+        },
+        Err(_) => None,
+    }
+}
+
+async fn download_and_verify_zip(
+    app: &tauri::AppHandle,
+    url: &str,
+    zip_path: &Path,
+) -> Result<(), String> {
+    let client = build_download_client(app)?;
+    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(format!("Download failed: HTTP {}", response.status().as_u16()));
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if content_type.contains("text/html") {
+        return Err("Mirror returned an HTML page instead of a zip archive.".into());
+    }
+    let total = response.content_length().unwrap_or(0);
+    let mut file = std::fs::File::create(zip_path).map_err(|e| e.to_string())?;
+    use futures_util::StreamExt;
+    let mut stream = response.bytes_stream();
+    let mut received: u64 = 0;
+    let mut last_emit = std::time::Instant::now();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| e.to_string())?;
+        file.write_all(&bytes)
+            .map_err(|_| "Failed to write the update file.".to_string())?;
+        received += bytes.len() as u64;
+        if last_emit.elapsed().as_millis() >= 250 {
+            last_emit = std::time::Instant::now();
+            let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
+        }
+    }
+    drop(file);
+    let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
+
+    if total > 0 && received != total {
+        return Err(format!("Incomplete update download ({received}/{total} bytes)."));
+    }
+    let head = std::fs::read(zip_path).map_err(|e| e.to_string())?;
+    if !head.starts_with(b"PK\x03\x04") {
+        return Err("Downloaded file is not a valid zip archive.".into());
+    }
+
+    // Same-origin .sha256 & .sig checks (never mix hashes across mirrors).
+    let checksum_url = format!("{url}.sha256");
+    if let Some(text) = fetch_text(app, &checksum_url).await {
+        let expected = text
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+        let actual = sha256_file(zip_path)
+            .map_err(|e| format!("Could not verify the update archive: {e}"))?;
+        if expected.is_empty() || expected != actual {
+            return Err("The update failed its checksum verification. Download it manually from the release page.".into());
+        }
+    }
+
+    let signature_url = format!("{url}.sig");
+    let signature = fetch_text(app, &signature_url)
+        .await
+        .ok_or_else(|| "This update is not signed and was refused. Download it manually from the release page.".to_string())?;
+    verify_update_signature(zip_path, &signature)
+        .map_err(|_| "The update failed its signature verification. Download it manually from the release page.".to_string())?;
+    Ok(())
 }
 
 /// Download the update zip and hand the swap to a detached helper script.
@@ -330,92 +449,30 @@ pub async fn download_update(
     let zip_path = tmp_dir.join("update.zip");
     let staging_dir = tmp_dir.join("staging");
 
-    // Download with progress events.
-    let client = match build_download_client(&app) {
-        Ok(c) => c,
-        Err(e) => return json!({ "success": false, "error": e }),
-    };
-    let response = match client.get(&download_url).send().await {
-        Ok(r) => r,
-        Err(e) => return json!({ "success": false, "error": e.to_string() }),
-    };
-    if response.status() != reqwest::StatusCode::OK {
-        log::warn!("update download failed: HTTP {}", response.status().as_u16());
-        return json!({ "success": false, "error": format!("Download failed: HTTP {}", response.status().as_u16()) });
-    }
-    let total = response.content_length().unwrap_or(0);
-    let mut file = match std::fs::File::create(&zip_path) {
-        Ok(f) => f,
-        Err(e) => return json!({ "success": false, "error": e.to_string() }),
-    };
-    use futures_util::StreamExt;
-    let mut stream = response.bytes_stream();
-    let mut received: u64 = 0;
-    let mut last_emit = std::time::Instant::now();
-    while let Some(chunk) = stream.next().await {
-        match chunk {
-            Ok(bytes) => {
-                if file.write_all(&bytes).is_err() {
-                    return json!({ "success": false, "error": "Failed to write the update file." });
-                }
-                received += bytes.len() as u64;
-                // Throttle like main.js: at most one event per 250 ms.
-                if last_emit.elapsed().as_millis() >= 250 {
-                    last_emit = std::time::Instant::now();
-                    let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
-                }
-            }
-            Err(e) => return json!({ "success": false, "error": e.to_string() }),
-        }
-    }
-    drop(file);
-    let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
-
-    // Integrity: the release publishes `<zip>.sha256`. When present, the
-    // downloaded archive must match it before anything is extracted; older
-    // releases without a checksum asset keep working but are logged.
-    let checksum_url = format!("{}.sha256", download_url);
-    match fetch_text(&app, &checksum_url).await {
-        Some(text) => {
-            let expected = text
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_lowercase();
-            match sha256_file(&zip_path) {
-                Ok(actual) if !expected.is_empty() && expected == actual => {
-                    log::info!("update archive checksum verified: {actual}");
-                }
-                Ok(actual) => {
-                    log::warn!("update checksum mismatch: expected {expected}, got {actual}");
-                    return json!({ "success": false, "error": "The update failed its checksum verification. Download it manually from the release page." });
-                }
-                Err(error) => {
-                    log::warn!("could not hash the update archive: {error}");
-                    return json!({ "success": false, "error": format!("Could not verify the update archive: {error}") });
-                }
-            }
-        }
-        None => {
-            log::warn!("no .sha256 asset published for this update; skipping the integrity check");
+    let mut candidates = vec![download_url.clone()];
+    if let Some(fb) = fallback_url_for(&download_url) {
+        if fb != download_url {
+            candidates.push(fb);
         }
     }
 
-    // Authenticity: every release must ship `<zip>.sig`; unsigned archives are
-    // refused so a compromised mirror cannot push arbitrary code.
-    let signature_url = format!("{}.sig", download_url);
-    match fetch_text(&app, &signature_url).await {
-        Some(signature) => match verify_update_signature(&zip_path, &signature) {
-            Ok(()) => log::info!("update archive signature verified"),
-            Err(error) => {
-                log::warn!("update signature check failed: {error}");
-                return json!({ "success": false, "error": "The update failed its signature verification. Download it manually from the release page." });
+    let mut last_err = String::from("Download failed.");
+    let mut verified = false;
+    for candidate in candidates {
+        let _ = std::fs::remove_file(&zip_path);
+        match download_and_verify_zip(&app, &candidate, &zip_path).await {
+            Ok(()) => {
+                verified = true;
+                break;
             }
-        },
-        None => {
-            log::warn!("update is not signed: {signature_url} is missing");
-            return json!({ "success": false, "error": "This update is not signed and was refused. Download it manually from the release page." });
+            Err(err) => {
+                log::warn!("update source failed ({candidate}): {err}");
+                last_err = err;
+            }
         }
+    }
+    if !verified {
+        return json!({ "success": false, "error": last_err });
     }
 
     // Extract with PowerShell Expand-Archive (same as the Electron build).
