@@ -12,7 +12,9 @@ mod commands_network;
 mod commands_shell;
 mod commands_webview;
 mod conflict;
+mod kenshi_assets;
 mod kenshi_patch;
+mod mirror;
 mod mods;
 mod state;
 mod steam;
@@ -88,6 +90,7 @@ fn main() {
             commands_ecosystem::eco_translate_preview,
             commands_ecosystem::eco_translate_sync,
             commands_ecosystem::eco_translate_cancel,
+            commands_ecosystem::check_unilang_update,
             commands_ecosystem::install_unilang_extension,
             updater::check_for_update,
             updater::download_update,

@@ -93,6 +93,7 @@
       targetLang: options?.targetLang,
     }),
     ecoTranslateCancel: (providerId, jobId) => invoke('eco_translate_cancel', { providerId, jobId }),
+    checkUnilangUpdate: () => invoke('check_unilang_update'),
     installUnilangExtension: () => invoke('install_unilang_extension'),
     onUnilangInstallProgress: (callback) => {
       const globalTauri = window.__TAURI__;

@@ -5,8 +5,11 @@
 //! `GET /api/health`, silently launches `headlessLaunch` when offline, and
 //! bridges the 5 `mod.translate.v1` endpoints to the renderer.
 
+use crate::kenshi_assets::{
+    deploy_extended_assets, normalize_asset_text, scan_extended_assets,
+};
 use crate::kenshi_patch::{
-    KenshiModInput, KenshiStringEntry, analyze_load_order_for_lang,
+    KenshiField, KenshiModInput, KenshiStringEntry, analyze_load_order_for_lang,
     canonical_target_lang, extract_official_kenshi_terms_for_lang, is_kenshi_running,
     patch_filename_for_lang, patch_path_for_lang, write_kenshi_patch_bundle,
 };
@@ -488,12 +491,15 @@ pub async fn eco_translate_preview(
     if supports_units_v1(&card) {
         let inputs = parse_mod_inputs(&mods);
         let lang_clone = target_lang.clone();
-        let analysis = match tokio::task::spawn_blocking(move || {
-            analyze_load_order_for_lang(&inputs, &[], &lang_clone)
+        let game_clone = game_path.clone();
+        let (analysis, asset_scan) = match tokio::task::spawn_blocking(move || {
+            let a = analyze_load_order_for_lang(&inputs, &[], &lang_clone);
+            let s = scan_extended_assets(Path::new(&game_clone), &inputs, &[], &lang_clone);
+            (a, s)
         })
         .await
         {
-            Ok(a) => a,
+            Ok(pair) => pair,
             Err(e) => return json!({ "ok": false, "error": e.to_string() }),
         };
         let has_engine = probe_has_engine(&ep).await;
@@ -523,10 +529,16 @@ pub async fn eco_translate_preview(
                 "hasEngine": has_engine,
                 "runningGame": running_game,
                 "patchFilename": patch_filename,
-                "patchCoveredUnits": analysis.covered_by_patch.len(),
+                "patchCoveredUnits": analysis.covered_by_patch.len() + asset_scan.covered_units,
                 "patchKeptOriginalUnits": analysis.patch_kept_original_units,
-                "totalMissingUnits": analysis.total_missing_units,
-                "missingChars": analysis.missing_chars,
+                "totalMissingUnits": analysis.total_missing_units + asset_scan.missing_units.len(),
+                "missingChars": analysis.missing_chars + asset_scan.missing_chars,
+                "assetStats": {
+                    "moTargets": asset_scan.mo_targets.len(),
+                    "layoutTargets": asset_scan.layout_targets.len(),
+                    "txtTargets": asset_scan.txt_targets.len(),
+                    "skippedNativeMo": asset_scan.skipped_native_mo,
+                },
                 "mods": mod_rows,
             }
         });
@@ -800,12 +812,21 @@ async fn run_units_stream_sync(
     );
 
     let lang_for_scan = target_lang.clone();
-    let analysis = match tokio::task::spawn_blocking(move || {
-        analyze_load_order_for_lang(&inputs, &excludes, &lang_for_scan)
+    let game_for_scan = game_path.clone();
+    let excludes_for_scan = excludes.clone();
+    let (analysis, asset_scan) = match tokio::task::spawn_blocking(move || {
+        let a = analyze_load_order_for_lang(&inputs, &excludes_for_scan, &lang_for_scan);
+        let s = scan_extended_assets(
+            Path::new(&game_for_scan),
+            &inputs,
+            &excludes_for_scan,
+            &lang_for_scan,
+        );
+        (a, s)
     })
     .await
     {
-        Ok(a) => a,
+        Ok(pair) => pair,
         Err(e) => {
             finish_local_job(&job_id);
             emit_simple(
@@ -824,10 +845,23 @@ async fn run_units_stream_sync(
 
     let covered_by_patch = analysis.covered_by_patch;
     let kept_original_entries = analysis.kept_original_entries;
-    let total = analysis.missing.len();
+    let mut all_missing = analysis.missing;
+    for (idx, au) in asset_scan.missing_units.iter().enumerate() {
+        all_missing.push(KenshiStringEntry {
+            mod_id: "__unilang_assets__".to_string(),
+            mod_name: "RE_Kenshi / UI / Txt".to_string(),
+            item_type: -1,
+            id_number: idx as i32,
+            string_id: au.key.clone(),
+            original_name: String::new(),
+            field: KenshiField::Prop(au.context.clone()),
+            text: au.source.clone(),
+        });
+    }
+    let total = all_missing.len();
     if total == 0 {
         let out_path = patch_path_for_lang(Path::new(&game_path), &target_lang);
-        let covered_count = covered_by_patch.len();
+        let covered_count = covered_by_patch.len() + asset_scan.covered_units;
         if let Err(err) = write_kenshi_patch_bundle(
             &out_path,
             &target_lang,
@@ -847,6 +881,12 @@ async fn run_units_stream_sync(
             );
             return;
         }
+        let _ = deploy_extended_assets(
+            Path::new(&game_path),
+            &target_lang,
+            &asset_scan,
+            &HashMap::new(),
+        );
         finish_local_job(&job_id);
         let (phase, msg) = if covered_count > 0 {
             (
@@ -939,7 +979,6 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
 
     // Cross-mod source deduplication: translate each unique normalized source
     // string once, then fan translations back out to every matching mod entry.
-    let all_missing = analysis.missing;
     let mut entity_siblings: HashMap<(String, i32, String), Vec<(String, String)>> = HashMap::new();
     for entry in &all_missing {
         entity_siblings
@@ -1325,6 +1364,9 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                 Vec::with_capacity(covered_by_patch.len() + all_missing.len());
             partial_pairs.extend(covered_by_patch);
             for entry in all_missing {
+                if entry.item_type < 0 {
+                    continue;
+                }
                 let norm = normalize_source_text(&entry.text);
                 if let Some(zh) = translated_by_norm.get(&norm) {
                     partial_pairs.push((entry, zh.clone()));
@@ -1381,6 +1423,9 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                 Vec::with_capacity(covered_by_patch.len() + all_missing.len());
             partial_pairs.extend(covered_by_patch);
             for entry in all_missing {
+                if entry.item_type < 0 {
+                    continue;
+                }
                 let norm = normalize_source_text(&entry.text);
                 if let Some(zh) = translated_by_norm.get(&norm) {
                     partial_pairs.push((entry, zh.clone()));
@@ -1426,10 +1471,15 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
     let mut translated_pairs: Vec<(KenshiStringEntry, String)> =
         Vec::with_capacity(covered_by_patch.len() + all_missing.len());
     translated_pairs.extend(covered_by_patch);
+    let mut asset_tr_by_norm: HashMap<String, String> = HashMap::new();
     for entry in all_missing {
         let norm = normalize_source_text(&entry.text);
         if let Some(zh) = translated_by_norm.get(&norm) {
-            translated_pairs.push((entry, zh.clone()));
+            if entry.item_type < 0 {
+                asset_tr_by_norm.insert(normalize_asset_text(&entry.text), zh.clone());
+            } else {
+                translated_pairs.push((entry, zh.clone()));
+            }
         }
     }
 
@@ -1457,6 +1507,29 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         }
     };
 
+    let asset_stats = match deploy_extended_assets(
+        Path::new(&game_path),
+        &target_lang,
+        &asset_scan,
+        &asset_tr_by_norm,
+    ) {
+        Ok(st) => st,
+        Err(err) => {
+            finish_local_job(&job_id);
+            emit_simple(
+                "failed",
+                "failed",
+                done,
+                unique_total,
+                format!("Failed to deploy extended assets: {err}"),
+                Some(out_path.to_string_lossy().into_owned()),
+                Some(err),
+                json!({}),
+            );
+            return;
+        }
+    };
+
     finish_local_job(&job_id);
     emit_simple(
         "succeeded",
@@ -1464,7 +1537,8 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         done,
         unique_total,
         format!(
-            "Generated {patch_filename} ({override_count} records, {written_entries} entries)"
+            "Generated {patch_filename} ({override_count} records, {written_entries} entries, {} .mo, {} .layout, {} .txt)",
+            asset_stats.mo_written, asset_stats.layout_written, asset_stats.txt_written
         ),
         Some(out_path.to_string_lossy().into_owned()),
         None,
@@ -1472,6 +1546,9 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
             "patch": patch_filename,
             "records": override_count,
             "entries": written_entries,
+            "moWritten": asset_stats.mo_written,
+            "layoutWritten": asset_stats.layout_written,
+            "txtWritten": asset_stats.txt_written,
         }),
     );
 }
@@ -1578,6 +1655,7 @@ pub async fn eco_translate_cancel(provider_id: String, job_id: String) -> Value 
 }
 
 const UNILANG_GITHUB_REPO: &str = "lurmou/Unilang";
+const UNILANG_GITEE_REPO: &str = "lurmoumu/Unilang";
 const UNILANG_RELEASES_URL: &str = "https://github.com/lurmou/Unilang/releases";
 
 fn unilang_install_dir() -> Option<PathBuf> {
@@ -1694,6 +1772,229 @@ fn write_unilang_app_card(exe_path: &Path, version: &str) -> Result<PathBuf, Str
     Ok(card_path)
 }
 
+fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
+    let parse = |s: &str| -> Vec<i64> {
+        s.trim()
+            .trim_start_matches('v')
+            .split(['.', '-', '+'])
+            .take(3)
+            .map(|p| p.parse::<i64>().unwrap_or(0))
+            .collect()
+    };
+    let pa = parse(a);
+    let pb = parse(b);
+    for i in 0..3 {
+        let va = pa.get(i).copied().unwrap_or(0);
+        let vb = pb.get(i).copied().unwrap_or(0);
+        if va != vb {
+            return va.cmp(&vb);
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+fn pick_unilang_sha256_url(assets: &[Value], exe_name: &str) -> Option<String> {
+    let target = format!("{exe_name}.sha256").to_lowercase();
+    for a in assets {
+        let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if name.to_lowercase() == target {
+            if let Some(u) = a.get("browser_download_url").and_then(|v| v.as_str()) {
+                return Some(u.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[derive(Clone)]
+struct UnilangReleaseSource {
+    version: String,
+    asset_name: String,
+    download_url: String,
+    sha256_url: Option<String>,
+    releases_page: String,
+    source_name: &'static str,
+}
+
+async fn fetch_unilang_release_from(
+    client: &reqwest::Client,
+    api_url: &str,
+    releases_page: &str,
+    source_name: &'static str,
+) -> Option<UnilangReleaseSource> {
+    let resp = client.get(api_url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let release: Value = resp.json().await.ok()?;
+    let version = release
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if version.is_empty() {
+        return None;
+    }
+    let assets = release
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let (asset_name, download_url) = pick_unilang_asset(&assets)?;
+    let sha256_url = pick_unilang_sha256_url(&assets, &asset_name);
+    let html_url = release
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(releases_page)
+        .to_string();
+    Some(UnilangReleaseSource {
+        version,
+        asset_name,
+        download_url,
+        sha256_url,
+        releases_page: html_url,
+        source_name,
+    })
+}
+
+async fn resolve_unilang_sources(app: &tauri::AppHandle) -> Vec<UnilangReleaseSource> {
+    let mut builder = reqwest::Client::builder()
+        .user_agent("beep-kenshi-mod-manager-plus")
+        .timeout(Duration::from_secs(6));
+    if let Some(proxy_url) = crate::state::proxy_url(app) {
+        if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    let Ok(client) = builder.build() else {
+        return Vec::new();
+    };
+    let gh_api = format!("https://api.github.com/repos/{UNILANG_GITHUB_REPO}/releases/latest");
+    let gitee_api = format!("https://gitee.com/api/v5/repos/{UNILANG_GITEE_REPO}/releases/latest");
+    let gitee_page = format!("https://gitee.com/{UNILANG_GITEE_REPO}/releases");
+
+    let (gh, gitee) = futures_util::future::join(
+        fetch_unilang_release_from(&client, &gh_api, UNILANG_RELEASES_URL, "github"),
+        fetch_unilang_release_from(&client, &gitee_api, &gitee_page, "gitee"),
+    )
+    .await;
+
+    let mut out = Vec::new();
+    match (gh, gitee) {
+        (Some(g), Some(gt)) => {
+            if compare_semver(&gt.version, &g.version) == std::cmp::Ordering::Greater {
+                out.push(gt);
+                out.push(g);
+            } else {
+                out.push(g);
+                out.push(gt);
+            }
+        }
+        (Some(g), None) => out.push(g),
+        (None, Some(gt)) => out.push(gt),
+        (None, None) => {}
+    }
+    out
+}
+
+fn detect_local_unilang_exe() -> Option<PathBuf> {
+    if let Some(card) = find_card("unilang") {
+        if let Some(hl) = card.headless_launch {
+            let p = PathBuf::from(&hl.exe);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let dir = unilang_install_dir()?;
+    let bin = if cfg!(windows) { "unilang.exe" } else { "unilang" };
+    let p = dir.join(bin);
+    if p.is_file() { Some(p) } else { None }
+}
+
+fn query_exe_version(exe: &Path) -> Option<String> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--version");
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let token = text
+        .split_whitespace()
+        .find(|t| t.trim_start_matches('v').chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+    Some(token.trim_start_matches('v').to_string())
+}
+
+fn stop_running_unilang() {
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/IM", "unilang.exe", "/F"])
+            .creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.output();
+    }
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[command]
+pub async fn check_unilang_update(app: tauri::AppHandle) -> Value {
+    let local_exe = detect_local_unilang_exe();
+    let current_ver = local_exe
+        .as_deref()
+        .and_then(query_exe_version)
+        .or_else(|| {
+            find_card("unilang")
+                .map(|c| c.version.trim_start_matches('v').to_string())
+        });
+    let sources = resolve_unilang_sources(&app).await;
+    let Some(best) = sources.first() else {
+        return json!({
+            "ok": false,
+            "installed": local_exe.is_some(),
+            "currentVersion": current_ver,
+            "error": "无法获取 Unilang 最新版本信息（GitHub 与 Gitee 均未响应）",
+            "releasesUrl": UNILANG_RELEASES_URL,
+        });
+    };
+    let latest_clean = best.version.trim_start_matches('v').to_string();
+    let has_update = match (&local_exe, &current_ver) {
+        (Some(_), Some(cur)) => {
+            compare_semver(&latest_clean, cur) == std::cmp::Ordering::Greater
+        }
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    json!({
+        "ok": true,
+        "installed": local_exe.is_some(),
+        "currentVersion": current_ver,
+        "latestVersion": latest_clean,
+        "hasUpdate": has_update,
+        "source": best.source_name,
+        "releasesUrl": best.releases_page,
+    })
+}
+
 #[command]
 pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
     let emit_progress = |phase: &str, received: u64, total: u64, message: &str| {
@@ -1708,17 +2009,22 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
         );
     };
 
-    let mut builder = reqwest::Client::builder()
+    let mut meta_builder = reqwest::Client::builder()
         .user_agent("beep-kenshi-mod-manager-plus")
-        .timeout(Duration::from_secs(180));
+        .timeout(Duration::from_secs(15));
+    let mut dl_builder = reqwest::Client::builder()
+        .user_agent("beep-kenshi-mod-manager-plus")
+        .connect_timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::limited(4));
     if let Some(proxy_url) = crate::state::proxy_url(&app) {
         if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
-            builder = builder.proxy(proxy);
+            meta_builder = meta_builder.proxy(proxy.clone());
+            dl_builder = dl_builder.proxy(proxy);
         }
     }
-    let client = match builder.build() {
-        Ok(c) => c,
-        Err(e) => {
+    let (meta_client, dl_client) = match (meta_builder.build(), dl_builder.build()) {
+        (Ok(mc), Ok(dc)) => (mc, dc),
+        (Err(e), _) | (_, Err(e)) => {
             return json!({
                 "ok": false,
                 "error": format!("初始化下载客户端失败：{e}"),
@@ -1727,60 +2033,15 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
         }
     };
 
-    emit_progress("checking", 0, 0, "正在查询 Unilang 最新版本…");
-    let api_url = format!("https://api.github.com/repos/{UNILANG_GITHUB_REPO}/releases/latest");
-    let resp = match client.get(&api_url).send().await {
-        Ok(r) => r,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "error": format!("无法连接 GitHub Releases：{e}"),
-                "releasesUrl": UNILANG_RELEASES_URL,
-            });
-        }
-    };
-    if resp.status().as_u16() == 404 {
+    emit_progress("checking", 0, 0, "正在查询 Unilang 最新版本（GitHub / Gitee）…");
+    let mut remaining_sources = resolve_unilang_sources(&app).await;
+    if remaining_sources.is_empty() {
         return json!({
             "ok": false,
-            "error": "Unilang 尚未在 GitHub Releases 发布安装包，请稍后再试或前往仓库手动下载。",
+            "error": "无法连接 GitHub / Gitee 获取 Unilang 安装包，请检查网络或代理设置。",
             "releasesUrl": UNILANG_RELEASES_URL,
         });
     }
-    if !resp.status().is_success() {
-        return json!({
-            "ok": false,
-            "error": format!("查询 Unilang 发布信息失败（HTTP {}）", resp.status().as_u16()),
-            "releasesUrl": UNILANG_RELEASES_URL,
-        });
-    }
-    let release: Value = match resp.json().await {
-        Ok(v) => v,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "error": format!("解析 GitHub Release 响应失败：{e}"),
-                "releasesUrl": UNILANG_RELEASES_URL,
-            });
-        }
-    };
-
-    let version = release
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("0.1.0")
-        .to_string();
-    let assets = release
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let Some((asset_name, download_url)) = pick_unilang_asset(&assets) else {
-        return json!({
-            "ok": false,
-            "error": format!("最新版本 {version} 中未找到适用的 unilang.exe 安装包，请前往发布页手动下载。"),
-            "releasesUrl": UNILANG_RELEASES_URL,
-        });
-    };
 
     let Some(install_dir) = unilang_install_dir() else {
         return json!({
@@ -1800,106 +2061,177 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
     let bin_name = if cfg!(windows) { "unilang.exe" } else { "unilang" };
     let target_exe = install_dir.join(bin_name);
     let tmp_exe = install_dir.join(format!("{bin_name}.downloading"));
+    let bak_exe = install_dir.join(format!("{bin_name}.bak"));
 
-    emit_progress("downloading", 0, 0, &format!("正在下载 {asset_name}…"));
-    let dl_resp = match client.get(&download_url).send().await {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            return json!({
-                "ok": false,
-                "error": format!("下载失败（HTTP {}）", r.status().as_u16()),
-                "releasesUrl": UNILANG_RELEASES_URL,
-            });
-        }
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "error": format!("下载中断：{e}"),
-                "releasesUrl": UNILANG_RELEASES_URL,
-            });
-        }
+    let mut chosen_source: Option<UnilangReleaseSource> = None;
+    let mut final_received: u64 = 0;
+    let mut final_total: u64 = 0;
+    let mut last_err = String::from("下载失败");
+    let first_release_page = remaining_sources[0].releases_page.clone();
+
+    let policy = crate::mirror::StreamPolicy::default();
+    let expected_magic: Option<&[u8]> = if cfg!(windows) {
+        Some(b"MZ")
+    } else {
+        None
     };
 
-    let total_bytes = dl_resp.content_length().unwrap_or(0);
-    let mut file = match fs::File::create(&tmp_exe) {
-        Ok(f) => f,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "error": format!("创建临时文件失败：{e}"),
-                "releasesUrl": UNILANG_RELEASES_URL,
-            });
-        }
-    };
+    while !remaining_sources.is_empty() {
+        let _ = fs::remove_file(&tmp_exe);
+        // Only race candidates matching the highest available version together; lower-version
+        // mirrors remain in reserve if every mirror at top version fails.
+        let top_ver = remaining_sources[0].version.clone();
+        let tier_indices: Vec<usize> = remaining_sources
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| compare_semver(&s.version, &top_ver) == std::cmp::Ordering::Equal)
+            .map(|(i, _)| i)
+            .collect();
+        let tier_urls: Vec<String> = tier_indices
+            .iter()
+            .map(|&i| remaining_sources[i].download_url.clone())
+            .collect();
 
-    let mut stream = dl_resp.bytes_stream();
-    let mut received: u64 = 0;
-    let mut last_emit = Instant::now();
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = match chunk_res {
-            Ok(c) => c,
+        emit_progress(
+            "downloading",
+            0,
+            0,
+            &format!("正在竞速连接最优源下载 {} ({})…", remaining_sources[0].asset_name, top_ver),
+        );
+
+        let warm = match crate::mirror::open_fastest_stream(&dl_client, &tier_urls, expected_magic, policy).await {
+            Ok(w) => w,
             Err(e) => {
-                let _ = fs::remove_file(&tmp_exe);
-                return json!({
-                    "ok": false,
-                    "error": format!("下载流中断：{e}"),
-                    "releasesUrl": UNILANG_RELEASES_URL,
-                });
+                last_err = e;
+                for &idx in tier_indices.iter().rev() {
+                    remaining_sources.remove(idx);
+                }
+                continue;
             }
         };
-        if let Err(e) = std::io::Write::write_all(&mut file, &chunk) {
+
+        let src_idx = tier_indices[warm.candidate_pos];
+        let src = remaining_sources.remove(src_idx);
+        let has_fallback = !remaining_sources.is_empty();
+        let total_hint = warm.total_bytes;
+
+        let asset_name_for_cb = src.asset_name.clone();
+        let received = match crate::mirror::drain_stream_to_file(
+            warm,
+            &tmp_exe,
+            has_fallback,
+            policy,
+            |rec, tot| emit_progress("downloading", rec, tot, &asset_name_for_cb),
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_exe);
+                last_err = format!("{} {e}", src.source_name);
+                continue;
+            }
+        };
+
+        // Same-origin SHA-256 verification when published alongside the binary.
+        if let Some(ref sha_url) = src.sha256_url {
+            if let Ok(sha_resp) = meta_client.get(sha_url).send().await {
+                if sha_resp.status().is_success() {
+                    if let Ok(sha_text) = sha_resp.text().await {
+                        let expected = sha_text.split_whitespace().next().unwrap_or("").to_lowercase();
+                        match sha256_file_hex(&tmp_exe) {
+                            Ok(actual) if !expected.is_empty() && expected == actual => {}
+                            _ => {
+                                let _ = fs::remove_file(&tmp_exe);
+                                last_err = format!("{} 文件 SHA-256 校验失败", src.source_name);
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        chosen_source = Some(src);
+        final_received = received;
+        final_total = total_hint;
+        break;
+    }
+
+    let Some(src) = chosen_source else {
+        return json!({
+            "ok": false,
+            "error": last_err,
+            "releasesUrl": first_release_page,
+        });
+    };
+
+    emit_progress("registering", final_received, final_total, "正在替换并校验 Unilang…");
+    stop_running_unilang();
+    let _ = fs::remove_file(&bak_exe);
+    let mut had_bak = false;
+    if target_exe.exists() {
+        for _ in 0..4 {
+            if fs::rename(&target_exe, &bak_exe).is_ok() {
+                had_bak = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        if !had_bak {
             let _ = fs::remove_file(&tmp_exe);
             return json!({
                 "ok": false,
-                "error": format!("写入文件失败：{e}"),
-                "releasesUrl": UNILANG_RELEASES_URL,
+                "error": "旧版 unilang.exe 正被占用，请先停止翻译任务或关闭相关进程后重试。",
+                "releasesUrl": src.releases_page,
             });
         }
-        received += chunk.len() as u64;
-        if last_emit.elapsed() >= Duration::from_millis(120) {
-            emit_progress("downloading", received, total_bytes, &asset_name);
-            last_emit = Instant::now();
-        }
-    }
-    drop(file);
-
-    if received == 0 {
-        let _ = fs::remove_file(&tmp_exe);
-        return json!({
-            "ok": false,
-            "error": "下载文件为空，安装已取消。",
-            "releasesUrl": UNILANG_RELEASES_URL,
-        });
     }
 
-    emit_progress("registering", received, total_bytes, "正在注册 Unilang 扩展…");
-    if target_exe.exists() {
-        let _ = fs::remove_file(&target_exe);
-    }
     if let Err(e) = fs::rename(&tmp_exe, &target_exe) {
         let _ = fs::remove_file(&tmp_exe);
+        if had_bak {
+            let _ = fs::rename(&bak_exe, &target_exe);
+        }
         return json!({
             "ok": false,
-            "error": format!("替换可执行文件失败（可能正在运行中）：{e}"),
-            "releasesUrl": UNILANG_RELEASES_URL,
+            "error": format!("替换可执行文件失败：{e}"),
+            "releasesUrl": src.releases_page,
         });
     }
 
-    let card_path = match write_unilang_app_card(&target_exe, &version) {
+    // Smoke test newly installed binary; roll back if it fails to report version.
+    if query_exe_version(&target_exe).is_none() {
+        let _ = fs::remove_file(&target_exe);
+        if had_bak {
+            let _ = fs::rename(&bak_exe, &target_exe);
+        }
+        return json!({
+            "ok": false,
+            "error": "新版 unilang.exe 启动自检失败，已自动回滚到上一版本。",
+            "releasesUrl": src.releases_page,
+        });
+    }
+    if had_bak {
+        let _ = fs::remove_file(&bak_exe);
+    }
+
+    let card_path = match write_unilang_app_card(&target_exe, &src.version) {
         Ok(p) => p,
         Err(e) => {
             return json!({
                 "ok": false,
                 "error": e,
-                "releasesUrl": UNILANG_RELEASES_URL,
+                "releasesUrl": src.releases_page,
             });
         }
     };
 
-    emit_progress("done", received, total_bytes, "安装完成");
+    emit_progress("done", final_received, final_total, "安装完成");
     json!({
         "ok": true,
-        "version": version,
+        "version": src.version,
+        "source": src.source_name,
         "exePath": target_exe.to_string_lossy(),
         "cardPath": card_path.to_string_lossy(),
     })

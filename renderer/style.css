@@ -2671,6 +2671,11 @@ body.kenshi-theme .conflict-value-divider {
   z-index: 2000;
 }
 
+/* Shared prompt/confirm overlay opens above secondary modals (restore, health, extensions) and toasts */
+#input-modal {
+  z-index: 3500;
+}
+
 .modal-box {
   background: #1e1e22;
   border: 1px solid #444;

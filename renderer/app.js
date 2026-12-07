@@ -28,6 +28,7 @@ let uiScale = 1;
 let columnWidth = 175;
 let justMovedMods = new Set();
 let linkedMods = new Set(); // steam mods with active symlinks in game folder
+let reKenshiJunctionMods = new Set(); // steam mods with RE_Kenshi.json linked via NTFS junction
 // filename (lowercase) -> filePath the user chose when several folders ship the
 // same .mod filename. Sent to discovery so the chosen copy is the shadowing
 // winner across restarts.
@@ -122,13 +123,21 @@ function showConfirmModal(title, danger = false) {
       okBtn.classList.remove('btn-danger');
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
+      document.removeEventListener('keydown', onKey);
     }
 
     function onOk() { cleanup(); resolve(true); }
     function onCancel() { cleanup(); resolve(false); }
+    function onKey(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    }
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
+    document.addEventListener('keydown', onKey);
   });
 }
 
@@ -302,11 +311,14 @@ async function loadMods() {
           steamMods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
         });
         linkedMods = new Set(linkResult.linkedMods);
+        reKenshiJunctionMods = new Set(linkResult.reKenshiJunctions || []);
       } catch {
         linkedMods.clear();
+        reKenshiJunctionMods.clear();
       }
     } else {
       linkedMods.clear();
+      reKenshiJunctionMods.clear();
     }
 
     // Preserve mods.cfg load order for uncategorized mods on first load
@@ -829,6 +841,54 @@ document.getElementById('mods-folder-btn').addEventListener('click', async () =>
   }
 });
 
+function applyCreateLinksResult(result) {
+  if (result.needsAdmin) {
+    setStatus(t('status.linksNeedAdmin'), 'error');
+    const restart = confirm(t('confirm.adminRelaunch'));
+    if (restart) window.api.relaunchAsAdmin();
+    return;
+  }
+  const created = result.created || [];
+  const skippedReKenshi = result.skippedReKenshi || [];
+  const errors = result.errors || [];
+  for (const fn of created) linkedMods.add(fn);
+  renderColumns();
+  if (errors.length > 0) {
+    setStatus(t('status.linksPartial', { count: created.length, errors: errors.length }), 'error');
+  } else if (skippedReKenshi.length > 0 && created.length === 0) {
+    setStatus(t('status.linksAllSkippedReKenshi', { skipped: skippedReKenshi.length }), 'info');
+  } else if (skippedReKenshi.length > 0) {
+    setStatus(t('status.linksCreatedSkippedReKenshi', { count: created.length, skipped: skippedReKenshi.length }), 'success');
+  } else {
+    setStatus(t('status.linksCreated', { count: created.length }), 'success');
+  }
+}
+
+async function removeConflictingReKenshiJunctions(targetMods) {
+  if (!targetMods || targetMods.length === 0) return;
+  try {
+    const result = await window.api.removeModLinks({
+      gamePath: config.gamePath,
+      mods: targetMods.map((m) => ({ filename: m.filename, filePath: m.filePath })),
+    });
+    const removed = result.removed || [];
+    for (const fn of removed) {
+      linkedMods.delete(fn);
+      reKenshiJunctionMods.delete(fn);
+    }
+    renderColumns();
+    updateHealthBadge();
+    renderHealthModal();
+    if ((result.errors || []).length > 0) {
+      setStatus(t('status.unlinksPartial', { count: removed.length, errors: result.errors.length }), 'error');
+    } else {
+      setStatus(t('status.reKenshiJunctionsRemoved', { count: removed.length }), 'success');
+    }
+  } catch (err) {
+    setStatus(t('status.linkError', { error: err.message }), 'error');
+  }
+}
+
 // Link All — create symlinks for all Steam mods
 async function linkAllSteamMods() {
   const steamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
@@ -843,19 +903,7 @@ async function linkAllSteamMods() {
       gamePath: config.gamePath,
       mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    if (result.needsAdmin) {
-      setStatus(t('status.linksNeedAdmin'), 'error');
-      const restart = confirm(t('confirm.adminRelaunch'));
-      if (restart) window.api.relaunchAsAdmin();
-      return;
-    }
-    for (const fn of result.created) linkedMods.add(fn);
-    renderColumns();
-    if (result.errors.length > 0) {
-      setStatus(t('status.linksPartial', { count: result.created.length, errors: result.errors.length }), 'error');
-    } else {
-      setStatus(t('status.linksCreated', { count: result.created.length }), 'success');
-    }
+    applyCreateLinksResult(result);
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
@@ -876,8 +924,12 @@ document.getElementById('unlink-all-btn').addEventListener('click', async () => 
       gamePath: config.gamePath,
       mods: linkedSteamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    for (const fn of result.removed) linkedMods.delete(fn);
+    for (const fn of result.removed) {
+      linkedMods.delete(fn);
+      reKenshiJunctionMods.delete(fn);
+    }
     renderColumns();
+    updateHealthBadge();
     if (result.errors.length > 0) {
       setStatus(t('status.unlinksPartial', { count: result.removed.length, errors: result.errors.length }), 'error');
     } else {
@@ -3618,6 +3670,7 @@ function computeHealth() {
       acknowledged: (config?.duplicateAcknowledged?.[group.key] || '') === (group.primary?.filePath || ''),
     })),
     dependency: dependencyReport(),
+    reKenshiJunctions: mods.filter((m) => m.source === 'steam' && !m.shadowed && reKenshiJunctionMods.has(m.filename)),
     unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename)),
     parseErrors: mods.filter((m) => m.parseError),
     updates: pendingWorkshopUpdates,
@@ -3639,12 +3692,13 @@ function updateHealthBadge() {
     .reduce((sum, group) => sum + group.shadowed.length, 0);
   const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
   const count = duplicateCopies + dependencyIssues
+    + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
     + health.parseErrors.length;
   healthBadge.textContent = count > 99 ? '99+' : String(count);
   healthBadge.classList.toggle('hidden', count === 0);
   healthBtn.classList.toggle('has-issues', count > 0);
-  healthBtn.classList.toggle('has-errors', health.parseErrors.length > 0);
+  healthBtn.classList.toggle('has-errors', health.parseErrors.length > 0 || health.reKenshiJunctions.length > 0);
   const title = count > 0 ? t('health.tooltipCount', { count }) : t('health.tooltip');
   healthBtn.title = title;
   healthBtn.setAttribute('aria-label', title);
@@ -3981,12 +4035,33 @@ function ensureTranslateListener() {
   });
 }
 
-async function refreshTranslateProviders() {
+let unilangUpdateInfo = null;
+let unilangUpdateChecking = false;
+
+async function checkUnilangUpdateStatus(force = false) {
+  if (!window.api?.checkUnilangUpdate || unilangUpdateChecking) return;
+  if (!force && unilangUpdateInfo && unilangUpdateInfo.ok) return;
+  unilangUpdateChecking = true;
+  try {
+    const res = await window.api.checkUnilangUpdate();
+    if (res && typeof res === 'object') {
+      unilangUpdateInfo = res;
+      renderTranslatePanels();
+    }
+  } catch { /* ignore */ } finally {
+    unilangUpdateChecking = false;
+  }
+}
+
+async function refreshTranslateProviders(forceUpdateCheck = false) {
   if (!window.api?.discoverTranslateProviders) return;
   try {
     const res = await window.api.discoverTranslateProviders();
     translateProviders = res?.providers || [];
     renderTranslatePanels();
+    if (translateProviders.length > 0) {
+      checkUnilangUpdateStatus(forceUpdateCheck);
+    }
   } catch { /* ignore */ }
 }
 
@@ -4018,18 +4093,24 @@ async function autoEnqueueTranslationPatch(patchFilename) {
     setModActive(patchMod.filename, true);
     const sortedCats = [...categories].sort((a, b) => a.order - b.order);
     const lastCat = sortedCats[sortedCats.length - 1];
-    if (lastCat) {
-      for (const m of mods) {
-        if (m.filename.toLowerCase() === lower) m.category = lastCat.id;
-      }
-      modCategories[patchMod.filename] = lastCat.id;
-      for (const key of Object.keys(modOrders)) {
-        modOrders[key] = (modOrders[key] || []).filter((f) => f.toLowerCase() !== lower);
-      }
-      const list = modOrders[lastCat.id] || [];
-      list.push(patchMod.filename);
-      modOrders[lastCat.id] = list;
+    // computeLoadOrder() always appends UNCATEGORIZED after every named category, so
+    // placing the patch into Translations while other active mods sit in UNCATEGORIZED
+    // would load the patch BEFORE them and let them overwrite the translation.
+    const hasActiveUncat = mods.some(
+      (m) => isActiveSlot(m) && (!m.category || m.category === UNCATEGORIZED) && m.filename.toLowerCase() !== lower,
+    );
+    const targetCatId = (!hasActiveUncat && lastCat) ? lastCat.id : UNCATEGORIZED;
+    for (const m of mods) {
+      if (m.filename.toLowerCase() === lower) m.category = targetCatId;
     }
+    if (targetCatId === UNCATEGORIZED) delete modCategories[patchMod.filename];
+    else modCategories[patchMod.filename] = targetCatId;
+    for (const key of Object.keys(modOrders)) {
+      modOrders[key] = (modOrders[key] || []).filter((f) => f.toLowerCase() !== lower);
+    }
+    const list = modOrders[targetCatId] || [];
+    list.push(patchMod.filename);
+    modOrders[targetCatId] = list;
     await persistConfig();
   }
   const ordered = computeLoadOrder().filter((f) => f.toLowerCase() !== lower);
@@ -4041,6 +4122,25 @@ async function autoEnqueueTranslationPatch(patchFilename) {
   await loadMods();
   renderColumns();
   updateHealthBadge();
+}
+
+function patchFilenameForTargetLang(lang) {
+  const norm = String(lang || 'zh-CN').trim().toLowerCase().replace('_', '-');
+  const map = {
+    'zh-cn': 'Unilang_ZH_Patch.mod',
+    'zh': 'Unilang_ZH_Patch.mod',
+    'zh-tw': 'Unilang_ZHTW_Patch.mod',
+    'ja': 'Unilang_JA_Patch.mod',
+    'ko': 'Unilang_KO_Patch.mod',
+    'es': 'Unilang_ES_Patch.mod',
+    'fr': 'Unilang_FR_Patch.mod',
+    'de': 'Unilang_DE_Patch.mod',
+    'pt-br': 'Unilang_PTBR_Patch.mod',
+    'ru': 'Unilang_RU_Patch.mod',
+    'pl': 'Unilang_PL_Patch.mod',
+    'tr': 'Unilang_TR_Patch.mod',
+  };
+  return map[norm] || 'Unilang_ZH_Patch.mod';
 }
 
 const TRANSLATE_TARGET_LANGS = [
@@ -4188,13 +4288,14 @@ async function startOneClickInstallUnilang() {
     const res = await window.api.installUnilangExtension();
     if (res && res.ok) {
       unilangInstallStatus = '';
+      unilangUpdateInfo = null;
       setStatus(
         isZh
           ? `Unilang ${res.version || ''} 安装并注册完成！`
           : `Unilang ${res.version || ''} installed and registered!`,
         'success',
       );
-      await refreshTranslateProviders();
+      await refreshTranslateProviders(true);
     } else {
       const errMsg = res?.error || (isZh ? '安装失败' : 'Install failed');
       unilangInstallStatus = errMsg;
@@ -4275,11 +4376,20 @@ function appendTranslateSection(container = healthBody) {
     return;
   }
 
+  const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
   const statusText = provider.online
     ? t('health.translateOnline', { version: provider.version || '' })
     : t('health.translateOffline');
   const previewDetail = (() => {
-    if (!translatePreview) return t('health.translateReadyHint');
+    if (unilangInstalling && unilangInstallStatus) return unilangInstallStatus;
+    if (!translatePreview) {
+      if (unilangUpdateInfo?.hasUpdate && unilangUpdateInfo.latestVersion) {
+        return isZh
+          ? `发现 Unilang 新版本 v${unilangUpdateInfo.latestVersion}（当前 v${unilangUpdateInfo.currentVersion || provider.version || '?'}），可点击右上角一键更新。`
+          : `New Unilang v${unilangUpdateInfo.latestVersion} available (current v${unilangUpdateInfo.currentVersion || provider.version || '?'}).`;
+      }
+      return t('health.translateReadyHint');
+    }
     const covered = Number(translatePreview.patchCoveredUnits || 0);
     const keptOriginal = Number(translatePreview.patchKeptOriginalUnits || 0);
     const translatedZh = Math.max(0, covered - keptOriginal);
@@ -4314,6 +4424,17 @@ function appendTranslateSection(container = healthBody) {
   infoWrap.append(titleEl, detailEl);
   head.appendChild(infoWrap);
 
+  if (unilangUpdateInfo?.hasUpdate && unilangUpdateInfo.latestVersion) {
+    const updBtn = healthButton(
+      unilangInstalling
+        ? (isZh ? '正在更新…' : 'Updating…')
+        : (isZh ? `更新至 v${unilangUpdateInfo.latestVersion}` : `Update v${unilangUpdateInfo.latestVersion}`),
+      () => startOneClickInstallUnilang(),
+    );
+    updBtn.classList.add('btn-primary');
+    updBtn.disabled = unilangInstalling || translateBusy;
+    head.appendChild(updBtn);
+  }
   if (provider.hasUi) {
     head.appendChild(healthButton(t('health.translateOpenUi'), () => {
       const route = translatePreview && !translatePreview.hasEngine ? '#/engines' : '#/?game=kenshi';
@@ -4358,7 +4479,11 @@ function appendTranslateSection(container = healthBody) {
 
   const coveredUnits = Number(translatePreview?.patchCoveredUnits || 0);
   const missingUnits = Number(translatePreview?.totalMissingUnits || 0);
-  const patchName = translatePreview?.patchFilename || 'Unilang_ZH_Patch.mod';
+  const patchName = translatePreview?.patchFilename || patchFilenameForTargetLang(activeLang);
+  const existingPatchMod = mods.find(
+    (m) => m.filename.toLowerCase() === patchName.toLowerCase() && !m.shadowed,
+  );
+  const patchExistsDisabled = !!(existingPatchMod && !existingPatchMod.active);
   const langBadge = activeLang.toUpperCase();
   const baseSyncLabel = !translatePreview || coveredUnits === 0
     ? t('health.translateSync')
@@ -4373,6 +4498,53 @@ function appendTranslateSection(container = healthBody) {
   footer.appendChild(actions);
   card.appendChild(footer);
   section.appendChild(card);
+
+  if (patchExistsDisabled) {
+    const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
+    const notice = document.createElement('div');
+    notice.className = 'health-row';
+    notice.style.background = 'rgba(212, 168, 98, 0.12)';
+    notice.style.border = '1px solid rgba(212, 168, 98, 0.35)';
+    notice.style.borderRadius = '6px';
+    notice.style.padding = '8px 10px';
+    notice.style.marginTop = '8px';
+    const textWrap = document.createElement('div');
+    textWrap.className = 'health-row-main';
+    const lbl = document.createElement('div');
+    lbl.className = 'health-row-label';
+    lbl.textContent = isZh
+      ? `检测到本地已有翻译补丁「${existingPatchMod.filename}」，但当前方案未启用`
+      : `Existing translation patch "${existingPatchMod.filename}" is installed but disabled`;
+    const sub = document.createElement('div');
+    sub.className = 'health-row-sub';
+    sub.textContent = isZh
+      ? '直接启用并置底即可复用已有译文，无需重新翻译。'
+      : 'Enable and place it at the bottom to reuse existing translations without regenerating.';
+    textWrap.append(lbl, sub);
+    const enableBtn = healthButton(
+      isZh ? '直接启用已有补丁' : 'Enable Existing Patch',
+      async () => {
+        enableBtn.disabled = true;
+        try {
+          await autoEnqueueTranslationPatch(existingPatchMod.filename);
+          await refreshTranslatePreviewAfterJob();
+          setStatus(
+            isZh
+              ? `已启用并置底翻译补丁：${existingPatchMod.filename}`
+              : `Enabled and placed translation patch at bottom: ${existingPatchMod.filename}`,
+            'success',
+          );
+          renderTranslatePanels();
+        } finally {
+          enableBtn.disabled = false;
+        }
+      },
+    );
+    enableBtn.classList.add('btn-primary');
+    enableBtn.disabled = translateBusy;
+    notice.append(textWrap, enableBtn);
+    section.appendChild(notice);
+  }
 
   if (translatePreview && translatePreview.runningGame) {
     const warn = document.createElement('div');
@@ -4682,6 +4854,7 @@ function renderHealthModal() {
   const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
   const autoCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
   const count = duplicateCopies + dependencyIssues
+    + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
     + health.parseErrors.length;
 
@@ -4695,6 +4868,23 @@ function renderHealthModal() {
   const summary = document.createElement('div');
   summary.className = 'health-summary';
   healthBody.appendChild(summary);
+
+  if (health.reKenshiJunctions.length > 0) {
+    const row = healthActionRow({
+      label: t('health.reKenshiJunctions'),
+      detail: t('health.reKenshiJunctionsHint'),
+    });
+    const actions = row.querySelector('.health-inline-actions');
+    const fixBtn = healthButton(
+      t('health.fixReKenshiJunctions', { count: health.reKenshiJunctions.length }),
+      async () => {
+        fixBtn.disabled = true;
+        await removeConflictingReKenshiJunctions(health.reKenshiJunctions);
+      },
+    );
+    actions.appendChild(fixBtn);
+    summary.appendChild(row);
+  }
 
   for (const group of pendingDuplicates) {
     for (const copy of group.shadowed) {
@@ -4849,6 +5039,12 @@ function renderHealthModal() {
 
   appendDependencySection(health);
   appendUpdateSection(health);
+
+  healthSection(t('health.reKenshiJunctions'), health.reKenshiJunctions, (mod) => healthRow({
+    label: mod.displayName,
+    detail: mod.filePath,
+    onLocate: () => locateFromHealth(mod.filename),
+  }));
 
   // Only relevant when the user actually uses the link workflow.
   if (linkedMods.size > 0) {
@@ -5103,6 +5299,8 @@ dependencyModal.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  const inputOverlay = document.getElementById('input-modal');
+  if (inputOverlay && !inputOverlay.classList.contains('hidden')) return;
   if (!healthModal.classList.contains('hidden')) closeHealthModal();
   if (!dependencyModal.classList.contains('hidden')) closeDependencyModal();
   if (!restoreModal.classList.contains('hidden')) closeRestoreModal();
@@ -6177,19 +6375,7 @@ document.getElementById('mod-context-create-links').addEventListener('click', as
       gamePath: config.gamePath,
       mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    if (result.needsAdmin) {
-      setStatus(t('status.linksNeedAdmin'), 'error');
-      const restart = confirm(t('confirm.adminRelaunch'));
-      if (restart) window.api.relaunchAsAdmin();
-      return;
-    }
-    for (const fn of result.created) linkedMods.add(fn);
-    renderColumns();
-    if (result.errors.length > 0) {
-      setStatus(t('status.linksPartial', { count: result.created.length, errors: result.errors.length }), 'error');
-    } else {
-      setStatus(t('status.linksCreated', { count: result.created.length }), 'success');
-    }
+    applyCreateLinksResult(result);
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
@@ -6209,8 +6395,12 @@ document.getElementById('mod-context-remove-links').addEventListener('click', as
       gamePath: config.gamePath,
       mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    for (const fn of result.removed) linkedMods.delete(fn);
+    for (const fn of result.removed) {
+      linkedMods.delete(fn);
+      reKenshiJunctionMods.delete(fn);
+    }
     renderColumns();
+    updateHealthBadge();
     if (result.errors.length > 0) {
       setStatus(t('status.unlinksPartial', { count: result.removed.length, errors: result.errors.length }), 'error');
     } else {
