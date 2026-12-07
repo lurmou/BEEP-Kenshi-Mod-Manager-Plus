@@ -14,6 +14,7 @@ mod commands_webview;
 mod conflict;
 mod kenshi_assets;
 mod kenshi_patch;
+mod mirror;
 mod mods;
 mod state;
 mod steam;

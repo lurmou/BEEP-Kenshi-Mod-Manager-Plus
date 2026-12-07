@@ -2009,17 +2009,22 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
         );
     };
 
-    let mut builder = reqwest::Client::builder()
+    let mut meta_builder = reqwest::Client::builder()
         .user_agent("beep-kenshi-mod-manager-plus")
-        .timeout(Duration::from_secs(180));
+        .timeout(Duration::from_secs(15));
+    let mut dl_builder = reqwest::Client::builder()
+        .user_agent("beep-kenshi-mod-manager-plus")
+        .connect_timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::limited(4));
     if let Some(proxy_url) = crate::state::proxy_url(&app) {
         if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
-            builder = builder.proxy(proxy);
+            meta_builder = meta_builder.proxy(proxy.clone());
+            dl_builder = dl_builder.proxy(proxy);
         }
     }
-    let client = match builder.build() {
-        Ok(c) => c,
-        Err(e) => {
+    let (meta_client, dl_client) = match (meta_builder.build(), dl_builder.build()) {
+        (Ok(mc), Ok(dc)) => (mc, dc),
+        (Err(e), _) | (_, Err(e)) => {
             return json!({
                 "ok": false,
                 "error": format!("初始化下载客户端失败：{e}"),
@@ -2029,8 +2034,8 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
     };
 
     emit_progress("checking", 0, 0, "正在查询 Unilang 最新版本（GitHub / Gitee）…");
-    let sources = resolve_unilang_sources(&app).await;
-    if sources.is_empty() {
+    let mut remaining_sources = resolve_unilang_sources(&app).await;
+    if remaining_sources.is_empty() {
         return json!({
             "ok": false,
             "error": "无法连接 GitHub / Gitee 获取 Unilang 安装包，请检查网络或代理设置。",
@@ -2062,100 +2067,75 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
     let mut final_received: u64 = 0;
     let mut final_total: u64 = 0;
     let mut last_err = String::from("下载失败");
+    let first_release_page = remaining_sources[0].releases_page.clone();
 
-    for src in &sources {
+    let policy = crate::mirror::StreamPolicy::default();
+    let expected_magic: Option<&[u8]> = if cfg!(windows) {
+        Some(b"MZ")
+    } else {
+        None
+    };
+
+    while !remaining_sources.is_empty() {
         let _ = fs::remove_file(&tmp_exe);
+        // Only race candidates matching the highest available version together; lower-version
+        // mirrors remain in reserve if every mirror at top version fails.
+        let top_ver = remaining_sources[0].version.clone();
+        let tier_indices: Vec<usize> = remaining_sources
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| compare_semver(&s.version, &top_ver) == std::cmp::Ordering::Equal)
+            .map(|(i, _)| i)
+            .collect();
+        let tier_urls: Vec<String> = tier_indices
+            .iter()
+            .map(|&i| remaining_sources[i].download_url.clone())
+            .collect();
+
         emit_progress(
             "downloading",
             0,
             0,
-            &format!("正在从 {} 下载 {} ({})…", src.source_name, src.asset_name, src.version),
+            &format!("正在竞速连接最优源下载 {} ({})…", remaining_sources[0].asset_name, top_ver),
         );
-        let dl_resp = match client.get(&src.download_url).send().await {
-            Ok(r) if r.status().is_success() => r,
-            Ok(r) => {
-                last_err = format!("{} 下载失败（HTTP {}）", src.source_name, r.status().as_u16());
-                continue;
-            }
+
+        let warm = match crate::mirror::open_fastest_stream(&dl_client, &tier_urls, expected_magic, policy).await {
+            Ok(w) => w,
             Err(e) => {
-                last_err = format!("{} 下载中断：{e}", src.source_name);
+                last_err = e;
+                for &idx in tier_indices.iter().rev() {
+                    remaining_sources.remove(idx);
+                }
                 continue;
             }
         };
-        let ct = dl_resp
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if ct.contains("text/html") {
-            last_err = format!("{} 返回了网页而非可执行文件", src.source_name);
-            continue;
-        }
-        let total_bytes = dl_resp.content_length().unwrap_or(0);
-        let mut file = match fs::File::create(&tmp_exe) {
-            Ok(f) => f,
-            Err(e) => {
-                return json!({
-                    "ok": false,
-                    "error": format!("创建临时文件失败：{e}"),
-                    "releasesUrl": src.releases_page,
-                });
-            }
-        };
 
-        let mut stream = dl_resp.bytes_stream();
-        let mut received: u64 = 0;
-        let mut last_emit = Instant::now();
-        let mut stream_ok = true;
-        while let Some(chunk_res) = stream.next().await {
-            match chunk_res {
-                Ok(chunk) => {
-                    if let Err(e) = std::io::Write::write_all(&mut file, &chunk) {
-                        last_err = format!("写入文件失败：{e}");
-                        stream_ok = false;
-                        break;
-                    }
-                    received += chunk.len() as u64;
-                    if last_emit.elapsed() >= Duration::from_millis(120) {
-                        emit_progress("downloading", received, total_bytes, &src.asset_name);
-                        last_emit = Instant::now();
-                    }
-                }
-                Err(e) => {
-                    last_err = format!("{} 下载流中断：{e}", src.source_name);
-                    stream_ok = false;
-                    break;
-                }
-            }
-        }
-        drop(file);
+        let src_idx = tier_indices[warm.candidate_pos];
+        let src = remaining_sources.remove(src_idx);
+        let has_fallback = !remaining_sources.is_empty();
+        let total_hint = warm.total_bytes;
 
-        if !stream_ok || received == 0 || (total_bytes > 0 && received != total_bytes) {
-            let _ = fs::remove_file(&tmp_exe);
-            if last_err == "下载失败" {
-                last_err = format!("{} 下载不完整（{received}/{total_bytes} 字节）", src.source_name);
-            }
-            continue;
-        }
-
-        #[cfg(windows)]
+        let asset_name_for_cb = src.asset_name.clone();
+        let received = match crate::mirror::drain_stream_to_file(
+            warm,
+            &tmp_exe,
+            has_fallback,
+            policy,
+            |rec, tot| emit_progress("downloading", rec, tot, &asset_name_for_cb),
+        )
+        .await
         {
-            let mut magic = [0u8; 2];
-            let valid_mz = fs::File::open(&tmp_exe)
-                .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
-                .is_ok()
-                && &magic == b"MZ";
-            if !valid_mz {
+            Ok(r) => r,
+            Err(e) => {
                 let _ = fs::remove_file(&tmp_exe);
-                last_err = format!("{} 下载的文件不是有效的 Windows 可执行程序", src.source_name);
+                last_err = format!("{} {e}", src.source_name);
                 continue;
             }
-        }
+        };
 
         // Same-origin SHA-256 verification when published alongside the binary.
         if let Some(ref sha_url) = src.sha256_url {
-            if let Ok(sha_resp) = client.get(sha_url).send().await {
+            if let Ok(sha_resp) = meta_client.get(sha_url).send().await {
                 if sha_resp.status().is_success() {
                     if let Ok(sha_text) = sha_resp.text().await {
                         let expected = sha_text.split_whitespace().next().unwrap_or("").to_lowercase();
@@ -2172,9 +2152,9 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
             }
         }
 
-        chosen_source = Some(src.clone());
+        chosen_source = Some(src);
         final_received = received;
-        final_total = total_bytes;
+        final_total = total_hint;
         break;
     }
 
@@ -2182,7 +2162,7 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
         return json!({
             "ok": false,
             "error": last_err,
-            "releasesUrl": sources.first().map(|s| s.releases_page.as_str()).unwrap_or(UNILANG_RELEASES_URL),
+            "releasesUrl": first_release_page,
         });
     };
 

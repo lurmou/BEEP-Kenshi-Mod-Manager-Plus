@@ -63,6 +63,23 @@ function t(key, params) {
   return str;
 }
 
+// Render localized tutorial strings containing only <strong>...</strong> without innerHTML.
+function setFormattedStrongText(el, text) {
+  el.textContent = '';
+  const str = String(text || '');
+  const parts = str.split(/(<strong>[\s\S]*?<\/strong>)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith('<strong>') && part.endsWith('</strong>')) {
+      const strong = document.createElement('strong');
+      strong.textContent = part.slice(8, -9);
+      el.appendChild(strong);
+    } else {
+      el.appendChild(document.createTextNode(part));
+    }
+  }
+}
+
 // Update all DOM elements with data-i18n attribute
 function updateDOM() {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
@@ -79,7 +96,7 @@ function updateDOM() {
   });
   document.querySelectorAll('[data-i18n-html]').forEach((el) => {
     const key = el.getAttribute('data-i18n-html');
-    el.innerHTML = t(key);
+    setFormattedStrongText(el, t(key));
   });
 }
 

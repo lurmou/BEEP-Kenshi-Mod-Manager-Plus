@@ -4,7 +4,7 @@
 use minisign_verify::{PublicKey, Signature};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -103,8 +103,7 @@ fn build_client(app: &tauri::AppHandle, timeout: Duration) -> Result<reqwest::Cl
 /// timeout in updater.js, unlike reqwest's total-request `timeout`.
 fn build_download_client(app: &tauri::AppHandle) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(120))
+        .connect_timeout(Duration::from_secs(12))
         .user_agent(USER_AGENT)
         .redirect(reqwest::redirect::Policy::limited(4));
     if let Some(proxy) = read_proxy(app) {
@@ -336,47 +335,11 @@ fn fallback_url_for(download_url: &str) -> Option<String> {
     }
 }
 
-async fn download_and_verify_zip(
+async fn verify_downloaded_zip(
     app: &tauri::AppHandle,
     url: &str,
     zip_path: &Path,
 ) -> Result<(), String> {
-    let client = build_download_client(app)?;
-    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(format!("Download failed: HTTP {}", response.status().as_u16()));
-    }
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if content_type.contains("text/html") {
-        return Err("Mirror returned an HTML page instead of a zip archive.".into());
-    }
-    let total = response.content_length().unwrap_or(0);
-    let mut file = std::fs::File::create(zip_path).map_err(|e| e.to_string())?;
-    use futures_util::StreamExt;
-    let mut stream = response.bytes_stream();
-    let mut received: u64 = 0;
-    let mut last_emit = std::time::Instant::now();
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| e.to_string())?;
-        file.write_all(&bytes)
-            .map_err(|_| "Failed to write the update file.".to_string())?;
-        received += bytes.len() as u64;
-        if last_emit.elapsed().as_millis() >= 250 {
-            last_emit = std::time::Instant::now();
-            let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
-        }
-    }
-    drop(file);
-    let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
-
-    if total > 0 && received != total {
-        return Err(format!("Incomplete update download ({received}/{total} bytes)."));
-    }
     let head = std::fs::read(zip_path).map_err(|e| e.to_string())?;
     if !head.starts_with(b"PK\x03\x04") {
         return Err("Downloaded file is not a valid zip archive.".into());
@@ -404,6 +367,63 @@ async fn download_and_verify_zip(
     verify_update_signature(zip_path, &signature)
         .map_err(|_| "The update failed its signature verification. Download it manually from the release page.".to_string())?;
     Ok(())
+}
+
+async fn download_and_verify_candidates(
+    app: &tauri::AppHandle,
+    candidates: &[String],
+    zip_path: &Path,
+) -> Result<(), String> {
+    let client = build_download_client(app)?;
+    let policy = crate::mirror::StreamPolicy::default();
+    let mut remaining = candidates.to_vec();
+    let mut last_err = String::from("Download failed.");
+
+    while !remaining.is_empty() {
+        let _ = std::fs::remove_file(zip_path);
+        let warm = match crate::mirror::open_fastest_stream(
+            &client,
+            &remaining,
+            Some(b"PK\x03\x04"),
+            policy,
+        )
+        .await
+        {
+            Ok(w) => w,
+            Err(e) => {
+                last_err = e;
+                break;
+            }
+        };
+
+        let pos = warm.candidate_pos;
+        let winning_url = warm.url.clone();
+        remaining.remove(pos);
+        let has_fallback = !remaining.is_empty();
+
+        match crate::mirror::drain_stream_to_file(warm, zip_path, has_fallback, policy, |received, total| {
+            let _ = app.emit("update-progress", json!({ "received": received, "total": total }));
+        })
+        .await
+        {
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("update stream failed ({winning_url}): {e}");
+                last_err = e;
+                continue;
+            }
+        }
+
+        match verify_downloaded_zip(app, &winning_url, zip_path).await {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                log::warn!("update verification failed ({winning_url}): {e}");
+                last_err = e;
+            }
+        }
+    }
+
+    Err(last_err)
 }
 
 /// Download the update zip and hand the swap to a detached helper script.
@@ -456,23 +476,8 @@ pub async fn download_update(
         }
     }
 
-    let mut last_err = String::from("Download failed.");
-    let mut verified = false;
-    for candidate in candidates {
-        let _ = std::fs::remove_file(&zip_path);
-        match download_and_verify_zip(&app, &candidate, &zip_path).await {
-            Ok(()) => {
-                verified = true;
-                break;
-            }
-            Err(err) => {
-                log::warn!("update source failed ({candidate}): {err}");
-                last_err = err;
-            }
-        }
-    }
-    if !verified {
-        return json!({ "success": false, "error": last_err });
+    if let Err(err) = download_and_verify_candidates(&app, &candidates, &zip_path).await {
+        return json!({ "success": false, "error": err });
     }
 
     // Extract with PowerShell Expand-Archive (same as the Electron build).

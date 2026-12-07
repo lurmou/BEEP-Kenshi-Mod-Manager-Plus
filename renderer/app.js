@@ -122,13 +122,18 @@ function showConfirmModal(title, danger = false) {
       okBtn.classList.remove('btn-danger');
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
+      document.removeEventListener('keydown', onKey);
     }
 
     function onOk() { cleanup(); resolve(true); }
     function onCancel() { cleanup(); resolve(false); }
+    function onKey(e) {
+      if (e.key === 'Escape') onCancel();
+    }
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
+    document.addEventListener('keydown', onKey);
   });
 }
 
@@ -4039,18 +4044,24 @@ async function autoEnqueueTranslationPatch(patchFilename) {
     setModActive(patchMod.filename, true);
     const sortedCats = [...categories].sort((a, b) => a.order - b.order);
     const lastCat = sortedCats[sortedCats.length - 1];
-    if (lastCat) {
-      for (const m of mods) {
-        if (m.filename.toLowerCase() === lower) m.category = lastCat.id;
-      }
-      modCategories[patchMod.filename] = lastCat.id;
-      for (const key of Object.keys(modOrders)) {
-        modOrders[key] = (modOrders[key] || []).filter((f) => f.toLowerCase() !== lower);
-      }
-      const list = modOrders[lastCat.id] || [];
-      list.push(patchMod.filename);
-      modOrders[lastCat.id] = list;
+    // computeLoadOrder() always appends UNCATEGORIZED after every named category, so
+    // placing the patch into Translations while other active mods sit in UNCATEGORIZED
+    // would load the patch BEFORE them and let them overwrite the translation.
+    const hasActiveUncat = mods.some(
+      (m) => isActiveSlot(m) && (!m.category || m.category === UNCATEGORIZED) && m.filename.toLowerCase() !== lower,
+    );
+    const targetCatId = (!hasActiveUncat && lastCat) ? lastCat.id : UNCATEGORIZED;
+    for (const m of mods) {
+      if (m.filename.toLowerCase() === lower) m.category = targetCatId;
     }
+    if (targetCatId === UNCATEGORIZED) delete modCategories[patchMod.filename];
+    else modCategories[patchMod.filename] = targetCatId;
+    for (const key of Object.keys(modOrders)) {
+      modOrders[key] = (modOrders[key] || []).filter((f) => f.toLowerCase() !== lower);
+    }
+    const list = modOrders[targetCatId] || [];
+    list.push(patchMod.filename);
+    modOrders[targetCatId] = list;
     await persistConfig();
   }
   const ordered = computeLoadOrder().filter((f) => f.toLowerCase() !== lower);
