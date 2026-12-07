@@ -102,23 +102,27 @@ pub(crate) fn is_ntfs_junction(_path: &Path) -> bool {
 }
 
 pub(crate) fn is_re_kenshi_plugin_mod(mod_dir: &Path) -> bool {
-    if mod_dir.join("RE_Kenshi.json").is_file() {
-        return true;
+    #[cfg(windows)]
+    {
+        mod_dir.join("RE_Kenshi.json").is_file()
     }
     #[cfg(not(windows))]
-    if let Ok(rd) = fs::read_dir(mod_dir) {
-        for ent in rd.flatten() {
-            if ent
-                .file_name()
-                .to_string_lossy()
-                .eq_ignore_ascii_case("RE_Kenshi.json")
-                && ent.path().is_file()
-            {
-                return true;
-            }
+    {
+        if mod_dir.join("RE_Kenshi.json").is_file() {
+            return true;
         }
+        fs::read_dir(mod_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|ent| {
+                ent.file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("RE_Kenshi.json")
+                    && ent.path().is_file()
+            })
     }
-    false
 }
 
 fn link_name(mod_filename: &str) -> String {

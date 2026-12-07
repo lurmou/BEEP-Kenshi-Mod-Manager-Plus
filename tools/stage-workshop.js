@@ -107,7 +107,7 @@ function parseLibraryPaths(steamRoot) {
   const re = /"path"\s+"((?:[^"\\]|\\.)+)"/g;
   let match = re.exec(raw);
   while (match) {
-    const lib = match[1].replace(/\\\\/g, '\\').replace(/\\"/g, '"');
+    const lib = match[1].replace(/\\([\\"])/g, '$1');
     if (lib && fs.existsSync(lib)) {
       libraries.push(lib);
     }
