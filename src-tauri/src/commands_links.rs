@@ -30,6 +30,97 @@ pub(crate) fn is_dir_link(file_type: fs::FileType) -> bool {
     }
 }
 
+/// Returns true when `path` is a Windows NTFS directory junction (`mklink /J`,
+/// `IO_REPARSE_TAG_MOUNT_POINT`) rather than a true symlink (`symlink_dir`).
+/// RE_Kenshi 0.3.5 (`boost::filesystem::canonical` in Boost 1.60) corrupts
+/// junction targets, breaking plugin DLL loading.
+#[cfg(windows)]
+pub(crate) fn is_ntfs_junction(path: &Path) -> bool {
+    use std::ffi::{c_void, OsStr};
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[repr(C)]
+    struct Win32FindDataW {
+        file_attributes: u32,
+        creation_time: FileTime,
+        last_access_time: FileTime,
+        last_write_time: FileTime,
+        file_size_high: u32,
+        file_size_low: u32,
+        reserved0: u32,
+        reserved1: u32,
+        file_name: [u16; 260],
+        alternate_file_name: [u16; 14],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FindFirstFileW(
+            lp_file_name: *const u16,
+            lp_find_file_data: *mut Win32FindDataW,
+        ) -> *mut c_void;
+        fn FindClose(h_find_file: *mut c_void) -> i32;
+    }
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        return false;
+    }
+    let wide: Vec<u16> = OsStr::new(trimmed)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut data = std::mem::MaybeUninit::<Win32FindDataW>::zeroed();
+    // SAFETY: `wide` is NUL-terminated UTF-16 and `data` points to properly aligned memory.
+    let handle = unsafe { FindFirstFileW(wide.as_ptr(), data.as_mut_ptr()) };
+    if handle as isize == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    // SAFETY: `handle` was returned valid by `FindFirstFileW` and `data` was initialized by it.
+    let data = unsafe {
+        let _ = FindClose(handle);
+        data.assume_init()
+    };
+    (data.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        && data.reserved0 == IO_REPARSE_TAG_MOUNT_POINT
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_ntfs_junction(_path: &Path) -> bool {
+    false
+}
+
+pub(crate) fn is_re_kenshi_plugin_mod(mod_dir: &Path) -> bool {
+    if mod_dir.join("RE_Kenshi.json").is_file() {
+        return true;
+    }
+    #[cfg(not(windows))]
+    if let Ok(rd) = fs::read_dir(mod_dir) {
+        for ent in rd.flatten() {
+            if ent
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("RE_Kenshi.json")
+                && ent.path().is_file()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn link_name(mod_filename: &str) -> String {
     Path::new(mod_filename)
         .file_stem()
@@ -98,17 +189,24 @@ fn create_dir_junction(target: &Path, link: &Path) -> std::io::Result<()> {
     }
 }
 
-fn create_dir_link(target: &Path, link: &Path) -> std::io::Result<()> {
+fn create_dir_link(
+    target: &Path,
+    link: &Path,
+    allow_junction_fallback: bool,
+) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         match std::os::windows::fs::symlink_dir(target, link) {
             Ok(()) => Ok(()),
-            Err(e) if needs_admin(&e) => create_dir_junction(target, link).or(Err(e)),
+            Err(e) if allow_junction_fallback && needs_admin(&e) => {
+                create_dir_junction(target, link).or(Err(e))
+            }
             Err(e) => Err(e),
         }
     }
     #[cfg(not(windows))]
     {
+        let _ = allow_junction_fallback;
         std::os::unix::fs::symlink(target, link)
     }
 }
@@ -132,19 +230,38 @@ fn needs_admin(error: &std::io::Error) -> bool {
 pub fn check_mod_links(game_path: String, steam_mods: Vec<Value>) -> Value {
     let mods_dir = Path::new(&game_path).join("Mods");
     let mut linked = Vec::new();
+    let mut re_kenshi_junctions = Vec::new();
     for mod_info in steam_mods {
         let filename = mod_info
             .get("filename")
             .and_then(|v| v.as_str())
             .unwrap_or("");
+        let file_path = mod_info
+            .get("filePath")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let path = mods_dir.join(link_name(filename));
-        if let Ok(meta) = fs::symlink_metadata(path) {
-            if is_dir_link(meta.file_type()) {
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            let ft = meta.file_type();
+            if is_dir_link(ft) {
                 linked.push(filename.to_string());
+                if is_ntfs_junction(&path) {
+                    let mod_dir = Path::new(file_path)
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty());
+                    let resolved = fs::read_link(&path).ok();
+                    let target_dir = resolved.as_deref().or(mod_dir);
+                    if target_dir.is_some_and(is_re_kenshi_plugin_mod) {
+                        re_kenshi_junctions.push(filename.to_string());
+                    }
+                }
             }
         }
     }
-    json!({ "linkedMods": linked })
+    json!({
+        "linkedMods": linked,
+        "reKenshiJunctions": re_kenshi_junctions,
+    })
 }
 
 #[command]
@@ -152,7 +269,7 @@ pub fn create_mod_links(game_path: String, mods: Vec<Value>) -> Value {
     let mods_dir = Path::new(&game_path).join("Mods");
     if let Err(e) = fs::create_dir_all(&mods_dir) {
         return json!({
-            "created": [], "skipped": [], "errors": [
+            "created": [], "skipped": [], "skippedReKenshi": [], "errors": [
                 { "error": format!("Failed to create Mods directory: {}", e) }
             ], "needsAdmin": false
         });
@@ -160,6 +277,7 @@ pub fn create_mod_links(game_path: String, mods: Vec<Value>) -> Value {
 
     let mut created = Vec::new();
     let mut skipped = Vec::new();
+    let mut skipped_re_kenshi = Vec::new();
     let mut errors = Vec::new();
 
     for mod_info in mods {
@@ -182,14 +300,19 @@ pub fn create_mod_links(game_path: String, mods: Vec<Value>) -> Value {
             continue;
         }
 
-        let result = create_dir_link(&target, &link);
+        let is_re_kenshi = is_re_kenshi_plugin_mod(&target);
+        let result = create_dir_link(&target, &link, !is_re_kenshi);
 
         match result {
             Ok(_) => created.push(filename.to_string()),
             Err(e) => {
+                if is_re_kenshi && needs_admin(&e) {
+                    skipped_re_kenshi.push(filename.to_string());
+                    continue;
+                }
                 if needs_admin(&e) {
                     return json!({
-                        "created": created, "skipped": skipped, "errors": errors,
+                        "created": created, "skipped": skipped, "skippedReKenshi": skipped_re_kenshi, "errors": errors,
                         "needsAdmin": true
                     });
                 }
@@ -198,7 +321,11 @@ pub fn create_mod_links(game_path: String, mods: Vec<Value>) -> Value {
         }
     }
     json!({
-        "created": created, "skipped": skipped, "errors": errors, "needsAdmin": false
+        "created": created,
+        "skipped": skipped,
+        "skippedReKenshi": skipped_re_kenshi,
+        "errors": errors,
+        "needsAdmin": false
     })
 }
 
@@ -268,12 +395,14 @@ pub fn set_duplicate_primary(game_path: String, filename: String, file_path: Str
         return json!({ "ok": false, "error": e.to_string() });
     }
 
-    match create_dir_link(&target, &link) {
+    let allow_junction = !is_re_kenshi_plugin_mod(&target);
+    match create_dir_link(&target, &link, allow_junction) {
         Ok(_) => json!({ "ok": true, "relinked": relinked }),
         Err(e) => {
             // Leave the game as it was if the switch cannot be completed.
             if let Some(previous) = previous_target {
-                let _ = create_dir_link(&previous, &link);
+                let prev_allow = !is_re_kenshi_plugin_mod(&previous);
+                let _ = create_dir_link(&previous, &link, prev_allow);
             }
             if needs_admin(&e) {
                 return json!({ "ok": false, "needsAdmin": true, "error": e.to_string() });
@@ -315,6 +444,7 @@ mod tests {
 
         let meta = fs::symlink_metadata(&link).unwrap();
         assert!(is_dir_link(meta.file_type()));
+        assert!(is_ntfs_junction(&link));
         assert_eq!(fs::read(link.join("My Mod.mod")).unwrap(), b"payload");
         assert!(fs::read_link(&link).is_ok());
 
@@ -333,13 +463,70 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("test.mod"), b"ok").unwrap();
 
-        create_dir_link(&target, &link).expect("directory link should succeed");
+        create_dir_link(&target, &link, true).expect("directory link should succeed");
         let meta = fs::symlink_metadata(&link).unwrap();
         assert!(is_dir_link(meta.file_type()));
         assert_eq!(fs::read(link.join("test.mod")).unwrap(), b"ok");
 
         remove_link(&link).unwrap();
         assert!(target.join("test.mod").exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn re_kenshi_plugin_mod_blocks_junction_and_flags_existing_junction() {
+        let base = temp_dir("re-kenshi-guard");
+        let game_dir = base.join("Kenshi");
+        let ws_dir = base.join("Workshop").join("12345");
+        let mod_file = ws_dir.join("PluginMod.mod");
+        fs::create_dir_all(game_dir.join("Mods")).unwrap();
+        fs::create_dir_all(&ws_dir).unwrap();
+        fs::write(&mod_file, b"mod").unwrap();
+        fs::write(ws_dir.join("RE_Kenshi.json"), b"{\"Plugins\":[\"P.dll\"]}").unwrap();
+
+        let res = create_mod_links(
+            game_dir.to_string_lossy().into_owned(),
+            vec![json!({
+                "filename": "PluginMod.mod",
+                "filePath": mod_file.to_string_lossy().into_owned(),
+            })],
+        );
+        let link_path = game_dir.join("Mods").join("PluginMod");
+        if fs::symlink_metadata(&link_path).is_ok() {
+            // If Developer Mode / admin allowed symlink_dir, it must be a real symlink, not a junction.
+            assert!(!is_ntfs_junction(&link_path));
+            let _ = remove_link(&link_path);
+        } else {
+            let skipped = res["skippedReKenshi"].as_array().unwrap();
+            assert_eq!(skipped.len(), 1);
+            assert_eq!(skipped[0], "PluginMod.mod");
+        }
+
+        // Simulate an existing NTFS junction created by an older version and verify detection + cleanup.
+        create_dir_junction(&ws_dir, &link_path).unwrap();
+        let chk = check_mod_links(
+            game_dir.to_string_lossy().into_owned(),
+            vec![json!({
+                "filename": "PluginMod.mod",
+                "filePath": mod_file.to_string_lossy().into_owned(),
+            })],
+        );
+        let flagged = chk["reKenshiJunctions"].as_array().unwrap();
+        assert_eq!(flagged.len(), 1);
+        assert_eq!(flagged[0], "PluginMod.mod");
+
+        let rm = remove_mod_links(
+            game_dir.to_string_lossy().into_owned(),
+            vec![json!({
+                "filename": "PluginMod.mod",
+                "filePath": mod_file.to_string_lossy().into_owned(),
+            })],
+        );
+        assert_eq!(rm["removed"].as_array().unwrap().len(), 1);
+        assert!(!link_path.exists());
+        assert!(ws_dir.join("RE_Kenshi.json").exists());
 
         let _ = fs::remove_dir_all(&base);
     }

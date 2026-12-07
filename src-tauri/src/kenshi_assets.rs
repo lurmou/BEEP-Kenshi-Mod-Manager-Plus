@@ -449,11 +449,69 @@ pub fn mygui_tokens_match(source: &str, translated: &str) -> bool {
 // Pure-Rust GNU Gettext `.mo` Binary Compiler & Roundtrip Verifier
 // ---------------------------------------------------------------------------
 
+/// GNU gettext / Boost.Locale `pj_winberger_hash` over a single key slice
+/// (for plural entries, GNU gettext hashes only `msgid` before the NUL byte).
+fn pjw_hash(bytes: &[u8]) -> u32 {
+    let mut h: u32 = 0;
+    for &b in bytes {
+        h = (h << 4).wrapping_add(b as u32);
+        let g = h & 0xF000_0000;
+        if g != 0 {
+            h ^= g >> 24;
+            h ^= g;
+        }
+    }
+    h
+}
+
+fn is_prime(n: u32) -> bool {
+    if n < 2 {
+        return false;
+    }
+    if n == 2 || n == 3 {
+        return true;
+    }
+    if n.is_multiple_of(2) || n.is_multiple_of(3) {
+        return false;
+    }
+    let mut i = 5u32;
+    while (i as u64) * (i as u64) <= n as u64 {
+        if n.is_multiple_of(i) || n.is_multiple_of(i + 2) {
+            return false;
+        }
+        i += 6;
+    }
+    true
+}
+
+fn next_prime(min: u32) -> u32 {
+    let mut cand = min.max(3) | 1;
+    while !is_prime(cand) {
+        cand += 2;
+    }
+    cand
+}
+
+fn mo_hash_table_size(bytes: &[u8]) -> u32 {
+    if bytes.len() < 28 {
+        return 0;
+    }
+    let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if magic == 0x9504_12de {
+        u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]])
+    } else if magic == 0xde12_0495 {
+        u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]])
+    } else {
+        0
+    }
+}
+
 pub fn compile_mo_bytes(entries: &[PoEntry], target_lang: &str) -> Result<Vec<u8>, String> {
     let mut kv: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
 
     let header = format!(
-        "Project-Id-Version: Unilang\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: {}\n",
+        "Project-Id-Version: Unilang\nLanguage: {}\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: {}\n",
+        gettext_locale_for_lang(target_lang),
         plural_forms_for_lang(target_lang)
     );
     kv.insert(Vec::new(), header.into_bytes());
@@ -507,19 +565,32 @@ pub fn compile_mo_bytes(entries: &[PoEntry], target_lang: &str) -> Result<Vec<u8
     let nstrings = kv.len() as u32;
     let orig_tab_offset: u32 = 28;
     let trans_tab_offset: u32 = orig_tab_offset + nstrings * 8;
-    let data_start: u32 = trans_tab_offset + nstrings * 8;
+    let hash_tab_size: u32 = next_prime(((nstrings * 4) / 3).max(3));
+    let hash_tab_offset: u32 = trans_tab_offset + nstrings * 8;
+    let data_start: u32 = hash_tab_offset + hash_tab_size * 4;
 
     let mut orig_tab = Vec::with_capacity((nstrings as usize) * 8);
     let mut trans_tab = Vec::with_capacity((nstrings as usize) * 8);
+    let mut hash_tab = vec![0u32; hash_tab_size as usize];
     let mut orig_data = Vec::new();
     let mut trans_data = Vec::new();
 
-    for k in kv.keys() {
+    for (idx, k) in kv.keys().enumerate() {
         let off = data_start + (orig_data.len() as u32);
         orig_tab.extend_from_slice(&(k.len() as u32).to_le_bytes());
         orig_tab.extend_from_slice(&off.to_le_bytes());
         orig_data.extend_from_slice(k);
         orig_data.push(0);
+
+        // GNU gettext / Boost.Locale hashes the NUL-terminated key prefix.
+        let hash_slice = k.split(|&b| b == 0).next().unwrap_or(k.as_slice());
+        let hval = pjw_hash(hash_slice);
+        let mut slot = (hval % hash_tab_size) as usize;
+        let incr = (1 + (hval % (hash_tab_size - 2))) as usize;
+        while hash_tab[slot] != 0 {
+            slot = (slot + incr) % (hash_tab_size as usize);
+        }
+        hash_tab[slot] = (idx as u32) + 1;
     }
 
     let trans_data_start = data_start + (orig_data.len() as u32);
@@ -532,17 +603,24 @@ pub fn compile_mo_bytes(entries: &[PoEntry], target_lang: &str) -> Result<Vec<u8
     }
 
     let mut out = Vec::with_capacity(
-        28 + orig_tab.len() + trans_tab.len() + orig_data.len() + trans_data.len(),
+        28 + orig_tab.len()
+            + trans_tab.len()
+            + hash_tab.len() * 4
+            + orig_data.len()
+            + trans_data.len(),
     );
     out.extend_from_slice(&0x9504_12de_u32.to_le_bytes()); // magic
     out.extend_from_slice(&0u32.to_le_bytes()); // revision
     out.extend_from_slice(&nstrings.to_le_bytes());
     out.extend_from_slice(&orig_tab_offset.to_le_bytes());
     out.extend_from_slice(&trans_tab_offset.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes()); // hash_tab_size
-    out.extend_from_slice(&data_start.to_le_bytes()); // hash_tab_offset (no hash table)
+    out.extend_from_slice(&hash_tab_size.to_le_bytes());
+    out.extend_from_slice(&hash_tab_offset.to_le_bytes());
     out.extend_from_slice(&orig_tab);
     out.extend_from_slice(&trans_tab);
+    for entry in &hash_tab {
+        out.extend_from_slice(&entry.to_le_bytes());
+    }
     out.extend_from_slice(&orig_data);
     out.extend_from_slice(&trans_data);
 
@@ -573,6 +651,11 @@ pub fn verify_mo_bytes(bytes: &[u8], expected: &BTreeMap<Vec<u8>, Vec<u8>>) -> R
     }
     let orig_tab = read_u32(12) as usize;
     let trans_tab = read_u32(16) as usize;
+    let hash_tab_size = read_u32(20) as usize;
+    let hash_tab_offset = read_u32(24) as usize;
+    if hash_tab_size < 3 || hash_tab_offset + hash_tab_size * 4 > bytes.len() {
+        return Err(".mo 哈希表范围无效".into());
+    }
 
     let mut parsed_keys: Vec<Vec<u8>> = Vec::with_capacity(nstrings);
     let mut parsed_vals: Vec<Vec<u8>> = Vec::with_capacity(nstrings);
@@ -607,6 +690,29 @@ pub fn verify_mo_bytes(bytes: &[u8], expected: &BTreeMap<Vec<u8>, Vec<u8>>) -> R
                 }
             }
             Err(_) => return Err(".mo 往返校验缺失键".into()),
+        }
+
+        // Verify Boost.Locale's exact PJW hash lookup also finds this entry.
+        let hash_slice = k.split(|&b| b == 0).next().unwrap_or(k.as_slice());
+        let hval = pjw_hash(hash_slice) as usize;
+        let mut slot = hval % hash_tab_size;
+        let incr = 1 + (hval % (hash_tab_size - 2));
+        let start_slot = slot;
+        loop {
+            let entry = read_u32(hash_tab_offset + slot * 4) as usize;
+            if entry == 0 {
+                return Err(".mo 哈希表查找未命中".into());
+            }
+            if entry <= nstrings && parsed_keys[entry - 1] == *k {
+                if &parsed_vals[entry - 1] != v {
+                    return Err(".mo 哈希表译文不一致".into());
+                }
+                break;
+            }
+            slot = (slot + incr) % hash_tab_size;
+            if slot == start_slot {
+                return Err(".mo 哈希表探测循环未命中".into());
+            }
         }
     }
     Ok(())
@@ -1013,6 +1119,7 @@ pub fn scan_extended_assets(
                         true
                     } else if let Ok(mo_bytes) = fs::read(&target_mo_path) {
                         sha256_hex(&mo_bytes) != rec.target_mo_sha256
+                            || mo_hash_table_size(&mo_bytes) == 0
                     } else {
                         true
                     }
@@ -1325,6 +1432,63 @@ mod tests {
         ];
         let bytes = compile_mo_bytes(&entries, "zh-CN").expect("mo compile");
         assert_eq!(&bytes[0..4], &0x9504_12de_u32.to_le_bytes());
+        assert!(mo_hash_table_size(&bytes) >= 3);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("Language: zh_CN\n"));
+        assert!(text.contains("MIME-Version: 1.0\n"));
+    }
+
+    #[test]
+    fn scan_extended_assets_upgrades_hashless_deployed_mo() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "beep-assets-hash-upgrade-{}-{unique}",
+            std::process::id()
+        ));
+        let pot = dir
+            .join("RE_Kenshi")
+            .join("locale")
+            .join("en_GB")
+            .join("LC_MESSAGES")
+            .join("re_kenshi.pot");
+        let mo = dir
+            .join("RE_Kenshi")
+            .join("locale")
+            .join("zh_CN")
+            .join("LC_MESSAGES")
+            .join("re_kenshi.mo");
+        fs::create_dir_all(pot.parent().unwrap()).unwrap();
+        fs::create_dir_all(mo.parent().unwrap()).unwrap();
+
+        let pot_bytes = b"msgid \"RE_Kenshi settings\"\nmsgstr \"\"\n";
+        fs::write(&pot, pot_bytes).unwrap();
+        // Minimal valid-looking LE .mo header with hash_size = 0 (legacy compiler).
+        let mut hashless = vec![0u8; 28];
+        hashless[0..4].copy_from_slice(&0x9504_12de_u32.to_le_bytes());
+        fs::write(&mo, &hashless).unwrap();
+
+        let mut manifest = AssetsManifest::new("zh-CN");
+        let mo_key = mo.to_string_lossy().to_ascii_lowercase();
+        manifest.deployed_mo.insert(
+            mo_key,
+            DeployedMoRecord {
+                source_pot_path: pot.to_string_lossy().into_owned(),
+                source_pot_sha256: sha256_hex(pot_bytes),
+                target_mo_sha256: sha256_hex(&hashless),
+            },
+        );
+        save_assets_manifest(&dir, "zh-CN", &manifest).unwrap();
+
+        let scan = scan_extended_assets(&dir, &[], &[], "zh-CN");
+        assert_eq!(scan.mo_targets.len(), 1);
+        assert!(
+            scan.mo_targets[0].needs_deploy,
+            "hashless .mo must be flagged for PJW hash upgrade"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

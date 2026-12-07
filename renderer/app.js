@@ -28,6 +28,7 @@ let uiScale = 1;
 let columnWidth = 175;
 let justMovedMods = new Set();
 let linkedMods = new Set(); // steam mods with active symlinks in game folder
+let reKenshiJunctionMods = new Set(); // steam mods with RE_Kenshi.json linked via NTFS junction
 // filename (lowercase) -> filePath the user chose when several folders ship the
 // same .mod filename. Sent to discovery so the chosen copy is the shadowing
 // winner across restarts.
@@ -310,11 +311,14 @@ async function loadMods() {
           steamMods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
         });
         linkedMods = new Set(linkResult.linkedMods);
+        reKenshiJunctionMods = new Set(linkResult.reKenshiJunctions || []);
       } catch {
         linkedMods.clear();
+        reKenshiJunctionMods.clear();
       }
     } else {
       linkedMods.clear();
+      reKenshiJunctionMods.clear();
     }
 
     // Preserve mods.cfg load order for uncategorized mods on first load
@@ -837,6 +841,54 @@ document.getElementById('mods-folder-btn').addEventListener('click', async () =>
   }
 });
 
+function applyCreateLinksResult(result) {
+  if (result.needsAdmin) {
+    setStatus(t('status.linksNeedAdmin'), 'error');
+    const restart = confirm(t('confirm.adminRelaunch'));
+    if (restart) window.api.relaunchAsAdmin();
+    return;
+  }
+  const created = result.created || [];
+  const skippedReKenshi = result.skippedReKenshi || [];
+  const errors = result.errors || [];
+  for (const fn of created) linkedMods.add(fn);
+  renderColumns();
+  if (errors.length > 0) {
+    setStatus(t('status.linksPartial', { count: created.length, errors: errors.length }), 'error');
+  } else if (skippedReKenshi.length > 0 && created.length === 0) {
+    setStatus(t('status.linksAllSkippedReKenshi', { skipped: skippedReKenshi.length }), 'info');
+  } else if (skippedReKenshi.length > 0) {
+    setStatus(t('status.linksCreatedSkippedReKenshi', { count: created.length, skipped: skippedReKenshi.length }), 'success');
+  } else {
+    setStatus(t('status.linksCreated', { count: created.length }), 'success');
+  }
+}
+
+async function removeConflictingReKenshiJunctions(targetMods) {
+  if (!targetMods || targetMods.length === 0) return;
+  try {
+    const result = await window.api.removeModLinks({
+      gamePath: config.gamePath,
+      mods: targetMods.map((m) => ({ filename: m.filename, filePath: m.filePath })),
+    });
+    const removed = result.removed || [];
+    for (const fn of removed) {
+      linkedMods.delete(fn);
+      reKenshiJunctionMods.delete(fn);
+    }
+    renderColumns();
+    updateHealthBadge();
+    renderHealthModal();
+    if ((result.errors || []).length > 0) {
+      setStatus(t('status.unlinksPartial', { count: removed.length, errors: result.errors.length }), 'error');
+    } else {
+      setStatus(t('status.reKenshiJunctionsRemoved', { count: removed.length }), 'success');
+    }
+  } catch (err) {
+    setStatus(t('status.linkError', { error: err.message }), 'error');
+  }
+}
+
 // Link All — create symlinks for all Steam mods
 async function linkAllSteamMods() {
   const steamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
@@ -851,19 +903,7 @@ async function linkAllSteamMods() {
       gamePath: config.gamePath,
       mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    if (result.needsAdmin) {
-      setStatus(t('status.linksNeedAdmin'), 'error');
-      const restart = confirm(t('confirm.adminRelaunch'));
-      if (restart) window.api.relaunchAsAdmin();
-      return;
-    }
-    for (const fn of result.created) linkedMods.add(fn);
-    renderColumns();
-    if (result.errors.length > 0) {
-      setStatus(t('status.linksPartial', { count: result.created.length, errors: result.errors.length }), 'error');
-    } else {
-      setStatus(t('status.linksCreated', { count: result.created.length }), 'success');
-    }
+    applyCreateLinksResult(result);
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
@@ -884,8 +924,12 @@ document.getElementById('unlink-all-btn').addEventListener('click', async () => 
       gamePath: config.gamePath,
       mods: linkedSteamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    for (const fn of result.removed) linkedMods.delete(fn);
+    for (const fn of result.removed) {
+      linkedMods.delete(fn);
+      reKenshiJunctionMods.delete(fn);
+    }
     renderColumns();
+    updateHealthBadge();
     if (result.errors.length > 0) {
       setStatus(t('status.unlinksPartial', { count: result.removed.length, errors: result.errors.length }), 'error');
     } else {
@@ -3626,6 +3670,7 @@ function computeHealth() {
       acknowledged: (config?.duplicateAcknowledged?.[group.key] || '') === (group.primary?.filePath || ''),
     })),
     dependency: dependencyReport(),
+    reKenshiJunctions: mods.filter((m) => m.source === 'steam' && !m.shadowed && reKenshiJunctionMods.has(m.filename)),
     unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename)),
     parseErrors: mods.filter((m) => m.parseError),
     updates: pendingWorkshopUpdates,
@@ -3647,12 +3692,13 @@ function updateHealthBadge() {
     .reduce((sum, group) => sum + group.shadowed.length, 0);
   const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
   const count = duplicateCopies + dependencyIssues
+    + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
     + health.parseErrors.length;
   healthBadge.textContent = count > 99 ? '99+' : String(count);
   healthBadge.classList.toggle('hidden', count === 0);
   healthBtn.classList.toggle('has-issues', count > 0);
-  healthBtn.classList.toggle('has-errors', health.parseErrors.length > 0);
+  healthBtn.classList.toggle('has-errors', health.parseErrors.length > 0 || health.reKenshiJunctions.length > 0);
   const title = count > 0 ? t('health.tooltipCount', { count }) : t('health.tooltip');
   healthBtn.title = title;
   healthBtn.setAttribute('aria-label', title);
@@ -4808,6 +4854,7 @@ function renderHealthModal() {
   const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
   const autoCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
   const count = duplicateCopies + dependencyIssues
+    + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
     + health.parseErrors.length;
 
@@ -4821,6 +4868,23 @@ function renderHealthModal() {
   const summary = document.createElement('div');
   summary.className = 'health-summary';
   healthBody.appendChild(summary);
+
+  if (health.reKenshiJunctions.length > 0) {
+    const row = healthActionRow({
+      label: t('health.reKenshiJunctions'),
+      detail: t('health.reKenshiJunctionsHint'),
+    });
+    const actions = row.querySelector('.health-inline-actions');
+    const fixBtn = healthButton(
+      t('health.fixReKenshiJunctions', { count: health.reKenshiJunctions.length }),
+      async () => {
+        fixBtn.disabled = true;
+        await removeConflictingReKenshiJunctions(health.reKenshiJunctions);
+      },
+    );
+    actions.appendChild(fixBtn);
+    summary.appendChild(row);
+  }
 
   for (const group of pendingDuplicates) {
     for (const copy of group.shadowed) {
@@ -4975,6 +5039,12 @@ function renderHealthModal() {
 
   appendDependencySection(health);
   appendUpdateSection(health);
+
+  healthSection(t('health.reKenshiJunctions'), health.reKenshiJunctions, (mod) => healthRow({
+    label: mod.displayName,
+    detail: mod.filePath,
+    onLocate: () => locateFromHealth(mod.filename),
+  }));
 
   // Only relevant when the user actually uses the link workflow.
   if (linkedMods.size > 0) {
@@ -6305,19 +6375,7 @@ document.getElementById('mod-context-create-links').addEventListener('click', as
       gamePath: config.gamePath,
       mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    if (result.needsAdmin) {
-      setStatus(t('status.linksNeedAdmin'), 'error');
-      const restart = confirm(t('confirm.adminRelaunch'));
-      if (restart) window.api.relaunchAsAdmin();
-      return;
-    }
-    for (const fn of result.created) linkedMods.add(fn);
-    renderColumns();
-    if (result.errors.length > 0) {
-      setStatus(t('status.linksPartial', { count: result.created.length, errors: result.errors.length }), 'error');
-    } else {
-      setStatus(t('status.linksCreated', { count: result.created.length }), 'success');
-    }
+    applyCreateLinksResult(result);
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
@@ -6337,8 +6395,12 @@ document.getElementById('mod-context-remove-links').addEventListener('click', as
       gamePath: config.gamePath,
       mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    for (const fn of result.removed) linkedMods.delete(fn);
+    for (const fn of result.removed) {
+      linkedMods.delete(fn);
+      reKenshiJunctionMods.delete(fn);
+    }
     renderColumns();
+    updateHealthBadge();
     if (result.errors.length > 0) {
       setStatus(t('status.unlinksPartial', { count: result.removed.length, errors: result.errors.length }), 'error');
     } else {
