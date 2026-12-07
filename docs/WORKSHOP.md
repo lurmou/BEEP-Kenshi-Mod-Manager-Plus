@@ -65,12 +65,31 @@ The placeholder mod appears in Kenshi's mod list, but enabling it has no effect.
    ```
    Recommend creating a desktop shortcut to the executable.
 
-### 5. Publish updates
+### 5. Publish updates (FCS)
 
 1. Replace the executable and `WebView2Loader.dll` in the mod folder.
 2. Update the **Version** section of the Workshop description and the changelog.
 3. Open FCS, select the placeholder mod as **ACTIVE**, click **Steam Workshop**, and update the same item.
 4. Steam delivers the new files to subscribers on its next update.
+
+### 6. Publish updates via SteamCMD (recommended)
+
+Use Valve's official `steamcmd` CLI to push only the updated content directory without touching multi-language titles, descriptions, or preview images configured on the Steam Workshop web page.
+
+1. Install SteamCMD once (for example `winget install Valve.SteamCMD`, or extract Valve's `steamcmd.zip`).
+2. Build and stage a clean Workshop folder and VDF:
+
+```powershell
+npm run tauri:build
+npm run workshop:stage -- --note "v1.5.1: dual-mirror download racing, .mo/.layout/.txt localization, and load-order fixes"
+```
+
+   `tools/stage-workshop.js` discovers the local placeholder files (`.mod`, `.img`, `.info`) from Steam's `libraryfolders.vdf` (or `--template <dir>`), copies only the release executable, `WebView2Loader.dll`, updated `README.txt` with the computed SHA-256, and writes `dist-tauri/workshop-update.vdf`. `title`, `description`, `previewfile`, and `visibility` are intentionally omitted from the VDF so web-edited multi-language tabs remain intact.
+3. Upload to Steam Workshop (confirm Steam Guard on the first run or when the session token expires):
+
+```powershell
+steamcmd +login <steam_account> +workshop_build_item "dist-tauri\workshop-update.vdf" +quit
+```
 
 ## Update behavior
 
