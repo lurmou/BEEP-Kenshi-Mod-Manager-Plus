@@ -128,7 +128,10 @@ function showConfirmModal(title, danger = false) {
     function onOk() { cleanup(); resolve(true); }
     function onCancel() { cleanup(); resolve(false); }
     function onKey(e) {
-      if (e.key === 'Escape') onCancel();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
     }
 
     okBtn.addEventListener('click', onOk);
@@ -5226,6 +5229,8 @@ dependencyModal.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  const inputOverlay = document.getElementById('input-modal');
+  if (inputOverlay && !inputOverlay.classList.contains('hidden')) return;
   if (!healthModal.classList.contains('hidden')) closeHealthModal();
   if (!dependencyModal.classList.contains('hidden')) closeDependencyModal();
   if (!restoreModal.classList.contains('hidden')) closeRestoreModal();
