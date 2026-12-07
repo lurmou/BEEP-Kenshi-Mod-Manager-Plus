@@ -4043,6 +4043,25 @@ async function autoEnqueueTranslationPatch(patchFilename) {
   updateHealthBadge();
 }
 
+function patchFilenameForTargetLang(lang) {
+  const norm = String(lang || 'zh-CN').trim().toLowerCase().replace('_', '-');
+  const map = {
+    'zh-cn': 'Unilang_ZH_Patch.mod',
+    'zh': 'Unilang_ZH_Patch.mod',
+    'zh-tw': 'Unilang_ZHTW_Patch.mod',
+    'ja': 'Unilang_JA_Patch.mod',
+    'ko': 'Unilang_KO_Patch.mod',
+    'es': 'Unilang_ES_Patch.mod',
+    'fr': 'Unilang_FR_Patch.mod',
+    'de': 'Unilang_DE_Patch.mod',
+    'pt-br': 'Unilang_PTBR_Patch.mod',
+    'ru': 'Unilang_RU_Patch.mod',
+    'pl': 'Unilang_PL_Patch.mod',
+    'tr': 'Unilang_TR_Patch.mod',
+  };
+  return map[norm] || 'Unilang_ZH_Patch.mod';
+}
+
 const TRANSLATE_TARGET_LANGS = [
   { code: 'zh-CN', label: '简体中文 (zh-CN)' },
   { code: 'zh-TW', label: '繁體中文 (zh-TW)' },
@@ -4358,7 +4377,11 @@ function appendTranslateSection(container = healthBody) {
 
   const coveredUnits = Number(translatePreview?.patchCoveredUnits || 0);
   const missingUnits = Number(translatePreview?.totalMissingUnits || 0);
-  const patchName = translatePreview?.patchFilename || 'Unilang_ZH_Patch.mod';
+  const patchName = translatePreview?.patchFilename || patchFilenameForTargetLang(activeLang);
+  const existingPatchMod = mods.find(
+    (m) => m.filename.toLowerCase() === patchName.toLowerCase() && !m.shadowed,
+  );
+  const patchExistsDisabled = !!(existingPatchMod && !existingPatchMod.active);
   const langBadge = activeLang.toUpperCase();
   const baseSyncLabel = !translatePreview || coveredUnits === 0
     ? t('health.translateSync')
@@ -4373,6 +4396,53 @@ function appendTranslateSection(container = healthBody) {
   footer.appendChild(actions);
   card.appendChild(footer);
   section.appendChild(card);
+
+  if (patchExistsDisabled) {
+    const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
+    const notice = document.createElement('div');
+    notice.className = 'health-row';
+    notice.style.background = 'rgba(212, 168, 98, 0.12)';
+    notice.style.border = '1px solid rgba(212, 168, 98, 0.35)';
+    notice.style.borderRadius = '6px';
+    notice.style.padding = '8px 10px';
+    notice.style.marginTop = '8px';
+    const textWrap = document.createElement('div');
+    textWrap.className = 'health-row-main';
+    const lbl = document.createElement('div');
+    lbl.className = 'health-row-label';
+    lbl.textContent = isZh
+      ? `检测到本地已有翻译补丁「${existingPatchMod.filename}」，但当前方案未启用`
+      : `Existing translation patch "${existingPatchMod.filename}" is installed but disabled`;
+    const sub = document.createElement('div');
+    sub.className = 'health-row-sub';
+    sub.textContent = isZh
+      ? '直接启用并置底即可复用已有译文，无需重新翻译。'
+      : 'Enable and place it at the bottom to reuse existing translations without regenerating.';
+    textWrap.append(lbl, sub);
+    const enableBtn = healthButton(
+      isZh ? '直接启用已有补丁' : 'Enable Existing Patch',
+      async () => {
+        enableBtn.disabled = true;
+        try {
+          await autoEnqueueTranslationPatch(existingPatchMod.filename);
+          await refreshTranslatePreviewAfterJob();
+          setStatus(
+            isZh
+              ? `已启用并置底翻译补丁：${existingPatchMod.filename}`
+              : `Enabled and placed translation patch at bottom: ${existingPatchMod.filename}`,
+            'success',
+          );
+          renderTranslatePanels();
+        } finally {
+          enableBtn.disabled = false;
+        }
+      },
+    );
+    enableBtn.classList.add('btn-primary');
+    enableBtn.disabled = translateBusy;
+    notice.append(textWrap, enableBtn);
+    section.appendChild(notice);
+  }
 
   if (translatePreview && translatePreview.runningGame) {
     const warn = document.createElement('div');
