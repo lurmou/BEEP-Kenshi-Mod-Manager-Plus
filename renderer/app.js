@@ -11,6 +11,7 @@ let modCategories = {}; // filename -> categoryId
 let modOrders = {}; // categoryId -> [filename, ...]
 let modNotes = {}; // filename -> free-text note ("load above X, below Y")
 let ignoredMods = new Set(); // filenames excluded from management & mods.cfg
+let autoIgnoredTools = new Set(); // lowercase filenames already auto-ignored once
 let contextTarget = null; // category id for context menu
 let verticalLayout = false;
 let lastSavedLoadOrder = null; // last mods.cfg active mod list known on disk
@@ -395,8 +396,28 @@ async function loadMods() {
     applyCategoriesToMods();
     sanitizeModOrders();
     applyActiveProfileAfterLoad();
+
+    // Soft-ignore non-game Workshop tool placeholders (e.g. manager's own .mod stub)
+    // once on first sight without silently rewriting mods.cfg. If the user later
+    // restores one via Filter -> Ignored, autoIgnoredTools prevents re-ignoring it.
+    let autoIgnoredAdded = false;
+    let autoIgnoredActiveCount = 0;
+    for (const mod of mods) {
+      if (!mod.isToolPlaceholder) continue;
+      const lower = mod.filename.toLowerCase();
+      if (autoIgnoredTools.has(lower)) continue;
+      autoIgnoredTools.add(lower);
+      autoIgnoredAdded = true;
+      if (!ignoredMods.has(mod.filename)) {
+        if (mod.active && !mod.shadowed) autoIgnoredActiveCount += 1;
+        ignoredMods.add(mod.filename);
+      }
+    }
     for (const mod of mods) {
       if (ignoredMods.has(mod.filename)) mod.active = false;
+    }
+    if (autoIgnoredAdded) {
+      persistConfig().catch(() => {});
     }
 
     // The mod set may have changed on disk — drop cached conflict results so the
@@ -449,6 +470,9 @@ async function loadMods() {
     updateSaveStateUI();
 
     updateDepStatus();
+    if (autoIgnoredActiveCount > 0) {
+      setStatus(t('status.autoIgnoredToolActive', { count: autoIgnoredActiveCount }), 'info');
+    }
   } catch (err) {
     setStatus(t('status.loadError', { error: err.message }), 'error');
   } finally {
@@ -3155,6 +3179,7 @@ async function persistConfig() {
   config.modOrders = modOrders;
   config.modNotes = modNotes;
   config.ignoredMods = [...ignoredMods];
+  config.autoIgnoredTools = [...autoIgnoredTools];
   config.duplicatePrimary = duplicatePrimary;
   config.duplicateAcknowledged = duplicateAcknowledged;
   config.uncategorizedPinned = uncategorizedPinned;
@@ -10597,6 +10622,11 @@ async function init() {
     modOrders = config.modOrders || {};
     modNotes = config.modNotes || {};
     ignoredMods = new Set(Array.isArray(config.ignoredMods) ? config.ignoredMods : []);
+    autoIgnoredTools = new Set(
+      Array.isArray(config.autoIgnoredTools)
+        ? config.autoIgnoredTools.map((f) => String(f).toLowerCase())
+        : [],
+    );
     duplicatePrimary = config.duplicatePrimary || {};
     duplicateAcknowledged = config.duplicateAcknowledged || {};
     if (typeof config.mapZoomSpeed === 'number') mapZoomSpeed = config.mapZoomSpeed;

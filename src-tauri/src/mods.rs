@@ -143,7 +143,53 @@ fn build_active_index(active: &[String]) -> HashMap<String, usize> {
     map
 }
 
-fn scan_folder(folder: &Path, active_index: &HashMap<String, usize>, source: &str) -> Vec<Value> {
+fn canonical_dir_key(dir: &Path) -> String {
+    let resolved = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    if cfg!(windows) {
+        stripped.to_ascii_lowercase()
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn current_exe_dir_key() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let parent = exe.parent()?;
+    Some(canonical_dir_key(parent))
+}
+
+/// Identifies non-game Workshop tool placeholder `.mod` stubs (such as the
+/// manager's own Workshop wrapper or original BEEP) without ever matching
+/// normal Kenshi mods that mention "Beep" or Unilang translation patches.
+fn is_tool_placeholder_mod(
+    dir: &Path,
+    dir_name: &str,
+    filename: &str,
+    source: &str,
+    self_exe_dir_key: Option<&str>,
+) -> bool {
+    if let Some(self_key) = self_exe_dir_key {
+        if canonical_dir_key(dir) == self_key {
+            return true;
+        }
+    }
+    if source == "steam" && matches!(dir_name, "3851327721" | "3618459884") {
+        return true;
+    }
+    matches!(
+        filename.to_ascii_lowercase().as_str(),
+        "beep kenshi mod manager plus.mod" | "beep kenshi mod manager.mod"
+    )
+}
+
+fn scan_folder(
+    folder: &Path,
+    active_index: &HashMap<String, usize>,
+    source: &str,
+    self_exe_dir_key: Option<&str>,
+) -> Vec<Value> {
     let entries: Vec<_> = match fs::read_dir(folder) {
         Ok(e) => e.flatten().collect(),
         Err(_) => return Vec::new(),
@@ -214,6 +260,9 @@ fn scan_folder(folder: &Path, active_index: &HashMap<String, usize>, source: &st
                     .unwrap_or_else(|| json!([]))
             };
 
+            let is_tool_placeholder =
+                is_tool_placeholder_mod(&dir, &dir_name, &mod_file, source, self_exe_dir_key);
+
             Some(json!({
                 "filename": mod_file,
                 "displayName": base,
@@ -229,6 +278,7 @@ fn scan_folder(folder: &Path, active_index: &HashMap<String, usize>, source: &st
                 "active": order_index.is_some(),
                 "order": order_index.map(|i| i as i64).unwrap_or(-1),
                 "parseError": metadata.is_none(),
+                "isToolPlaceholder": is_tool_placeholder,
             }))
         })
         .collect();
@@ -397,10 +447,21 @@ fn discover_mods_blocking(config: Value) -> Value {
     let game = Path::new(game_path);
     let active = read_mods_cfg(game);
     let active_index = build_active_index(&active);
-    let local = scan_folder(&resolve_dir(game, "Mods"), &active_index, "local");
+    let self_dir_key = current_exe_dir_key();
+    let local = scan_folder(
+        &resolve_dir(game, "Mods"),
+        &active_index,
+        "local",
+        self_dir_key.as_deref(),
+    );
 
     let steam = if !steam_path.is_empty() && steam_path != "NONE" {
-        scan_folder(Path::new(steam_path), &active_index, "steam")
+        scan_folder(
+            Path::new(steam_path),
+            &active_index,
+            "steam",
+            self_dir_key.as_deref(),
+        )
     } else {
         Vec::new()
     };
@@ -524,10 +585,63 @@ mod tests {
         .unwrap();
 
         let active_index = build_active_index(&["other.mod".to_string(), "mymod.mod".to_string()]);
-        let found = scan_folder(&dir, &active_index, "local");
+        let found = scan_folder(&dir, &active_index, "local", None);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["active"], true);
         assert_eq!(found[0]["order"], 1);
+        assert_eq!(found[0]["isToolPlaceholder"], false);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_tool_placeholder_mods_without_false_positives() {
+        let dir = temp_dir("placeholder");
+        let self_dir = dir.join("RenamedManagerFolder");
+        let beep_mod_dir = dir.join("BeepOverhaul");
+        let patch_dir = dir.join("Unilang_ZH_Patch");
+        let workshop_plus_dir = dir.join("3851327721");
+        for d in [&self_dir, &beep_mod_dir, &patch_dir, &workshop_plus_dir] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let self_key = canonical_dir_key(&self_dir);
+
+        assert!(is_tool_placeholder_mod(
+            &self_dir,
+            "RenamedManagerFolder",
+            "CustomToolStub.mod",
+            "local",
+            Some(&self_key)
+        ));
+        assert!(is_tool_placeholder_mod(
+            &workshop_plus_dir,
+            "3851327721",
+            "AnyName.mod",
+            "steam",
+            None
+        ));
+        assert!(is_tool_placeholder_mod(
+            &dir,
+            "LocalPlus",
+            "BEEP Kenshi Mod Manager Plus.mod",
+            "local",
+            None
+        ));
+        // Must NEVER match normal Kenshi "Beep" mods or Unilang translation patches.
+        assert!(!is_tool_placeholder_mod(
+            &beep_mod_dir,
+            "BeepOverhaul",
+            "Cyber Beep Overhaul.mod",
+            "steam",
+            Some(&self_key)
+        ));
+        assert!(!is_tool_placeholder_mod(
+            &patch_dir,
+            "Unilang_ZH_Patch",
+            "Unilang_ZH_Patch.mod",
+            "local",
+            Some(&self_key)
+        ));
 
         let _ = fs::remove_dir_all(&dir);
     }

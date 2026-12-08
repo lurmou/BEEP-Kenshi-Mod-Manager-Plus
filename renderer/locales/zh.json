@@ -760,6 +760,7 @@
   "filter.restoreShort": "恢复",
   "status.ignoredMods": "已忽略 {count} 个模组，可随时在「筛选 → 已忽略」中恢复（或按 Ctrl+Z 撤销）。",
   "status.restoredMods": "已将 {count} 个模组恢复管理。",
+  "status.autoIgnoredToolActive": "已自动忽略 {count} 个管理器占位模组，保存加载顺序后将从 mods.cfg 移除（可随时在「筛选 → 已忽略」中恢复）。",
   "conflicts.showMoreProps": "显示更多（剩余 {count} 项）",
   "aiExport.exporting": "导出中...",
   "aiExport.step1Title": "步骤 1/3：正在扫描模组冲突...",
