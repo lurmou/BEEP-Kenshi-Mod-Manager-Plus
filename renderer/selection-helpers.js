@@ -128,6 +128,88 @@
     };
   }
 
+  function arraysEqual(a, b) {
+    if (a === b) return true;
+    if (!Array.isArray(a) || !Array.isArray(b)) return false;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
+
+  function orderFilenamesByGlobalOrder(filenames, globalOrderList) {
+    const raw = Array.isArray(filenames) ? filenames.filter(Boolean) : [...(filenames || [])].filter(Boolean);
+    const order = Array.isArray(globalOrderList) ? globalOrderList : [];
+    const indexMap = new Map();
+    for (let i = 0; i < order.length; i += 1) {
+      if (!indexMap.has(order[i])) indexMap.set(order[i], i);
+    }
+    const seen = new Set();
+    const deduped = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const fn = raw[i];
+      if (!seen.has(fn)) {
+        seen.add(fn);
+        deduped.push({ fn, fallback: i });
+      }
+    }
+    deduped.sort((x, y) => {
+      const xi = indexMap.has(x.fn) ? indexMap.get(x.fn) : Number.MAX_SAFE_INTEGER;
+      const yi = indexMap.has(y.fn) ? indexMap.get(y.fn) : Number.MAX_SAFE_INTEGER;
+      if (xi !== yi) return xi - yi;
+      return x.fallback - y.fallback;
+    });
+    return deduped.map((item) => item.fn);
+  }
+
+  function computeSendToInsertion(globalList, movingFilename, targetPosition1Based) {
+    const list = Array.isArray(globalList) ? globalList : [];
+    if (list.length === 0) {
+      return { ok: false, empty: true, targetCategory: null, insertBeforeFilename: null };
+    }
+    const pos = Number(targetPosition1Based);
+    if (!Number.isFinite(pos)) {
+      return { ok: false, empty: false, targetCategory: null, insertBeforeFilename: null };
+    }
+    const withoutMod = list.filter((entry) => entry && entry.filename !== movingFilename);
+    if (withoutMod.length === 0) {
+      return {
+        ok: true,
+        empty: false,
+        targetCategory: list[0].category,
+        insertBeforeFilename: null,
+      };
+    }
+    const clampedPos = Math.max(1, Math.min(Math.floor(pos), list.length));
+    const targetIdx = Math.min(clampedPos - 1, withoutMod.length);
+    if (targetIdx < withoutMod.length) {
+      return {
+        ok: true,
+        empty: false,
+        targetCategory: withoutMod[targetIdx].category,
+        insertBeforeFilename: withoutMod[targetIdx].filename,
+      };
+    }
+    return {
+      ok: true,
+      empty: false,
+      targetCategory: withoutMod[withoutMod.length - 1].category,
+      insertBeforeFilename: null,
+    };
+  }
+
+  function computeImportedDiffActiveRemovals(currentMods, importedFilenameSet, replaceActiveMode) {
+    if (!replaceActiveMode) return [];
+    const keepSet = importedFilenameSet instanceof Set
+      ? importedFilenameSet
+      : new Set(importedFilenameSet || []);
+    const primary = dedupePrimaryMods(currentMods);
+    return primary
+      .filter((m) => m.active && !m.shadowed && !keepSet.has(m.filename))
+      .map((m) => m.filename);
+  }
+
   return {
     computeShiftRange,
     toggleCtrlSelection,
@@ -136,5 +218,9 @@
     applyBulkActiveState,
     getColumnMenuVisibility,
     getModMenuState,
+    arraysEqual,
+    orderFilenamesByGlobalOrder,
+    computeSendToInsertion,
+    computeImportedDiffActiveRemovals,
   };
 }));

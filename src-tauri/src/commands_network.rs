@@ -270,6 +270,15 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
     })
 }
 
+const WORKSHOP_DETAILS_BATCH_SIZE: usize = 100;
+
+fn chunk_ids<T>(items: &[T], chunk_size: usize) -> Vec<&[T]> {
+    if items.is_empty() || chunk_size == 0 {
+        return Vec::new();
+    }
+    items.chunks(chunk_size).collect()
+}
+
 /// Port of steam-api.js fetchWorkshopDetails. Returns id -> { title, description, tags }.
 #[command]
 pub async fn fetch_workshop_details(
@@ -285,62 +294,73 @@ pub async fn fetch_workshop_details(
         Err(_) => return json!({}),
     };
 
-    // Form body: itemcount=N&publishedfileids[0]=ID...
-    let mut form = format!("itemcount={}", workshop_ids.len());
-    for (i, id) in workshop_ids.iter().enumerate() {
-        form.push_str(&format!("&publishedfileids[{}]={}", i, id));
-    }
-
-    let response = client
-        .post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(form)
-        .send()
-        .await;
-
-    let json: Value = match response {
-        Ok(resp) => match resp.json().await {
-            Ok(j) => j,
-            Err(_) => return json!({}),
-        },
-        Err(_) => return json!({}),
-    };
-
     let mut result = HashMap::new();
-    if let Some(items) = json
-        .pointer("/response/publishedfiledetails")
-        .and_then(|v| v.as_array())
+    for (batch_idx, chunk) in chunk_ids(&workshop_ids, WORKSHOP_DETAILS_BATCH_SIZE)
+        .into_iter()
+        .enumerate()
     {
-        for item in items {
-            if item.get("result").and_then(|v| v.as_i64()) != Some(1) {
+        // Form body: itemcount=N&publishedfileids[0]=ID...
+        let mut form = format!("itemcount={}", chunk.len());
+        for (i, id) in chunk.iter().enumerate() {
+            form.push_str(&format!("&publishedfileids[{}]={}", i, id));
+        }
+
+        let response = client
+            .post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+            .await;
+
+        let json: Value = match response {
+            Ok(resp) => match resp.json().await {
+                Ok(j) => j,
+                Err(err) => {
+                    log::warn!("fetch_workshop_details batch {} parse failed: {}", batch_idx, err);
+                    continue;
+                }
+            },
+            Err(err) => {
+                log::warn!("fetch_workshop_details batch {} request failed: {}", batch_idx, err);
                 continue;
             }
-            let tags: Vec<String> = item
-                .get("tags")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|t| t.get("tag").and_then(|v| v.as_str()))
-                        .filter(|s| !s.is_empty())
-                        .map(|s| s.to_string())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(id) = item.get("publishedfileid").and_then(|v| v.as_str()) {
-                let time_updated = item
-                    .get("time_updated")
-                    .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-                    .unwrap_or(0);
-                result.insert(
-                    id.to_string(),
-                    json!({
-                        "title": item.get("title").and_then(|v| v.as_str()).unwrap_or(""),
-                        "description": item.get("description").and_then(|v| v.as_str()).unwrap_or(""),
-                        "tags": tags,
-                        "timeUpdated": time_updated,
-                        "fileSize": item.get("file_size").and_then(|v| v.as_i64()).unwrap_or(0),
-                    }),
-                );
+        };
+
+        if let Some(items) = json
+            .pointer("/response/publishedfiledetails")
+            .and_then(|v| v.as_array())
+        {
+            for item in items {
+                if item.get("result").and_then(|v| v.as_i64()) != Some(1) {
+                    continue;
+                }
+                let tags: Vec<String> = item
+                    .get("tags")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|t| t.get("tag").and_then(|v| v.as_str()))
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Some(id) = item.get("publishedfileid").and_then(|v| v.as_str()) {
+                    let time_updated = item
+                        .get("time_updated")
+                        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                        .unwrap_or(0);
+                    result.insert(
+                        id.to_string(),
+                        json!({
+                            "title": item.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                            "description": item.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+                            "tags": tags,
+                            "timeUpdated": time_updated,
+                            "fileSize": item.get("file_size").and_then(|v| v.as_i64()).unwrap_or(0),
+                        }),
+                    );
+                }
             }
         }
     }
@@ -960,5 +980,32 @@ mod tests {
             Some("2983145281".to_string())
         );
         assert_eq!(parse_steam_collection_id("not-a-url"), None);
+    }
+
+    #[test]
+    fn chunk_ids_splits_workshop_batches_at_100() {
+        let empty: Vec<String> = Vec::new();
+        assert!(chunk_ids(&empty, WORKSHOP_DETAILS_BATCH_SIZE).is_empty());
+
+        let one = vec!["1"];
+        assert_eq!(chunk_ids(&one, 100), vec![&["1"][..]]);
+
+        let exact_100: Vec<usize> = (0..100).collect();
+        let c100 = chunk_ids(&exact_100, WORKSHOP_DETAILS_BATCH_SIZE);
+        assert_eq!(c100.len(), 1);
+        assert_eq!(c100[0].len(), 100);
+
+        let over_101: Vec<usize> = (0..101).collect();
+        let c101 = chunk_ids(&over_101, WORKSHOP_DETAILS_BATCH_SIZE);
+        assert_eq!(c101.len(), 2);
+        assert_eq!(c101[0].len(), 100);
+        assert_eq!(c101[1].len(), 1);
+
+        let batch_250: Vec<usize> = (0..250).collect();
+        let c250 = chunk_ids(&batch_250, WORKSHOP_DETAILS_BATCH_SIZE);
+        assert_eq!(c250.len(), 3);
+        assert_eq!(c250[0].len(), 100);
+        assert_eq!(c250[1].len(), 100);
+        assert_eq!(c250[2].len(), 50);
     }
 }

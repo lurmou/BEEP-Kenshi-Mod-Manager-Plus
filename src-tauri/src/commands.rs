@@ -15,6 +15,17 @@ pub fn platform() -> &'static str {
 }
 
 #[tauri::command]
+pub fn set_unsaved_changes(dirty: bool) {
+    state::set_unsaved_changes(dirty);
+}
+
+#[tauri::command]
+pub fn confirm_close(window: tauri::WebviewWindow) {
+    state::allow_close_once();
+    let _ = window.destroy();
+}
+
+#[tauri::command]
 pub fn get_config(app: tauri::AppHandle) -> Value {
     state::read_config(&app)
 }

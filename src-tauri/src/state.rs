@@ -7,8 +7,29 @@
 use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 use tauri::Manager;
+
+static UNSAVED_CHANGES: AtomicBool = AtomicBool::new(false);
+static ALLOW_CLOSE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_unsaved_changes(dirty: bool) {
+    UNSAVED_CHANGES.store(dirty, Ordering::SeqCst);
+}
+
+pub fn has_unsaved_changes() -> bool {
+    UNSAVED_CHANGES.load(Ordering::SeqCst)
+}
+
+pub fn allow_close_once() {
+    ALLOW_CLOSE.store(true, Ordering::SeqCst);
+    UNSAVED_CHANGES.store(false, Ordering::SeqCst);
+}
+
+pub fn is_close_allowed() -> bool {
+    ALLOW_CLOSE.load(Ordering::SeqCst)
+}
 
 pub struct AppState {
     config: RwLock<Value>,

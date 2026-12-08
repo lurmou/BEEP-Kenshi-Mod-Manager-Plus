@@ -666,5 +666,19 @@
   "importDiff.groupMoved": "Category / order changes",
   "importDiff.groupMissing": "Missing locally (skipped)",
   "importDiff.noChanges": "Imported list matches your current setup with no changes.",
-  "importDiff.appliedNewProfile": "Created profile \"{name}\" and imported mod list"
+  "importDiff.appliedNewProfile": "Created profile \"{name}\" and imported mod list",
+  "toolbar.saveAndPlay": "Save & Play",
+  "toolbar.unsavedTooltip": "You have unsaved load order changes (not yet written to mods.cfg)",
+  "toolbar.undo": "Undo (Ctrl+Z)",
+  "toolbar.redo": "Redo (Ctrl+Y)",
+  "status.redone": "Redone.",
+  "status.nothingToRedo": "Nothing to redo.",
+  "status.noActiveForSendTo": "Enable at least one mod before reordering by position #.",
+  "closeGuard.title": "You have unsaved changes to mods.cfg. Save load order before exiting?",
+  "closeGuard.saveAndExit": "Save & Exit",
+  "closeGuard.discardAndExit": "Exit Without Saving",
+  "fcsGuard.title": "You have unsaved load order changes. Save mods.cfg before launching FCS?",
+  "fcsGuard.saveAndLaunch": "Save & Launch",
+  "fcsGuard.launchWithoutSaving": "Launch Without Saving",
+  "detail.noModPage": "Local mod or no Workshop/Nexus page URL"
 }

@@ -229,6 +229,7 @@
         </div>
         </div>
         <webview id="modpage-view" class="guide-view hidden" src="about:blank"></webview>
+        <div id="modpage-empty" class="detail-placeholder hidden" data-i18n="detail.noModPage">Select a Workshop mod to view its page</div>
         <div id="tutorial-view" class="detail-view hidden">
           <div class="tutorial-guide">
             <h4 data-i18n="tutorial.gettingStarted">Getting Started</h4>
@@ -382,6 +383,8 @@ Test.mod</pre>
             <button id="reset-categories-btn" class="btn btn-subbar btn-danger-subtle" data-i18n="toolbar.resetCategories">Reset Categories</button>
             <button id="pin-uncat-btn" class="btn btn-subbar" data-i18n="toolbar.pinUncat" data-i18n-title="toolbar.pinUncat">Pin Uncategorized</button>
             <button id="active-only-btn" class="btn btn-subbar" data-i18n="toolbar.activeOnly" data-i18n-title="toolbar.activeOnlyTooltip">Active Only</button>
+            <button id="undo-btn" class="btn btn-subbar btn-icon" type="button" disabled data-i18n-title="toolbar.undo" title="Undo (Ctrl+Z)" aria-label="Undo">&#8630;</button>
+            <button id="redo-btn" class="btn btn-subbar btn-icon" type="button" disabled data-i18n-title="toolbar.redo" title="Redo (Ctrl+Y)" aria-label="Redo">&#8631;</button>
             <button id="layout-toggle-btn" class="btn btn-subbar btn-icon" data-i18n-title="toolbar.layoutTooltip" title="Toggle horizontal/vertical layout">&#8646;</button>
           </div>
           <input type="text" id="global-search-input" class="global-search-input" data-i18n-placeholder="search.placeholder" placeholder="Search mods...">
@@ -442,6 +445,7 @@ Test.mod</pre>
       <input type="text" id="input-modal-input" class="modal-input" autocomplete="off">
       <div class="modal-buttons">
         <button id="input-modal-cancel" class="btn" data-i18n="modal.cancel">Cancel</button>
+        <button id="input-modal-extra" class="btn hidden" type="button"></button>
         <button id="input-modal-ok" class="btn btn-primary" data-i18n="modal.ok">OK</button>
       </div>
     </div>

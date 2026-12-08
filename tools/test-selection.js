@@ -13,6 +13,10 @@ const {
   applyBulkActiveState,
   getColumnMenuVisibility,
   getModMenuState,
+  arraysEqual,
+  orderFilenamesByGlobalOrder,
+  computeSendToInsertion,
+  computeImportedDiffActiveRemovals,
 } = require('../renderer/selection-helpers.js');
 
 function test(name, fn) {
@@ -239,10 +243,93 @@ test('getModMenuState computes single, shadowed, and mixed multi-select menu sta
   assert.strictEqual(multiAllInactive.showDisable, false);
 });
 
-test('static integrity of index.html, app.js, en.json, and zh.json', () => {
+test('arraysEqual compares load-order arrays accurately', () => {
+  assert.strictEqual(arraysEqual(['a.mod', 'b.mod'], ['a.mod', 'b.mod']), true);
+  assert.strictEqual(arraysEqual([], []), true);
+  assert.strictEqual(arraysEqual(['a.mod', 'b.mod'], ['b.mod', 'a.mod']), false);
+  assert.strictEqual(arraysEqual(['a.mod'], ['a.mod', 'b.mod']), false);
+  assert.strictEqual(arraysEqual(null, ['a.mod']), false);
+});
+
+test('orderFilenamesByGlobalOrder preserves visual load order and deduplicates', () => {
+  const global = ['1.mod', '2.mod', '3.mod', '4.mod', '5.mod'];
+  const selectedOutOfOrder = ['4.mod', '2.mod', '4.mod', 'unknown.mod', '1.mod'];
+  assert.deepStrictEqual(
+    orderFilenamesByGlobalOrder(selectedOutOfOrder, global),
+    ['1.mod', '2.mod', '4.mod', 'unknown.mod'],
+  );
+});
+
+test('computeSendToInsertion places #1 at index 0, middle without off-by-one, end as null, and guards 0 active mods', () => {
+  const emptyRes = computeSendToInsertion([], 'a.mod', 1);
+  assert.strictEqual(emptyRes.ok, false);
+  assert.strictEqual(emptyRes.empty, true);
+
+  const globalList = [
+    { filename: 'a.mod', category: 'ui' },
+    { filename: 'b.mod', category: 'ui' },
+    { filename: 'c.mod', category: 'overhaul' },
+    { filename: 'd.mod', category: 'patches' },
+  ];
+
+  // Move c.mod from #3 to #1 -> lands before a.mod in 'ui'
+  assert.deepStrictEqual(computeSendToInsertion(globalList, 'c.mod', 1), {
+    ok: true,
+    empty: false,
+    targetCategory: 'ui',
+    insertBeforeFilename: 'a.mod',
+  });
+
+  // Move a.mod from #1 to #3 -> without a.mod: [b, c, d]; #3 = index 2 -> before d.mod in 'patches'
+  assert.deepStrictEqual(computeSendToInsertion(globalList, 'a.mod', 3), {
+    ok: true,
+    empty: false,
+    targetCategory: 'patches',
+    insertBeforeFilename: 'd.mod',
+  });
+
+  // Move a.mod from #1 to #4 (end) -> appends to end of last category ('patches', insertBeforeFilename: null)
+  assert.deepStrictEqual(computeSendToInsertion(globalList, 'a.mod', 4), {
+    ok: true,
+    empty: false,
+    targetCategory: 'patches',
+    insertBeforeFilename: null,
+  });
+
+  // Move c.mod to #2 -> without c.mod: [a, b, d]; #2 = index 1 -> before b.mod in 'ui'
+  assert.deepStrictEqual(computeSendToInsertion(globalList, 'c.mod', 2), {
+    ok: true,
+    empty: false,
+    targetCategory: 'ui',
+    insertBeforeFilename: 'b.mod',
+  });
+});
+
+test('computeImportedDiffActiveRemovals detects disabled active mods only in replace mode', () => {
+  const current = [
+    { filename: 'keep.mod', active: true, shadowed: false },
+    { filename: 'drop.mod', active: true, shadowed: false },
+    { filename: 'drop.mod', active: true, shadowed: true },
+    { filename: 'inactive.mod', active: false, shadowed: false },
+    { filename: 'shadowedOnly.mod', active: true, shadowed: true },
+  ];
+  const importedSet = new Set(['keep.mod', 'extra.mod']);
+
+  assert.deepStrictEqual(
+    computeImportedDiffActiveRemovals(current, importedSet, true),
+    ['drop.mod'],
+  );
+  assert.deepStrictEqual(
+    computeImportedDiffActiveRemovals(current, importedSet, false),
+    [],
+  );
+});
+
+test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.json', () => {
   const root = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
+  const adapterJs = fs.readFileSync(path.join(root, 'renderer', 'tauri-adapter.js'), 'utf8');
   const en = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'en.json'), 'utf8'));
   const zh = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'zh.json'), 'utf8'));
 
@@ -255,6 +342,10 @@ test('static integrity of index.html, app.js, en.json, and zh.json', () => {
     'mod-context-send-row',
     'mod-context-clear-sep',
     'mod-context-clear-selection',
+    'undo-btn',
+    'redo-btn',
+    'modpage-empty',
+    'input-modal-extra',
   ];
   for (const id of requiredIds) {
     assert(html.includes(`id="${id}"`), `Missing #${id} in renderer/index.html`);
@@ -267,6 +358,13 @@ test('static integrity of index.html, app.js, en.json, and zh.json', () => {
     html.indexOf('<script src="selection-helpers.js"></script>') < html.indexOf('<script src="app.js"></script>'),
     'selection-helpers.js must load before app.js',
   );
+
+  // Batch 1 static regressions
+  const reorderMatches = appJs.match(/function reorderCategory\(/g) || [];
+  assert.strictEqual(reorderMatches.length, 1, 'Dead duplicate reorderCategory must stay removed');
+  assert(appJs.includes('payload.patchPath || payload.outputPath'), 'Partial translation patchPath key missing');
+  assert(adapterJs.includes('.dropdown:not(.hidden)'), 'overlaysOpen must include dropdown menus');
+  assert(adapterJs.includes('.panel-resize-handle.dragging'), 'overlaysOpen must include resize drags');
 
   const requiredKeys = [
     'category.selectAll',
@@ -287,6 +385,20 @@ test('static integrity of index.html, app.js, en.json, and zh.json', () => {
     'status.disabledMods',
     'status.movedMods',
     'status.selectedMods',
+    'toolbar.saveAndPlay',
+    'toolbar.unsavedTooltip',
+    'toolbar.undo',
+    'toolbar.redo',
+    'status.redone',
+    'status.nothingToRedo',
+    'status.noActiveForSendTo',
+    'closeGuard.title',
+    'closeGuard.saveAndExit',
+    'closeGuard.discardAndExit',
+    'fcsGuard.title',
+    'fcsGuard.saveAndLaunch',
+    'fcsGuard.launchWithoutSaving',
+    'detail.noModPage',
   ];
   for (const k of requiredKeys) {
     assert(typeof en[k] === 'string' && en[k].length > 0, `Missing en.json key: ${k}`);

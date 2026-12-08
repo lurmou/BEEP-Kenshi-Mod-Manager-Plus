@@ -63,6 +63,31 @@ body::after {
   cursor: not-allowed;
 }
 
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Unsaved mods.cfg indicator on Save Load Order button */
+#save-btn {
+  position: relative;
+}
+
+#save-btn.is-dirty {
+  box-shadow: 0 0 0 1px #f0b44c, 0 0 10px rgba(240, 180, 76, 0.35);
+}
+
+#save-btn.is-dirty::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #f5c542;
+  vertical-align: middle;
+}
+
 /* The conflict scan takes several seconds; show progress on the button itself,
    not only in the status bar. The button stays clickable to cancel. */
 #generate-conflicts-btn[data-scanning="1"] {
@@ -978,6 +1003,7 @@ body.kenshi-theme .btn-play:hover {
   line-height: 1.6;
   color: #6f6f7a;
   text-align: center;
+  pointer-events: none;
 }
 
 body.kenshi-theme .column-empty {

@@ -666,5 +666,19 @@
   "importDiff.groupMoved": "分类或排序变更",
   "importDiff.groupMissing": "本地未安装（将跳过）",
   "importDiff.noChanges": "导入列表与当前配置完全一致，无差异。",
-  "importDiff.appliedNewProfile": "已新建档案「{name}」并导入列表"
+  "importDiff.appliedNewProfile": "已新建档案「{name}」并导入列表",
+  "toolbar.saveAndPlay": "保存并启动",
+  "toolbar.unsavedTooltip": "加载顺序有未保存修改（尚未写入 mods.cfg）",
+  "toolbar.undo": "撤销 (Ctrl+Z)",
+  "toolbar.redo": "重做 (Ctrl+Y)",
+  "status.redone": "已重做上一步操作。",
+  "status.nothingToRedo": "没有可重做的操作。",
+  "status.noActiveForSendTo": "请先至少启用一个模组，再按位置编号调整顺序。",
+  "closeGuard.title": "当前有尚未写入 mods.cfg 的加载顺序更改。是否在退出前保存？",
+  "closeGuard.saveAndExit": "保存并退出",
+  "closeGuard.discardAndExit": "不保存直接退出",
+  "fcsGuard.title": "当前有未保存的加载顺序更改。是否在启动 FCS 前写入 mods.cfg？",
+  "fcsGuard.saveAndLaunch": "保存并启动",
+  "fcsGuard.launchWithoutSaving": "不保存直接启动",
+  "detail.noModPage": "本地模组或暂无创意工坊 / Nexus 页面链接"
 }

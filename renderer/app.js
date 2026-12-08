@@ -12,6 +12,8 @@ let modOrders = {}; // categoryId -> [filename, ...]
 let modNotes = {}; // filename -> free-text note ("load above X, below Y")
 let contextTarget = null; // category id for context menu
 let verticalLayout = false;
+let lastSavedLoadOrder = null; // last mods.cfg active mod list known on disk
+let closePromptOpen = false;
 let conflictData = null; // { modConflicts, totalConflicts, parseErrors }
 let conflictsStale = false; // load order changed since the last conflict scan
 let selectedMods = new Set(); // multi-select filenames
@@ -101,26 +103,48 @@ function showInputModal(title, defaultValue) {
   });
 }
 
-function showConfirmModal(title, danger = false) {
+function showConfirmModal(title, danger = false, opts = null) {
   return new Promise((resolve) => {
     const overlay = document.getElementById('input-modal');
     const input = document.getElementById('input-modal-input');
     const okBtn = document.getElementById('input-modal-ok');
     const cancelBtn = document.getElementById('input-modal-cancel');
+    const extraBtn = document.getElementById('input-modal-extra');
     const titleEl = document.getElementById('input-modal-title');
+
+    const prevOkText = okBtn.textContent;
+    const prevCancelText = cancelBtn.textContent;
 
     titleEl.textContent = title;
     input.classList.add('hidden');
+    if (opts?.confirmLabel) okBtn.textContent = opts.confirmLabel;
+    if (opts?.cancelLabel) cancelBtn.textContent = opts.cancelLabel;
+
+    const hasExtra = Boolean(opts?.extraLabel && extraBtn);
+    if (extraBtn) {
+      extraBtn.classList.toggle('hidden', !hasExtra);
+      extraBtn.textContent = hasExtra ? opts.extraLabel : '';
+      extraBtn.classList.toggle('btn-danger', Boolean(opts?.extraDanger));
+    }
+
     overlay.classList.remove('hidden');
     // Destructive actions get a red confirm button: "Cancel" and "Delete" must not
     // look equally inviting.
-    okBtn.classList.toggle('btn-danger', danger);
-    okBtn.focus();
+    okBtn.classList.toggle('btn-danger', Boolean(danger));
+    (danger ? cancelBtn : okBtn).focus();
 
     function cleanup() {
       overlay.classList.add('hidden');
       input.classList.remove('hidden');
       okBtn.classList.remove('btn-danger');
+      okBtn.textContent = prevOkText;
+      cancelBtn.textContent = prevCancelText;
+      if (extraBtn) {
+        extraBtn.classList.add('hidden');
+        extraBtn.classList.remove('btn-danger');
+        extraBtn.textContent = '';
+        extraBtn.removeEventListener('click', onExtra);
+      }
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
       document.removeEventListener('keydown', onKey);
@@ -128,6 +152,7 @@ function showConfirmModal(title, danger = false) {
 
     function onOk() { cleanup(); resolve(true); }
     function onCancel() { cleanup(); resolve(false); }
+    function onExtra() { cleanup(); resolve('extra'); }
     function onKey(e) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -137,6 +162,7 @@ function showConfirmModal(title, danger = false) {
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
+    if (hasExtra) extraBtn.addEventListener('click', onExtra);
     document.addEventListener('keydown', onKey);
   });
 }
@@ -292,6 +318,10 @@ async function loadMods() {
   columnsContainer.classList.add('is-loading');
   try {
     mods = await window.api.discoverMods(config);
+    lastSavedLoadOrder = mods
+      .filter((m) => !m.shadowed && m.order >= 0)
+      .sort((a, b) => a.order - b.order)
+      .map((m) => m.filename);
     applyCategoriesToMods();
     sanitizeModOrders();
     applyActiveProfileAfterLoad();
@@ -343,8 +373,7 @@ async function loadMods() {
       : null;
     selectedMods = new Set(previousMulti.filter((fn) => mods.some((m) => m.filename === fn)));
     renderColumns();
-    const activeCount = activePrimaryMods().length;
-    modCount.textContent = t('modCount', { total: uniqueModCount(), active: activeCount });
+    updateSaveStateUI();
 
     updateDepStatus();
   } catch (err) {
@@ -775,13 +804,46 @@ document.addEventListener('dragend', () => {
   dragMouseY = -1;
 });
 
-saveBtn.addEventListener('click', async () => {
+function isLoadOrderDirty() {
+  if (lastSavedLoadOrder === null || !Array.isArray(mods) || mods.length === 0) return false;
+  return !window.BeepSelection.arraysEqual(computeLoadOrder(), lastSavedLoadOrder);
+}
+
+function updateSaveStateUI() {
+  if (modCount) {
+    const activeCount = activePrimaryMods().length;
+    modCount.textContent = t('modCount', { total: uniqueModCount(), active: activeCount });
+  }
+  const dirty = isLoadOrderDirty();
+  if (saveBtn) {
+    saveBtn.classList.toggle('is-dirty', dirty);
+    saveBtn.title = dirty ? t('toolbar.unsavedTooltip') : t('toolbar.save');
+  }
+  const playLabel = document.querySelector('#play-btn [data-i18n]');
+  if (playLabel) {
+    playLabel.textContent = dirty ? t('toolbar.saveAndPlay') : t('toolbar.play');
+  }
+  if (window.api?.setUnsavedChanges) {
+    window.api.setUnsavedChanges(dirty).catch(() => {});
+  }
+}
+
+async function saveCurrentLoadOrder() {
   const ordered = computeLoadOrder();
-  setStatus(t('status.saving'));
   const result = await window.api.saveLoadOrder({
     gamePath: config.gamePath,
     activeModFilenames: ordered,
   });
+  if (result.success) {
+    lastSavedLoadOrder = [...ordered];
+    updateSaveStateUI();
+  }
+  return result;
+}
+
+saveBtn.addEventListener('click', async () => {
+  setStatus(t('status.saving'));
+  const result = await saveCurrentLoadOrder();
   if (result.success) {
     if (result.backupError) {
       setStatus(t('status.backupFailed', { error: result.backupError }), 'error');
@@ -797,12 +859,8 @@ saveBtn.addEventListener('click', async () => {
 const playBtn = document.getElementById('play-btn');
 playBtn.addEventListener('click', async () => {
   // Save first
-  const ordered = computeLoadOrder();
   setStatus(t('status.launching'));
-  const saveResult = await window.api.saveLoadOrder({
-    gamePath: config.gamePath,
-    activeModFilenames: ordered,
-  });
+  const saveResult = await saveCurrentLoadOrder();
   if (!saveResult.success) {
     setStatus(t('status.saveError', { error: saveResult.error }), 'error');
     return;
@@ -819,8 +877,22 @@ playBtn.addEventListener('click', async () => {
   }
 });
 
-// FCS button — launch Forgotten Construction Set
+// FCS button — launch Forgotten Construction Set (warn if mods.cfg has unsaved edits)
 document.getElementById('fcs-btn').addEventListener('click', async () => {
+  if (isLoadOrderDirty()) {
+    const choice = await showConfirmModal(t('fcsGuard.title'), false, {
+      confirmLabel: t('fcsGuard.saveAndLaunch'),
+      extraLabel: t('fcsGuard.launchWithoutSaving'),
+    });
+    if (choice === false) return;
+    if (choice === true) {
+      const saveResult = await saveCurrentLoadOrder();
+      if (!saveResult.success) {
+        setStatus(t('status.saveError', { error: saveResult.error }), 'error');
+        return;
+      }
+    }
+  }
   setStatus(t('status.launchingFcs'));
   const result = await window.api.launchFcs(config.gamePath);
   if (result.success) {
@@ -829,6 +901,44 @@ document.getElementById('fcs-btn').addEventListener('click', async () => {
     setStatus(t('status.fcsError', { error: result.error }), 'error');
   }
 });
+
+// Unsaved mods.cfg close guard (native Tauri window close + standard beforeunload fallback)
+window.addEventListener('beforeunload', (e) => {
+  if (isLoadOrderDirty()) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+if (window.api?.onCloseRequested) {
+  window.api.onCloseRequested(async () => {
+    if (closePromptOpen) return;
+    if (!isLoadOrderDirty()) {
+      window.api.confirmClose?.();
+      return;
+    }
+    closePromptOpen = true;
+    try {
+      const choice = await showConfirmModal(t('closeGuard.title'), false, {
+        confirmLabel: t('closeGuard.saveAndExit'),
+        extraLabel: t('closeGuard.discardAndExit'),
+        extraDanger: true,
+      });
+      if (choice === true) {
+        const res = await saveCurrentLoadOrder();
+        if (!res.success) {
+          setStatus(t('status.saveError', { error: res.error }), 'error');
+          return;
+        }
+        window.api.confirmClose?.();
+      } else if (choice === 'extra') {
+        window.api.confirmClose?.();
+      }
+    } finally {
+      closePromptOpen = false;
+    }
+  });
+}
 
 // Mods Folder button — open game Mods directory
 document.getElementById('mods-folder-btn').addEventListener('click', async () => {
@@ -1152,6 +1262,7 @@ function computeImportedListDiff(parsed) {
   const removedActive = [];
   const moved = [];
   const missingLocal = [];
+  const importedNames = new Set(parsed.flat.map((item) => item.filename));
 
   parsed.flat.forEach((item, newIdx) => {
     const local = localByName.get(item.filename);
@@ -1159,7 +1270,7 @@ function computeImportedListDiff(parsed) {
       missingLocal.push(item.filename);
       return;
     }
-    if (item.active === true && !local.active) {
+    if ((item.active === true || !parsed.isBeepFormat) && !local.active) {
       addedActive.push(item.filename);
     } else if (item.active === false && local.active) {
       removedActive.push(item.filename);
@@ -1177,20 +1288,48 @@ function computeImportedListDiff(parsed) {
     }
   });
 
+  if (parsed.isBeepFormat) {
+    for (const fn of window.BeepSelection.computeImportedDiffActiveRemovals(mods, importedNames, true)) {
+      if (!removedActive.includes(fn)) removedActive.push(fn);
+    }
+  }
+
   return { addedActive, removedActive, moved, missingLocal };
 }
 
-function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
+async function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
   if (asNewProfile) {
+    // Persist the current active profile before switching to a clean slate.
+    await persistConfig();
     const profileName = (defaultProfileName || 'Imported List').slice(0, 48).trim();
     const id = `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    config.profiles[id] = profileSnapshot(profileName, { id });
+
+    for (const mod of mods) {
+      mod.active = false;
+      mod.category = UNCATEGORIZED;
+    }
+    modCategories = {};
+    modOrders = {};
+    modNotes = {};
+    categories = parsed.isBeepFormat
+      ? []
+      : DEFAULT_CATEGORIES.map((def, i) => ({
+          id: generateId(),
+          name: def.name,
+          color: def.color,
+          order: i,
+        }));
+
+    config.profiles[id] = profileSnapshot(profileName, { id, activeMods: [] });
     config.activeProfileId = id;
-    loadProfileIntoWorking(config.profiles[id]);
     undoStack.length = 0;
+    redoStack.length = 0;
   } else {
     pushUndo();
   }
+
+  conflictData = null;
+  conflictsStale = false;
 
   if (parsed.isBeepFormat) {
     for (const [catName, catMods] of Object.entries(parsed.catMap)) {
@@ -1224,9 +1363,11 @@ function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
         modOrders[catId].push(mod.filename);
       }
     }
+    sanitizeModOrders();
     syncModCategories();
-    persistConfig();
+    await persistConfig();
     updateProfileLabel();
+    updateUndoRedoButtons();
     renderColumns();
     setStatus(
       asNewProfile
@@ -1242,6 +1383,7 @@ function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
         for (const m of mods) {
           if (m.filename === fn) m.category = UNCATEGORIZED;
         }
+        if (asNewProfile) setModActive(fn, true);
         delete modCategories[mod.filename];
         newOrder.push(fn);
       }
@@ -1252,9 +1394,11 @@ function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
       }
     }
     modOrders[UNCATEGORIZED] = newOrder;
+    sanitizeModOrders();
     syncModCategories();
-    persistConfig();
+    await persistConfig();
     updateProfileLabel();
+    updateUndoRedoButtons();
     renderColumns();
     setStatus(
       asNewProfile
@@ -2487,24 +2631,6 @@ function randomColor() {
   return colors[Math.floor(Math.random() * colors.length)];
 }
 
-function reorderCategory(srcId, targetId) {
-  const src = categories.find((c) => c.id === srcId);
-  const target = categories.find((c) => c.id === targetId);
-  if (!src || !target) return;
-
-  // Remove src from array and insert at target's position
-  categories = categories.filter((c) => c.id !== srcId);
-  const targetIdx = categories.findIndex((c) => c.id === targetId);
-  categories.splice(targetIdx, 0, src);
-
-  // Reassign order values
-  categories.forEach((c, i) => c.order = i);
-
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-}
-
 // ===== Persist =====
 
 async function persistConfig() {
@@ -2525,15 +2651,18 @@ async function persistConfig() {
   await window.api.saveConfig(config);
 }
 
-// ===== Undo =====
+// ===== Undo & Redo =====
 // Snapshot-based: every mutation below records the previous categories,
-// assignments, orders, notes and per-mod state; Ctrl+Z restores the last one.
+// assignments, orders, notes and per-mod state; Ctrl+Z undoes, Ctrl+Y / Ctrl+Shift+Z redoes.
 
 const undoStack = [];
+const redoStack = [];
 const UNDO_LIMIT = 20;
+const undoBtn = document.getElementById('undo-btn');
+const redoBtn = document.getElementById('redo-btn');
 
-function pushUndo() {
-  undoStack.push({
+function captureUndoSnapshot() {
+  return {
     categories: categories.map((c) => ({ ...c })),
     modCategories: { ...modCategories },
     modOrders: Object.fromEntries(
@@ -2543,16 +2672,10 @@ function pushUndo() {
     modState: Object.fromEntries(
       mods.map((m) => [m.filename, { category: m.category, active: m.active }]),
     ),
-  });
-  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  };
 }
 
-async function undoLast() {
-  const snapshot = undoStack.pop();
-  if (!snapshot) {
-    setStatus(t('status.nothingToUndo'));
-    return;
-  }
+function restoreUndoSnapshot(snapshot) {
   categories = snapshot.categories;
   modCategories = snapshot.modCategories;
   modOrders = snapshot.modOrders;
@@ -2564,29 +2687,103 @@ async function undoLast() {
       mod.active = state.active;
     }
   }
+}
+
+function updateUndoRedoButtons() {
+  if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+  if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+}
+
+function markConflictsStale() {
+  if (!conflictData || conflictsStale) return;
+  conflictsStale = true;
+  requestAnimationFrame(() => {
+    if (conflictsStale && tabConflicts?.classList.contains('active')) {
+      renderConflictsTab();
+    }
+  });
+}
+
+function pushUndo() {
+  undoStack.push(captureUndoSnapshot());
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  redoStack.length = 0;
+  updateUndoRedoButtons();
+}
+
+async function undoLast() {
+  const snapshot = undoStack.pop();
+  if (!snapshot) {
+    setStatus(t('status.nothingToUndo'));
+    updateUndoRedoButtons();
+    return;
+  }
+  redoStack.push(captureUndoSnapshot());
+  if (redoStack.length > UNDO_LIMIT) redoStack.shift();
+  restoreUndoSnapshot(snapshot);
+  markConflictsStale();
   persistConfig();
   renderColumns();
+  updateUndoRedoButtons();
   setStatus(t('status.undone'), 'success');
 }
 
+async function redoLast() {
+  const snapshot = redoStack.pop();
+  if (!snapshot) {
+    setStatus(t('status.nothingToRedo'));
+    updateUndoRedoButtons();
+    return;
+  }
+  undoStack.push(captureUndoSnapshot());
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  restoreUndoSnapshot(snapshot);
+  markConflictsStale();
+  persistConfig();
+  renderColumns();
+  updateUndoRedoButtons();
+  setStatus(t('status.redone'), 'success');
+}
+
+undoBtn?.addEventListener('click', () => undoLast());
+redoBtn?.addEventListener('click', () => redoLast());
+
 document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-  if (e.key.toLowerCase() !== 'z') return;
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const key = e.key.toLowerCase();
+  const isUndo = key === 'z' && !e.shiftKey;
+  const isRedo = (key === 'y' && !e.shiftKey) || (key === 'z' && e.shiftKey);
+  if (!isUndo && !isRedo) return;
   const target = e.target;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) {
     return;
   }
   e.preventDefault();
-  undoLast();
+  if (isUndo) undoLast();
+  else redoLast();
 });
+
+function getAllModsVisualOrder() {
+  const sorted = [...categories].sort((a, b) => a.order - b.order);
+  sorted.push({ id: UNCATEGORIZED });
+  const ordered = [];
+  for (const cat of sorted) {
+    for (const m of getModsForCategory(cat.id)) {
+      ordered.push(m.filename);
+    }
+  }
+  return ordered;
+}
 
 function getVisibleModsInCategory(catId) {
   let list = getModsForCategory(catId);
   if (activeOnlyFilter) {
     list = list.filter((m) => m.active);
   }
-  const query = (globalSearchInput?.value || '').trim().toLowerCase();
-  if (query && !(uncategorizedPinned && catId === UNCATEGORIZED)) {
+  const query = (uncategorizedPinned && catId === UNCATEGORIZED)
+    ? (document.querySelector('#pinned-uncat-panel .pinned-search-input')?.value || '').trim().toLowerCase()
+    : (globalSearchInput?.value || '').trim().toLowerCase();
+  if (query) {
     list = list.filter((m) => (m.displayName || m.filename || '').toLowerCase().includes(query));
   }
   return list;
@@ -2782,6 +2979,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 function syncModCategories() {
+  markConflictsStale();
   // Rebuild modCategories and modOrders from current mod state
   modCategories = {};
   for (const mod of mods) {
@@ -2908,6 +3106,8 @@ function renderColumns(opts = {}) {
   updateActiveOnlyBtn();
   updateUncatWarningBar();
   updateMultiSelectBar();
+  updateSaveStateUI();
+  updateUndoRedoButtons();
   if (globalSearchInput?.value) applyGlobalSearchFilter();
 }
 
@@ -3139,15 +3339,15 @@ function createColumn(catId, name, color, globalOrder) {
   modsList.addEventListener('dragover', (e) => {
     if (draggingCatId) return; // reordering a column header, not moving mods
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move'; 'move';
-    // Only highlight column if not over a card
-    if (e.target === modsList) {
+    e.dataTransfer.dropEffect = 'move';
+    // Highlight column when over list whitespace or empty-state hint
+    if (e.target === modsList || e.target.classList.contains('column-empty')) {
       col.classList.add('drag-over-column');
     }
   });
 
   modsList.addEventListener('dragleave', (e) => {
-    if (e.target === modsList) {
+    if (e.target === modsList || e.target.classList.contains('column-empty')) {
       col.classList.remove('drag-over-column');
     }
   });
@@ -3160,8 +3360,8 @@ function createColumn(catId, name, color, globalOrder) {
     if (!data) return;
     const filenames = data.split('\n').filter(Boolean);
 
-    // If dropping on empty area of column, append to end
-    if (e.target === modsList || e.target === col) {
+    // If dropping on empty area of column (including .column-empty hint), append to end
+    if (e.target === modsList || e.target === col || e.target.classList.contains('column-empty')) {
       const isBulk = filenames.length > 1;
       if (isBulk) pushUndo();
       for (const fn of filenames) {
@@ -3426,21 +3626,18 @@ function createModCard(mod, catColor, globalOrder) {
     e.dataTransfer.effectAllowed = 'move';
 
     const isMulti = selectedMods.has(mod.filename) && selectedMods.size > 1;
-    if (isMulti) {
-      e.dataTransfer.setData('text/plain', [...selectedMods].join('\n'));
-    } else {
-      e.dataTransfer.setData('text/plain', mod.filename);
-    }
+    const orderedSelection = isMulti
+      ? window.BeepSelection.orderFilenamesByGlobalOrder([...selectedMods], getAllModsVisualOrder())
+      : [mod.filename];
+    e.dataTransfer.setData('text/plain', orderedSelection.join('\n'));
 
     // Always build our own drag image. Falling back to the browser default made the
     // ghost an image of the whole scrolling column: the card sits inside .column-mods
     // (overflow-y: auto), and Chromium snapshots that scroll container, not the card.
-    const names = isMulti
-      ? [...selectedMods].slice(0, 5).map((fn) => {
-        const m = mods.find((x) => x.filename === fn);
-        return m ? m.displayName : fn;
-      })
-      : [mod.displayName];
+    const names = orderedSelection.slice(0, 5).map((fn) => {
+      const m = mods.find((x) => x.filename === fn);
+      return m ? m.displayName : fn;
+    });
 
     const ghost = document.createElement('div');
     ghost.className = 'drag-ghost';
@@ -3507,23 +3704,29 @@ function createModCard(mod, catColor, globalOrder) {
     const filenames = data.split('\n').filter(Boolean);
     if (filenames.length === 0 || (filenames.length === 1 && filenames[0] === mod.filename)) return;
 
-    // Insert before this card (if dropped above) or after (if dropped below)
-    const beforeFilename = droppedAbove ? mod.filename : null;
-    const afterFilename = droppedAbove ? null : mod.filename;
+    // Compute insertion anchor once BEFORE moving any dragged mod so multi-drag
+    // dropped below a target card preserves the dragged items' relative order.
+    const movingSet = new Set(filenames);
+    let insertBefore = null;
+    if (droppedAbove) {
+      insertBefore = mod.filename;
+    } else {
+      const catMods = getModsForCategory(mod.category);
+      const targetIdx = catMods.findIndex((m) => m.filename === mod.filename);
+      for (let i = targetIdx + 1; i < catMods.length; i += 1) {
+        if (!movingSet.has(catMods[i].filename)) {
+          insertBefore = catMods[i].filename;
+          break;
+        }
+      }
+    }
 
     const isBulk = filenames.length > 1;
     if (isBulk) pushUndo();
     for (const fn of filenames) {
       const draggedMod = mods.find((m) => m.filename === fn);
       if (draggedMod && draggedMod.filename !== mod.filename) {
-        if (droppedAbove) {
-          moveMod(draggedMod, mod.category, mod.filename, isBulk);
-        } else {
-          const catMods = getModsForCategory(mod.category);
-          const idx = catMods.findIndex((m) => m.filename === mod.filename);
-          const nextMod = idx >= 0 && idx < catMods.length - 1 ? catMods[idx + 1].filename : null;
-          moveMod(draggedMod, mod.category, nextMod, isBulk);
-        }
+        moveMod(draggedMod, mod.category, insertBefore, isBulk);
       }
     }
     if (isBulk) { syncModCategories(); persistConfig(); renderColumns(); }
@@ -3708,6 +3911,7 @@ function repairLoadOrder() {
   const orderIndex = new Map(order.map((filename, index) => [filename, index]));
   let changed = false;
   let cycles = 0;
+  const pendingOrders = {};
 
   for (const [catId, list] of Object.entries(modOrders)) {
     const active = list.filter((filename) => {
@@ -3767,13 +3971,15 @@ function repairLoadOrder() {
       return mod && isActiveSlot(mod) ? finalActive[cursor++] : filename;
     });
     if (rebuilt.some((filename, index) => filename !== list[index])) {
-      modOrders[catId] = rebuilt;
+      pendingOrders[catId] = rebuilt;
       changed = true;
     }
   }
 
   if (changed) {
     pushUndo();
+    Object.assign(modOrders, pendingOrders);
+    markConflictsStale();
     persistConfig();
     renderColumns();
   }
@@ -4249,7 +4455,7 @@ function ensureTranslateListener() {
       renderTranslatePanels();
     } else if (payload.state === 'failed') {
       translateBusy = false;
-      if (payload.outputPath) {
+      if (payload.patchPath || payload.outputPath) {
         await autoEnqueueTranslationPatch(patchName);
       }
       await refreshTranslatePreviewAfterJob();
@@ -4257,7 +4463,7 @@ function ensureTranslateListener() {
       renderTranslatePanels();
     } else if (payload.state === 'cancelled') {
       translateBusy = false;
-      if (payload.phase === 'cancelled_saved' || payload.outputPath) {
+      if (payload.phase === 'cancelled_saved' || payload.patchPath || payload.outputPath) {
         await autoEnqueueTranslationPatch(patchName);
       }
       await refreshTranslatePreviewAfterJob();
@@ -5394,9 +5600,19 @@ function closeHealthModal() {
 
 healthBtn.addEventListener('click', openHealthModal);
 document.getElementById('health-close-btn').addEventListener('click', closeHealthModal);
-document.getElementById('health-refresh-btn').addEventListener('click', () => {
-  updateHealthBadge();
-  renderHealthModal();
+document.getElementById('health-refresh-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('health-refresh-btn');
+  btn.disabled = true;
+  try {
+    await loadMods();
+    if (typeof refreshTranslateProviders === 'function') {
+      await refreshTranslateProviders();
+    }
+    updateHealthBadge();
+    renderHealthModal();
+  } finally {
+    btn.disabled = false;
+  }
 });
 healthModal.addEventListener('click', (e) => {
   if (e.target === healthModal) closeHealthModal();
@@ -5600,11 +5816,14 @@ function renderRestoreList(backups) {
       if (!confirmed) return;
       button.disabled = true;
       try {
+        pushUndo();
         const result = await window.api.restoreLoadOrderBackup({
           gamePath: config.gamePath,
           name: backup.name,
         });
         if (!result.success) {
+          undoStack.pop();
+          updateUndoRedoButtons();
           setStatus(t('status.restoreError', { error: result.error || '' }), 'error');
           button.disabled = false;
           return;
@@ -5613,7 +5832,32 @@ function renderRestoreList(backups) {
         const activeProfile = currentProfile();
         if (activeProfile) activeProfile.activeMods = null;
         await loadMods();
+        // Reorder each category so active mods reflect the restored mods.cfg order.
+        const allCatIds = new Set([...categories.map((c) => c.id), UNCATEGORIZED]);
+        for (const catId of allCatIds) {
+          const catMods = mods.filter((m) => (m.category || UNCATEGORIZED) === catId && !m.shadowed);
+          const existingList = modOrders[catId] || [];
+          const existingIdx = new Map(existingList.map((fn, idx) => [fn, idx]));
+          const activeModsSorted = catMods
+            .filter((m) => m.order >= 0)
+            .sort((a, b) => a.order - b.order)
+            .map((m) => m.filename);
+          const activeSet = new Set(activeModsSorted);
+          const inactiveSorted = catMods
+            .filter((m) => !activeSet.has(m.filename))
+            .sort((a, b) => {
+              const ai = existingIdx.has(a.filename) ? existingIdx.get(a.filename) : Number.MAX_SAFE_INTEGER;
+              const bi = existingIdx.has(b.filename) ? existingIdx.get(b.filename) : Number.MAX_SAFE_INTEGER;
+              if (ai !== bi) return ai - bi;
+              return (a.displayName || a.filename).localeCompare(b.displayName || b.filename);
+            })
+            .map((m) => m.filename);
+          modOrders[catId] = [...activeModsSorted, ...inactiveSorted];
+        }
+        sanitizeModOrders();
+        syncModCategories();
         await persistConfig();
+        renderColumns();
         setStatus(t('status.loadOrderRestored'), 'success');
       } catch (err) {
         setStatus(t('status.restoreError', { error: err.message }), 'error');
@@ -6689,42 +6933,30 @@ sendToEl.addEventListener('keydown', (e) => {
   e.preventDefault();
   const input = e.target;
   const pos = parseInt(input.value, 10);
-  if (!modContextTarget || isNaN(pos)) return;
+  if (!modContextTarget || Number.isNaN(pos)) return;
 
   const mod = modContextTarget;
 
-  // Build global ordered list of active mods (same order as renderColumns)
+  // Build global ordered list of active primary mods (same order as renderColumns)
   const sorted = [...categories].sort((a, b) => a.order - b.order);
   const allCats = [...sorted, { id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' }];
   const globalList = []; // { filename, category }
   for (const cat of allCats) {
     for (const m of getModsForCategory(cat.id)) {
-      if (m.active) globalList.push({ filename: m.filename, category: cat.id });
+      if (isActiveSlot(m)) globalList.push({ filename: m.filename, category: cat.id });
     }
   }
 
-  const maxPos = globalList.length;
-  const targetIdx = Math.max(1, Math.min(pos, maxPos)) - 1; // 0-indexed
-
-  // Find what category the target position belongs to
-  const targetEntry = globalList[targetIdx];
-  const targetCatId = targetEntry.category;
-
-  // Insert after the mod at targetIdx (so the moved mod lands at that number).
-  // moveMod inserts *before* a filename, so we pass the next mod in the same category.
-  const globalListWithoutMod = globalList.filter(e => e.filename !== mod.filename);
-  const adjustedIdx = globalListWithoutMod.findIndex(e => e.filename === targetEntry.filename);
-  // Find the next mod in the same category after the target position
-  let afterFilename = null;
-  for (let i = adjustedIdx + 1; i < globalListWithoutMod.length; i++) {
-    if (globalListWithoutMod[i].category === targetCatId) {
-      afterFilename = globalListWithoutMod[i].filename;
-      break;
-    }
+  const placement = window.BeepSelection.computeSendToInsertion(globalList, mod.filename, pos);
+  if (placement.empty) {
+    setStatus(t('status.noActiveForSendTo'), 'info');
+    hideContextMenu();
+    return;
   }
+  if (!placement.ok) return;
 
-  // Move the mod — afterFilename=null means append to end of category
-  moveMod(mod, targetCatId, afterFilename);
+  pushUndo();
+  moveMod(mod, placement.targetCategory, placement.insertBeforeFilename, true);
   syncModCategories();
   persistConfig();
   renderColumns();
@@ -6805,11 +7037,12 @@ function showModContextMenu(x, y, mod) {
   // Send to # — show global load order position range
   const sendToInput = document.getElementById('mod-context-send-to');
   const sendToRange = document.getElementById('mod-context-send-range');
-  const totalActive = mods.filter(m => m.active).length;
+  const totalActive = activePrimaryMods().length;
   sendToInput.value = '';
-  sendToInput.max = totalActive;
-  sendToInput.placeholder = '1';
-  sendToRange.textContent = `(1–${totalActive})`;
+  sendToInput.disabled = totalActive === 0;
+  sendToInput.max = Math.max(1, totalActive);
+  sendToInput.placeholder = totalActive > 0 ? '1' : '0';
+  sendToRange.textContent = totalActive > 0 ? `(1–${totalActive})` : '(0)';
 
   // Build category list
   modContextCategories.innerHTML = '';
@@ -6876,7 +7109,8 @@ contextMenu.addEventListener('click', async (e) => {
   if (action === 'rename') {
     hideContextMenu();
     const newName = await showInputModal(t('category.namePrompt'), cat.name);
-    if (newName && newName.trim()) {
+    if (newName && newName.trim() && newName.trim() !== cat.name) {
+      pushUndo();
       cat.name = newName.trim();
       syncModCategories();
       persistConfig();
@@ -7052,6 +7286,7 @@ resetCategoriesBtn.addEventListener('click', async () => {
   const confirmed = await showConfirmModal(t('confirm.resetCategories'), true);
   if (!confirmed) return;
 
+  pushUndo();
   // Move all mods to uncategorized
   for (const mod of mods) {
     mod.category = UNCATEGORIZED;
@@ -7084,28 +7319,47 @@ const tabPacks = document.getElementById('tab-packs');
 const tabWorkshop = document.getElementById('tab-workshop');
 const detailView = document.getElementById('detail-view');
 const modpageView = document.getElementById('modpage-view');
+const modpageEmpty = document.getElementById('modpage-empty');
 const tutorialView = document.getElementById('tutorial-view');
 const conflictsView = document.getElementById('conflicts-view');
 const guideView = document.getElementById('guide-view');
 const packsView = document.getElementById('packs-view');
 const workshopView = document.getElementById('workshop-view');
 
+function syncModpageState() {
+  const modpageActive = tabModpage.classList.contains('active');
+  if (selectedMod && selectedMod.url) {
+    if (modpageActive) modpageView.src = selectedMod.url;
+    modpageView.classList.toggle('hidden', !modpageActive);
+    modpageEmpty?.classList.add('hidden');
+  } else {
+    modpageView.src = 'about:blank';
+    modpageView.classList.add('hidden');
+    if (modpageEmpty) {
+      modpageEmpty.textContent = t('detail.noModPage');
+      modpageEmpty.classList.toggle('hidden', !modpageActive);
+    }
+  }
+}
+
 function switchTab(activeTab) {
   const tabs = [tabDetails, tabModpage, tabTutorial, tabConflicts, tabGuide, tabPacks, tabWorkshop];
   const views = [detailView, modpageView, tutorialView, conflictsView, guideView, packsView, workshopView];
-  tabs.forEach((t, i) => {
-    t.classList.toggle('active', t === activeTab);
-    views[i].classList.toggle('hidden', t !== activeTab);
+  tabs.forEach((tabEl, i) => {
+    tabEl.classList.toggle('active', tabEl === activeTab);
+    views[i].classList.toggle('hidden', tabEl !== activeTab);
   });
+  if (activeTab === tabModpage) {
+    syncModpageState();
+  } else {
+    modpageEmpty?.classList.add('hidden');
+  }
 }
 
 tabDetails.addEventListener('click', () => switchTab(tabDetails));
 tabTutorial.addEventListener('click', () => switchTab(tabTutorial));
 tabGuide.addEventListener('click', () => switchTab(tabGuide));
 tabModpage.addEventListener('click', () => {
-  if (selectedMod && selectedMod.url) {
-    modpageView.src = selectedMod.url;
-  }
   switchTab(tabModpage);
 });
 tabConflicts.addEventListener('click', () => {
@@ -7141,6 +7395,7 @@ savePackBtn.addEventListener('click', async () => {
     categories: JSON.parse(JSON.stringify(categories)),
     modCategories: { ...modCategories },
     modOrders: JSON.parse(JSON.stringify(modOrders)),
+    modNotes: { ...modNotes },
     activeMods: activePrimaryMods().map((m) => m.filename),
   };
 
@@ -7183,7 +7438,7 @@ async function refreshPacksList() {
     loadBtn.className = 'btn btn-primary';
     loadBtn.textContent = t('packs.load');
     loadBtn.addEventListener('click', async () => {
-      const confirmed = await showConfirmModal(t('confirm.loadPack', { name: pack.name }));
+      const confirmed = await showConfirmModal(t('confirm.loadPack', { name: pack.name }), true);
       if (!confirmed) return;
       applyPack(pack);
     });
@@ -7207,10 +7462,13 @@ async function refreshPacksList() {
 
 async function applyPack(pack) {
   pushUndo();
-  // Restore categories
-  categories = pack.categories || [];
-  modCategories = pack.modCategories || {};
-  modOrders = pack.modOrders || {};
+  // Restore categories, orders, and notes
+  categories = cloneJson(pack.categories || []);
+  modCategories = { ...(pack.modCategories || {}) };
+  modOrders = cloneJson(pack.modOrders || {});
+  if (pack.modNotes && typeof pack.modNotes === 'object') {
+    modNotes = { ...pack.modNotes };
+  }
 
   // Restore active/inactive state
   const activeSet = new Set(pack.activeMods || []);
@@ -7218,13 +7476,14 @@ async function applyPack(pack) {
     mod.active = activeSet.has(mod.filename);
   }
 
+  conflictData = null;
+  conflictsStale = false;
   applyCategoriesToMods();
+  sanitizeModOrders();
   syncModCategories();
   await persistConfig();
   renderColumns();
 
-  const activeCount = activePrimaryMods().length;
-  modCount.textContent = `${uniqueModCount()} mods, ${activeCount} active`;
   setStatus(t('status.packLoaded', { name: pack.name }), 'success');
 }
 
@@ -8263,6 +8522,7 @@ function updateDetailPanel() {
     placeholder.classList.remove('hidden');
     detailContent.classList.add('hidden');
     if (detailNoteInput) detailNoteInput.value = '';
+    syncModpageState();
     return;
   }
 
@@ -8293,10 +8553,8 @@ function updateDetailPanel() {
     detailImage.src = '';
   }
 
-  // Update mod page webview if that tab is active
-  if (tabModpage.classList.contains('active') && selectedMod.url) {
-    modpageView.src = selectedMod.url;
-  }
+  // Update mod page webview (or show local-mod placeholder)
+  syncModpageState();
 
   document.getElementById('detail-name').textContent = selectedMod.displayName;
   document.getElementById('detail-author').textContent = selectedMod.author || t('detail.unknown');
@@ -8777,6 +9035,7 @@ function renderConflictsTab() {
           disable.textContent = t('conflicts.disableMod');
           disable.addEventListener('click', (e) => {
             e.stopPropagation();
+            pushUndo();
             setModActive(row.file, false);
             conflictsStale = true;
             syncModCategories();
@@ -8883,6 +9142,7 @@ function renderConflictsTab() {
     disable.className = 'btn btn-small';
     disable.textContent = t('conflicts.disableMod');
     disable.addEventListener('click', () => {
+      pushUndo();
       setModActive(selectedMod.filename, false);
       conflictsStale = true;
       syncModCategories();
