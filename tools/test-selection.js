@@ -465,6 +465,22 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     assert(appJs.includes(id), `Missing reference to #${id} in renderer/app.js`);
   }
   assert(!html.includes('id="category-jump-select"'), 'Removed category-jump-select should not exist');
+  assert(!html.includes('id="first-run-hint"'), 'Duplicate first-run-hint banner should be removed');
+  assert(!html.includes('id="ai-guide-modal"'), 'Dead ai-guide-modal should be removed');
+  assert(
+    html.includes('id="more-menu"') && html.indexOf('id="reset-categories-btn"') > html.indexOf('id="more-menu"'),
+    '#reset-categories-btn must live inside #more-menu overflow menu',
+  );
+  assert(
+    html.includes('id="set-language"') && html.includes('id="set-proxy-status"'),
+    '#app-settings-modal must include #set-language and #set-proxy-status',
+  );
+  assert(
+    html.includes('<button id="save-btn" class="btn"'),
+    '#save-btn must start as secondary .btn and gain .btn-primary only when dirty',
+  );
+  const i18nJs = fs.readFileSync(path.join(root, 'renderer', 'i18n.js'), 'utf8');
+  assert(i18nJs.includes('document.documentElement.lang = currentLocale'), 'i18n.js must keep <html lang> synced');
   const styleCss = fs.readFileSync(path.join(root, 'renderer', 'style.css'), 'utf8');
   assert(styleCss.includes('color-scheme: dark'), 'Dark color-scheme rule required for Windows selects');
 
@@ -564,6 +580,11 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'setup.useParentFolder',
     'status.located',
     'status.locatedInCol',
+    'settings.language',
+    'confirm.unlinkAll',
+    'confirm.resetSettings',
+    'status.settingsReset',
+    'category.emptyName',
   ];
   for (const k of requiredKeys) {
     assert(typeof en[k] === 'string' && en[k].length > 0, `Missing en.json key: ${k}`);

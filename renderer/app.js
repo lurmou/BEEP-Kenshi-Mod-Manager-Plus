@@ -65,6 +65,24 @@ function findDepMod(dep) {
   return matches.find(isActiveSlot) || matches.find((m) => !m.shadowed) || matches[0];
 }
 
+// ===== Shared Async Re-entry Guard =====
+
+async function withBusyButton(btn, fn) {
+  if (btn && btn.dataset.busyLock === '1') return;
+  if (btn) {
+    btn.dataset.busyLock = '1';
+    btn.disabled = true;
+  }
+  try {
+    return await fn();
+  } finally {
+    if (btn) {
+      delete btn.dataset.busyLock;
+      btn.disabled = false;
+    }
+  }
+}
+
 // ===== Modal Prompt (replaces window.prompt) =====
 
 function showInputModal(title, defaultValue) {
@@ -74,6 +92,7 @@ function showInputModal(title, defaultValue) {
     const okBtn = document.getElementById('input-modal-ok');
     const cancelBtn = document.getElementById('input-modal-cancel');
     const titleEl = document.getElementById('input-modal-title');
+    const prevFocus = document.activeElement;
 
     titleEl.textContent = title;
     input.value = defaultValue || '';
@@ -85,7 +104,12 @@ function showInputModal(title, defaultValue) {
       overlay.classList.add('hidden');
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
-      input.removeEventListener('keydown', onKey);
+      input.removeEventListener('keydown', onInputKey);
+      overlay.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onDocKey);
+      if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
+        prevFocus.focus();
+      }
     }
 
     function onOk() {
@@ -98,14 +122,26 @@ function showInputModal(title, defaultValue) {
       resolve(null);
     }
 
-    function onKey(e) {
+    function onBackdrop(e) {
+      if (e.target === overlay) onCancel();
+    }
+
+    function onInputKey(e) {
       if (e.key === 'Enter') onOk();
-      if (e.key === 'Escape') onCancel();
+    }
+
+    function onDocKey(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
     }
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
-    input.addEventListener('keydown', onKey);
+    input.addEventListener('keydown', onInputKey);
+    overlay.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onDocKey);
   });
 }
 
@@ -117,6 +153,7 @@ function showConfirmModal(title, danger = false, opts = null) {
     const cancelBtn = document.getElementById('input-modal-cancel');
     const extraBtn = document.getElementById('input-modal-extra');
     const titleEl = document.getElementById('input-modal-title');
+    const prevFocus = document.activeElement;
 
     const prevOkText = okBtn.textContent;
     const prevCancelText = cancelBtn.textContent;
@@ -154,6 +191,9 @@ function showConfirmModal(title, danger = false, opts = null) {
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
       document.removeEventListener('keydown', onKey);
+      if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
+        prevFocus.focus();
+      }
     }
 
     function onOk() { cleanup(); resolve(true); }
@@ -297,34 +337,11 @@ continueBtn.addEventListener('click', async () => {
 
 // ===== Main Screen =====
 
-// --- First-run hint ------------------------------------------------------
-// The main screen opens onto 20+ toolbar buttons and a grid of empty columns.
-// Without one sentence saying "drag mods into the columns, then Save", the first
-// thing a new user does is guess. Shown once, remembered in config.
-
-const firstRunHint = document.getElementById('first-run-hint');
-const firstRunHintClose = document.getElementById('first-run-hint-close');
-
-function maybeShowFirstRunHint() {
-  if (!firstRunHint) return;
-  if (config && config.hintDismissed) return;
-  firstRunHint.classList.remove('hidden');
-}
-
-if (firstRunHintClose) {
-  firstRunHintClose.addEventListener('click', () => {
-    firstRunHint.classList.add('hidden');
-    config.hintDismissed = true;
-    persistConfig();
-  });
-}
-
 async function showMainScreen() {
   setupScreen.classList.add('hidden');
   mainScreen.classList.remove('hidden');
   await loadMods();
   await finishPendingDuplicateSwitch();
-  maybeShowFirstRunHint();
 }
 
 // A duplicate switch that needed elevation is completed on the next start,
@@ -514,7 +531,7 @@ function setModActive(filename, active) {
   }
 }
 
-refreshBtn.addEventListener('click', loadMods);
+refreshBtn.addEventListener('click', () => withBusyButton(refreshBtn, loadMods));
 
 // Global search & multi-facet filter across categories (with pinned fallback)
 const globalSearchInput = document.getElementById('global-search-input');
@@ -585,6 +602,7 @@ collapseAllBtn?.addEventListener('click', () => {
 
 function closeBoardFilterPopover() {
   boardFilterPopover?.classList.add('hidden');
+  boardFilterBtn?.setAttribute('aria-expanded', 'false');
 }
 
 function updateBoardFilterUI() {
@@ -670,6 +688,10 @@ function renderBoardFilterPopover() {
     item.addEventListener('click', (e) => {
       e.stopPropagation();
       boardFilter = opt.id;
+      if (opt.id === 'inactive' && activeOnlyFilter) {
+        activeOnlyFilter = false;
+        updateActiveOnlyBtn();
+      }
       updateBoardFilterUI();
       renderBoardFilterPopover();
       renderColumns();
@@ -678,7 +700,7 @@ function renderBoardFilterPopover() {
   }
   boardFilterPopover.appendChild(facetList);
 
-  if (searchScope !== 'all' || boardFilter !== 'all') {
+  if (searchScope !== 'all' || boardFilter !== 'all' || activeOnlyFilter) {
     const footer = document.createElement('div');
     footer.className = 'filter-popover-footer';
     const resetBtn = document.createElement('button');
@@ -689,6 +711,10 @@ function renderBoardFilterPopover() {
       e.stopPropagation();
       searchScope = 'all';
       boardFilter = 'all';
+      if (activeOnlyFilter) {
+        activeOnlyFilter = false;
+        updateActiveOnlyBtn();
+      }
       updateBoardFilterUI();
       renderBoardFilterPopover();
       renderColumns();
@@ -707,6 +733,7 @@ boardFilterBtn?.addEventListener('click', (e) => {
   if (opening) {
     renderBoardFilterPopover();
     boardFilterPopover.classList.remove('hidden');
+    boardFilterBtn.setAttribute('aria-expanded', 'true');
   } else {
     closeBoardFilterPopover();
   }
@@ -715,13 +742,6 @@ boardFilterBtn?.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
   if (!boardFilterPopover || boardFilterPopover.classList.contains('hidden')) return;
   if (boardFilterWrap && !boardFilterWrap.contains(e.target)) {
-    closeBoardFilterPopover();
-  }
-});
-
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && boardFilterPopover && !boardFilterPopover.classList.contains('hidden')) {
-    e.preventDefault();
     closeBoardFilterPopover();
   }
 });
@@ -844,8 +864,12 @@ const tutorialModal = document.getElementById('tutorial-modal');
 const tutorialOkBtn = document.getElementById('tutorial-ok-btn');
 const tutorialDismissCb = document.getElementById('tutorial-dismiss-cb');
 
+function closeTutorialModal() {
+  tutorialModal?.classList.add('hidden');
+}
+
 tutorialOkBtn.addEventListener('click', () => {
-  tutorialModal.classList.add('hidden');
+  closeTutorialModal();
   if (tutorialDismissCb.checked) {
     tutorialDismissed = true;
     persistConfig();
@@ -854,7 +878,7 @@ tutorialOkBtn.addEventListener('click', () => {
 
 const tutorialShowBtn = document.getElementById('tutorial-show-btn');
 tutorialShowBtn.addEventListener('click', () => {
-  tutorialModal.classList.add('hidden');
+  closeTutorialModal();
   if (tutorialDismissCb.checked) {
     tutorialDismissed = true;
     persistConfig();
@@ -863,7 +887,7 @@ tutorialShowBtn.addEventListener('click', () => {
 });
 
 document.getElementById('tutorial-folder-setup-btn').addEventListener('click', () => {
-  tutorialModal.classList.add('hidden');
+  closeTutorialModal();
   settingsBtn.click();
 });
 
@@ -874,6 +898,9 @@ document.getElementById('tutorial-folder-setup-btn').addEventListener('click', (
 
 function closeDropdowns() {
   document.querySelectorAll('.dropdown').forEach((m) => m.classList.add('hidden'));
+  document.querySelectorAll('.dropdown-trigger[aria-expanded]').forEach((btn) => {
+    btn.setAttribute('aria-expanded', 'false');
+  });
 }
 
 function positionDropdown(menu, trigger) {
@@ -884,6 +911,7 @@ function positionDropdown(menu, trigger) {
   const left = tRect.left - tbRect.left;
   const maxLeft = tbRect.width - menu.offsetWidth - 10;
   menu.style.left = `${Math.max(8, Math.min(left, maxLeft))}px`;
+  menu.style.top = `${Math.round(tRect.bottom - tbRect.top + 4)}px`;
 }
 
 function setupDropdown(triggerId, menuId) {
@@ -897,6 +925,7 @@ function setupDropdown(triggerId, menuId) {
     closeDropdowns();
     if (!willOpen) return;
     menu.classList.remove('hidden');
+    trigger.setAttribute('aria-expanded', 'true');
     positionDropdown(menu, trigger);
   });
 
@@ -943,6 +972,10 @@ function updateActiveOnlyBtn() {
 }
 activeOnlyBtn?.addEventListener('click', () => {
   activeOnlyFilter = !activeOnlyFilter;
+  if (activeOnlyFilter && boardFilter === 'inactive') {
+    boardFilter = 'all';
+    updateBoardFilterUI();
+  }
   updateActiveOnlyBtn();
   renderColumns();
   applyGlobalSearchFilter();
@@ -1188,6 +1221,7 @@ function updateSaveStateUI() {
   const dirty = isLoadOrderDirty();
   if (saveBtn) {
     saveBtn.classList.toggle('is-dirty', dirty);
+    saveBtn.classList.toggle('btn-primary', dirty);
     saveBtn.title = dirty ? t('toolbar.unsavedTooltip') : t('toolbar.save');
   }
   const playLabel = document.querySelector('#play-btn [data-i18n]');
@@ -1212,7 +1246,7 @@ async function saveCurrentLoadOrder() {
   return result;
 }
 
-saveBtn.addEventListener('click', async () => {
+saveBtn.addEventListener('click', () => withBusyButton(saveBtn, async () => {
   setStatus(t('status.saving'));
   const result = await saveCurrentLoadOrder();
   if (result.success) {
@@ -1224,11 +1258,11 @@ saveBtn.addEventListener('click', async () => {
   } else {
     setStatus(t('status.saveError', { error: result.error }), 'error');
   }
-});
+}));
 
 // Play button — save load order then launch game
 const playBtn = document.getElementById('play-btn');
-playBtn.addEventListener('click', async () => {
+playBtn.addEventListener('click', () => withBusyButton(playBtn, async () => {
   // Save first
   setStatus(t('status.launching'));
   const saveResult = await saveCurrentLoadOrder();
@@ -1246,10 +1280,11 @@ playBtn.addEventListener('click', async () => {
   } else {
     setStatus(t('status.launchError', { error: launchResult.error }), 'error');
   }
-});
+}));
 
 // FCS button — launch Forgotten Construction Set (warn if mods.cfg has unsaved edits)
-document.getElementById('fcs-btn').addEventListener('click', async () => {
+const fcsBtn = document.getElementById('fcs-btn');
+fcsBtn.addEventListener('click', () => withBusyButton(fcsBtn, async () => {
   if (isLoadOrderDirty()) {
     const choice = await showConfirmModal(t('fcsGuard.title'), false, {
       confirmLabel: t('fcsGuard.saveAndLaunch'),
@@ -1271,7 +1306,7 @@ document.getElementById('fcs-btn').addEventListener('click', async () => {
   } else {
     setStatus(t('status.fcsError', { error: result.error }), 'error');
   }
-});
+}));
 
 // Unsaved mods.cfg close guard (native Tauri window close + standard beforeunload fallback)
 window.addEventListener('beforeunload', (e) => {
@@ -1312,7 +1347,8 @@ if (window.api?.onCloseRequested) {
 }
 
 // Mods Folder button — open game Mods directory
-document.getElementById('mods-folder-btn').addEventListener('click', async () => {
+const modsFolderBtn = document.getElementById('mods-folder-btn');
+modsFolderBtn.addEventListener('click', () => withBusyButton(modsFolderBtn, async () => {
   setStatus(t('status.openingModsFolder'));
   const result = await window.api.openModsFolder(config.gamePath);
   if (result.success) {
@@ -1320,12 +1356,12 @@ document.getElementById('mods-folder-btn').addEventListener('click', async () =>
   } else {
     setStatus(t('status.modsFolderError', { error: result.error }), 'error');
   }
-});
+}));
 
-function applyCreateLinksResult(result) {
+async function applyCreateLinksResult(result) {
   if (result.needsAdmin) {
     setStatus(t('status.linksNeedAdmin'), 'error');
-    const restart = confirm(t('confirm.adminRelaunch'));
+    const restart = await showConfirmModal(t('confirm.adminRelaunch'), false);
     if (restart) window.api.relaunchAsAdmin();
     return;
   }
@@ -1370,34 +1406,45 @@ async function removeConflictingReKenshiJunctions(targetMods) {
   }
 }
 
+const linkAllBtn = document.getElementById('link-all-btn');
+const unlinkAllBtn = document.getElementById('unlink-all-btn');
+
 // Link All — create symlinks for all Steam mods
 async function linkAllSteamMods() {
-  const steamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
-  if (steamMods.length === 0) {
-    setStatus(t('status.allLinked'), 'success');
-    return;
-  }
+  return withBusyButton(linkAllBtn, async () => {
+    const steamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
+    if (steamMods.length === 0) {
+      setStatus(t('status.allLinked'), 'success');
+      return;
+    }
 
-  setStatus(t('status.creatingLinks', { count: steamMods.length }));
-  try {
-    const result = await window.api.createModLinks({
-      gamePath: config.gamePath,
-      mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
-    });
-    applyCreateLinksResult(result);
-  } catch (err) {
-    setStatus(t('status.linkError', { error: err.message }), 'error');
-  }
+    setStatus(t('status.creatingLinks', { count: steamMods.length }));
+    try {
+      const result = await window.api.createModLinks({
+        gamePath: config.gamePath,
+        mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
+      });
+      await applyCreateLinksResult(result);
+    } catch (err) {
+      setStatus(t('status.linkError', { error: err.message }), 'error');
+    }
+  });
 }
-document.getElementById('link-all-btn').addEventListener('click', linkAllSteamMods);
+linkAllBtn.addEventListener('click', linkAllSteamMods);
 
 // Unlink All — remove all symlinks from game Mods folder
-document.getElementById('unlink-all-btn').addEventListener('click', async () => {
+unlinkAllBtn.addEventListener('click', () => withBusyButton(unlinkAllBtn, async () => {
   const linkedSteamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && linkedMods.has(m.filename));
   if (linkedSteamMods.length === 0) {
     setStatus(t('status.noLinks'), 'success');
     return;
   }
+
+  const confirmed = await showConfirmModal(
+    t('confirm.unlinkAll', { count: linkedSteamMods.length }),
+    true,
+  );
+  if (!confirmed) return;
 
   setStatus(t('status.removingLinks', { count: linkedSteamMods.length }));
   try {
@@ -1419,7 +1466,7 @@ document.getElementById('unlink-all-btn').addEventListener('click', async () => 
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
-});
+}));
 
 // ===== Conflict Detection =====
 
@@ -1547,7 +1594,7 @@ generateConflictsBtn.addEventListener('click', runConflictCheck);
 const exportListBtn = document.getElementById('export-list-btn');
 const importListBtn = document.getElementById('import-list-btn');
 
-exportListBtn.addEventListener('click', async () => {
+exportListBtn.addEventListener('click', () => withBusyButton(exportListBtn, async () => {
   const filePath = await window.api.saveFileDialog('BEEP-mod-list.txt');
   if (!filePath) return;
 
@@ -1569,7 +1616,7 @@ exportListBtn.addEventListener('click', async () => {
 
   await window.api.writeFile(filePath, lines.join('\n'));
   setStatus(t('status.exported'), 'success');
-});
+}));
 
 const importDiffModal = document.getElementById('import-diff-modal');
 const importDiffBody = document.getElementById('import-diff-body');
@@ -1815,8 +1862,6 @@ function openImportDiffModal(parsed, fileName) {
   importDiffBody.appendChild(summary);
 
   const listWrap = document.createElement('div');
-  listWrap.style.maxHeight = '320px';
-  listWrap.style.overflowY = 'auto';
   listWrap.style.marginTop = '8px';
 
   const addGroup = (title, items, prefix, color) => {
@@ -1889,7 +1934,7 @@ importDiffModal?.addEventListener('click', (e) => {
   if (e.target === importDiffModal) closeImportDiffModal();
 });
 
-importListBtn.addEventListener('click', async () => {
+importListBtn.addEventListener('click', () => withBusyButton(importListBtn, async () => {
   const file = await window.api.openFileDialog([{ name: 'Text Files', extensions: ['txt'] }]);
   if (!file) return;
 
@@ -1900,7 +1945,7 @@ importListBtn.addEventListener('click', async () => {
   }
   const fileName = (file.path || file.name || 'Imported List').split(/[/\\]/).pop();
   openImportDiffModal(parsed, fileName);
-});
+}));
 
 // Build database from current categories (dev tool — Ctrl+Shift+B)
 document.addEventListener('keydown', async (e) => {
@@ -1998,7 +2043,13 @@ updateBtn.addEventListener('click', async () => {
 
 const updateModal = document.getElementById('update-modal');
 const updateDismissBtn = document.getElementById('update-dismiss-btn');
-updateDismissBtn.addEventListener('click', () => updateModal.classList.add('hidden'));
+function closeUpdateModal() {
+  updateModal?.classList.add('hidden');
+}
+updateDismissBtn.addEventListener('click', closeUpdateModal);
+updateModal?.addEventListener('click', (e) => {
+  if (e.target === updateModal) closeUpdateModal();
+});
 
 // Strip simple inline markdown so release notes render safely as plain text.
 function stripInlineMd(s) {
@@ -2068,6 +2119,7 @@ const appSettingsBtn = document.getElementById('app-settings-btn');
 const appSettingsModal = document.getElementById('app-settings-modal');
 const settingsCloseBtn = document.getElementById('settings-close-btn');
 const settingsResetBtn = document.getElementById('settings-reset-btn');
+const setLanguageSelect = document.getElementById('set-language');
 const setMapZoom = document.getElementById('set-map-zoom');
 const setMapZoomVal = document.getElementById('set-map-zoom-val');
 const setColScroll = document.getElementById('set-col-scroll');
@@ -2076,6 +2128,7 @@ const setUiScale = document.getElementById('set-ui-scale');
 const setColWidth = document.getElementById('set-col-width');
 const setProxyInput = document.getElementById('set-proxy');
 const setProxyTest = document.getElementById('set-proxy-test');
+const setProxyStatus = document.getElementById('set-proxy-status');
 const setShowUncatWarning = document.getElementById('set-show-uncat-warning');
 
 function applyUiScale() {
@@ -2088,7 +2141,23 @@ function applyColumnWidth() {
   document.documentElement.style.setProperty('--col-width', `${columnWidth}px`);
 }
 
+function closeSettingsModal() {
+  appSettingsModal?.classList.add('hidden');
+}
+
+function setProxyStatusUI(text, variant = '') {
+  if (!setProxyStatus) return;
+  if (!text) {
+    setProxyStatus.textContent = '';
+    setProxyStatus.className = 'setting-inline-status hidden';
+    return;
+  }
+  setProxyStatus.textContent = text;
+  setProxyStatus.className = `setting-inline-status${variant ? ` ${variant}` : ''}`;
+}
+
 function syncSettingsUI() {
+  if (setLanguageSelect) setLanguageSelect.value = currentLocale;
   setMapZoom.value = mapZoomSpeed;
   setColScroll.value = columnScrollSpeed;
   setMapZoomVal.textContent = Number(mapZoomSpeed).toFixed(2);
@@ -2097,16 +2166,18 @@ function syncSettingsUI() {
   setColWidth.value = String(columnWidth);
   setProxyInput.value = config.proxyUrl || '';
   if (setShowUncatWarning) setShowUncatWarning.checked = !hideUncatWarning;
+  setProxyStatusUI('');
 }
 
 appSettingsBtn.addEventListener('click', () => {
   syncSettingsUI();
   appSettingsModal.classList.remove('hidden');
 });
-settingsCloseBtn.addEventListener('click', () => appSettingsModal.classList.add('hidden'));
+settingsCloseBtn.addEventListener('click', closeSettingsModal);
 appSettingsModal.addEventListener('click', (e) => {
-  if (e.target === appSettingsModal) appSettingsModal.classList.add('hidden');
+  if (e.target === appSettingsModal) closeSettingsModal();
 });
+setLanguageSelect?.addEventListener('change', (e) => changeLanguage(e.target.value));
 
 // Live feedback on drag; persist only when the drag ends (avoids hammering the config file).
 setMapZoom.addEventListener('input', () => {
@@ -2151,22 +2222,32 @@ setProxyInput.addEventListener('change', () => {
 setProxyTest.addEventListener('click', async () => {
   const url = setProxyInput.value.trim();
   setProxyTest.disabled = true;
-  setStatus(t('settings.proxyTesting'));
+  const testingMsg = t('settings.proxyTesting');
+  setStatus(testingMsg);
+  setProxyStatusUI(testingMsg);
   try {
     const result = await window.api.testProxy(url);
     if (result.ok) {
-      setStatus(t('settings.proxyOk'), 'success');
+      const okMsg = t('settings.proxyOk');
+      setStatus(okMsg, 'success');
+      setProxyStatusUI(okMsg, 'ok');
     } else {
-      setStatus(t('settings.proxyFail', { error: result.error }), 'error');
+      const failMsg = t('settings.proxyFail', { error: result.error });
+      setStatus(failMsg, 'error');
+      setProxyStatusUI(failMsg, 'error');
     }
   } catch (err) {
-    setStatus(t('settings.proxyFail', { error: err.message }), 'error');
+    const failMsg = t('settings.proxyFail', { error: err.message });
+    setStatus(failMsg, 'error');
+    setProxyStatusUI(failMsg, 'error');
   } finally {
     setProxyTest.disabled = false;
   }
 });
 
-settingsResetBtn.addEventListener('click', () => {
+settingsResetBtn.addEventListener('click', async () => {
+  const confirmed = await showConfirmModal(t('confirm.resetSettings'), true);
+  if (!confirmed) return;
   mapZoomSpeed = DEFAULT_MAP_ZOOM_SPEED;
   columnScrollSpeed = DEFAULT_COLUMN_SCROLL_SPEED;
   uiScale = 1;
@@ -2183,6 +2264,8 @@ settingsResetBtn.addEventListener('click', () => {
   syncSettingsUI();
   updateUncatWarningBar();
   persistConfig();
+  renderColumns();
+  setStatus(t('status.settingsReset'), 'success');
 });
 
 setShowUncatWarning?.addEventListener('change', () => {
@@ -2224,9 +2307,13 @@ let editZoneDiff = null; // lazy object-level diff result for the selected exter
 let conflictZoneDiff = null; // lazy per-mod object overlap for the selected conflict sector
 let allModEdits = {}; // conflictData.perModEdits: { modFile: { exterior:[], interior:[], extZoneCount, intZoneCount } }
 
-zoneMapClose.addEventListener('click', () => zoneMapModal.classList.add('hidden'));
+function closeZoneMapModal() {
+  zoneMapModal?.classList.add('hidden');
+}
+
+zoneMapClose.addEventListener('click', closeZoneMapModal);
 zoneMapModal.addEventListener('click', (e) => {
-  if (e.target === zoneMapModal) zoneMapModal.classList.add('hidden');
+  if (e.target === zoneMapModal) closeZoneMapModal();
 });
 
 // Map button handler
@@ -2873,12 +2960,37 @@ function showToast(message, type) {
   }
   const el = document.createElement('div');
   el.className = `toast${type ? ` ${type}` : ''}`;
+  if (type === 'error') el.setAttribute('role', 'alert');
   el.textContent = message;
+  el.style.cursor = 'pointer';
   toastContainer.appendChild(el);
-  setTimeout(() => {
+
+  const baseDuration = type === 'error' ? 5200 : 3200;
+  let dismissTimer = null;
+  let removeTimer = null;
+  const dismiss = () => {
+    clearTimeout(dismissTimer);
+    if (el.classList.contains('toast-out')) return;
     el.classList.add('toast-out');
-    setTimeout(() => el.remove(), 300);
-  }, type === 'error' ? 5200 : 3200);
+    removeTimer = setTimeout(() => el.remove(), 300);
+  };
+  const schedule = (ms) => {
+    clearTimeout(dismissTimer);
+    dismissTimer = setTimeout(dismiss, ms);
+  };
+
+  el.addEventListener('click', () => {
+    clearTimeout(dismissTimer);
+    clearTimeout(removeTimer);
+    el.remove();
+  });
+  el.addEventListener('mouseenter', () => {
+    clearTimeout(dismissTimer);
+  });
+  el.addEventListener('mouseleave', () => {
+    schedule(1600);
+  });
+  schedule(baseDuration);
 }
 
 function setStatus(msg, type) {
@@ -4183,7 +4295,10 @@ async function useDuplicateCopy(mod) {
       filePath: mod.filePath,
     });
     if (result.needsAdmin) {
-      const restart = confirm(t('status.duplicateNeedsAdmin') + '\n\n' + t('confirm.adminRelaunch'));
+      const restart = await showConfirmModal(
+        t('status.duplicateNeedsAdmin') + '\n\n' + t('confirm.adminRelaunch'),
+        false,
+      );
       if (restart) {
         // Finish the switch automatically after the elevated restart.
         config.pendingDuplicateSwitch = {
@@ -6190,9 +6305,41 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   const inputOverlay = document.getElementById('input-modal');
   if (inputOverlay && !inputOverlay.classList.contains('hidden')) return;
-  if (!healthModal.classList.contains('hidden')) closeHealthModal();
-  if (!dependencyModal.classList.contains('hidden')) closeDependencyModal();
-  if (!restoreModal.classList.contains('hidden')) closeRestoreModal();
+  if (document.querySelector('.dynamic-modal-overlay')) return;
+  if (aiExportModal && !aiExportModal.classList.contains('hidden')) return;
+
+  const modalOrder = [
+    [quickSortModal, closeQuickSortModal],
+    [importDiffModal, closeImportDiffModal],
+    [collectionModal, closeCollectionModal],
+    [extensionsModal, closeExtensionsModal],
+    [healthModal, closeHealthModal],
+    [dependencyModal, closeDependencyModal],
+    [restoreModal, closeRestoreModal],
+    [appSettingsModal, closeSettingsModal],
+    [zoneMapModal, closeZoneMapModal],
+    [updateModal, closeUpdateModal],
+    [tutorialModal, closeTutorialModal],
+    [aiImportModal, () => activeAiImportClose?.()],
+  ];
+
+  for (const [el, closeFn] of modalOrder) {
+    if (el && !el.classList.contains('hidden')) {
+      e.preventDefault();
+      closeFn();
+      return;
+    }
+  }
+
+  const openDropdown = document.querySelector('.dropdown:not(.hidden)');
+  const filterOpen = boardFilterPopover && !boardFilterPopover.classList.contains('hidden');
+  const uncatOpen = uncatWarnPopover && !uncatWarnPopover.classList.contains('hidden');
+  if (openDropdown || filterOpen || uncatOpen) {
+    e.preventDefault();
+    closeDropdowns();
+    closeBoardFilterPopover();
+    closeUncatPopover();
+  }
 });
 
 // ===== Restore load order =====
@@ -7331,7 +7478,7 @@ document.getElementById('mod-context-create-links').addEventListener('click', as
       gamePath: config.gamePath,
       mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    applyCreateLinksResult(result);
+    await applyCreateLinksResult(result);
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
@@ -7636,10 +7783,12 @@ addCategoryBtn.addEventListener('click', () => {
 
   // Create a custom modal with name input + position select
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
+  overlay.className = 'modal-overlay dynamic-modal-overlay';
 
   const box = document.createElement('div');
   box.className = 'modal-box';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
   box.style.minWidth = '320px';
 
   const title = document.createElement('div');
@@ -7649,12 +7798,16 @@ addCategoryBtn.addEventListener('click', () => {
   const nameInput = document.createElement('input');
   nameInput.type = 'text';
   nameInput.className = 'modal-input';
-  nameInput.placeholder = 'Category name...';
+  nameInput.placeholder = t('category.namePlaceholder');
   nameInput.autocomplete = 'off';
   nameInput.style.marginBottom = '10px';
 
+  const errorEl = document.createElement('div');
+  errorEl.className = 'modal-error hidden';
+  errorEl.style.marginBottom = '8px';
+
   const posLabel = document.createElement('div');
-  posLabel.style.cssText = 'font-size:11px;color:#888;margin-bottom:4px;';
+  posLabel.style.cssText = 'font-size:11px;color:#9a9aa8;margin-bottom:4px;';
   posLabel.textContent = t('category.loadBefore');
 
   const posSelect = document.createElement('select');
@@ -7683,24 +7836,44 @@ addCategoryBtn.addEventListener('click', () => {
   okBtn.textContent = t('modal.ok');
 
   buttons.append(cancelBtn, okBtn);
-  box.append(title, nameInput, posLabel, posSelect, buttons);
+  box.append(title, nameInput, errorEl, posLabel, posSelect, buttons);
   overlay.appendChild(box);
   document.body.appendChild(overlay);
   nameInput.focus();
 
-  function close() { document.body.removeChild(overlay); }
+  function onDocKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  }
 
+  function close() {
+    document.removeEventListener('keydown', onDocKey);
+    if (overlay.parentNode) document.body.removeChild(overlay);
+    addCategoryBtn?.focus();
+  }
+
+  document.addEventListener('keydown', onDocKey);
   cancelBtn.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  nameInput.addEventListener('input', () => {
+    errorEl.textContent = '';
+    errorEl.classList.add('hidden');
+  });
 
   nameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') okBtn.click();
-    if (e.key === 'Escape') close();
   });
 
   okBtn.addEventListener('click', () => {
     const name = nameInput.value.trim();
-    if (!name) return;
+    if (!name) {
+      errorEl.textContent = t('category.emptyName');
+      errorEl.classList.remove('hidden');
+      nameInput.focus();
+      return;
+    }
 
     const posId = posSelect.value;
     const insertOrder = posId === '__end__' ? categories.length : categories.find((c) => c.id === posId)?.order ?? categories.length;
@@ -7792,8 +7965,10 @@ function switchTab(activeTab) {
   const tabs = [tabDetails, tabModpage, tabTutorial, tabConflicts, tabGuide, tabPacks, tabWorkshop];
   const views = [detailView, modpageView, tutorialView, conflictsView, guideView, packsView, workshopView];
   tabs.forEach((tabEl, i) => {
-    tabEl.classList.toggle('active', tabEl === activeTab);
-    views[i].classList.toggle('hidden', tabEl !== activeTab);
+    const selected = tabEl === activeTab;
+    tabEl.classList.toggle('active', selected);
+    tabEl.setAttribute('aria-selected', String(selected));
+    views[i].classList.toggle('hidden', !selected);
   });
   if (activeTab === tabModpage) {
     syncModpageState();
@@ -7881,7 +8056,7 @@ async function refreshPacksList() {
     actions.className = 'pack-actions';
 
     const loadBtn = document.createElement('button');
-    loadBtn.className = 'btn btn-primary';
+    loadBtn.className = 'btn';
     loadBtn.textContent = t('packs.load');
     loadBtn.addEventListener('click', async () => {
       const confirmed = await showConfirmModal(t('confirm.loadPack', { name: pack.name }), true);
@@ -7935,15 +8110,9 @@ async function applyPack(pack) {
 
 // ===== AI Sort =====
 
-// AI Sort Guide modal (kept for reference, opened from tutorial)
-const aiGuideModal = document.getElementById('ai-guide-modal');
-const aiGuideClose = document.getElementById('ai-guide-close');
-if (aiGuideClose) {
-  aiGuideClose.addEventListener('click', () => {
-    aiGuideModal.classList.add('hidden');
-  });
-}
-
+const aiExportModal = document.getElementById('ai-export-modal');
+const aiImportModal = document.getElementById('ai-import-modal');
+let activeAiImportClose = null;
 const aiExportBtn = document.getElementById('ai-export-btn');
 const aiImportBtn = document.getElementById('ai-import-btn');
 
@@ -8020,6 +8189,11 @@ function showExportChoiceModal() {
       compactBtn.removeEventListener('click', onCompact);
       allBtn.removeEventListener('click', onAll);
       splitBtn.removeEventListener('click', onSplit);
+      uncatBtn.removeEventListener('keydown', onCardKey);
+      uncatCompactBtn.removeEventListener('keydown', onCardKey);
+      compactBtn.removeEventListener('keydown', onCardKey);
+      allBtn.removeEventListener('keydown', onCardKey);
+      splitBtn.removeEventListener('keydown', onCardKey);
       cancelBtn.removeEventListener('click', onCancel);
       overlay.removeEventListener('click', onBackdrop);
       document.removeEventListener('keydown', onKey);
@@ -8032,13 +8206,24 @@ function showExportChoiceModal() {
     function onSplit() { cleanup(); resolve('split'); }
     function onCancel() { cleanup(); resolve(null); }
     function onBackdrop(e) { if (e.target === overlay) onCancel(); }
-    function onKey(e) { if (e.key === 'Escape') onCancel(); }
+    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } }
+    function onCardKey(e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.currentTarget.click();
+      }
+    }
 
     uncatBtn.addEventListener('click', onUncat);
     uncatCompactBtn.addEventListener('click', onUncatCompact);
     compactBtn.addEventListener('click', onCompact);
     allBtn.addEventListener('click', onAll);
     splitBtn.addEventListener('click', onSplit);
+    uncatBtn.addEventListener('keydown', onCardKey);
+    uncatCompactBtn.addEventListener('keydown', onCardKey);
+    compactBtn.addEventListener('keydown', onCardKey);
+    allBtn.addEventListener('keydown', onCardKey);
+    splitBtn.addEventListener('keydown', onCardKey);
     cancelBtn.addEventListener('click', onCancel);
     overlay.addEventListener('click', onBackdrop);
     document.addEventListener('keydown', onKey);
@@ -8064,12 +8249,6 @@ function closeQuickSortModal() {
 quickSortCancelBtn?.addEventListener('click', closeQuickSortModal);
 quickSortModal?.addEventListener('click', (e) => {
   if (e.target === quickSortModal) closeQuickSortModal();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && quickSortModal && !quickSortModal.classList.contains('hidden')) {
-    e.preventDefault();
-    closeQuickSortModal();
-  }
 });
 
 quickSortMenuBtn?.addEventListener('click', () => {
@@ -8431,7 +8610,7 @@ function setAiExportProgress(stepText, detailText = '') {
     overlay = document.createElement('div');
     overlay.id = 'ai-export-progress-overlay';
     overlay.className = 'modal-overlay';
-    overlay.style.zIndex = '1200';
+    overlay.style.zIndex = 'var(--z-progress, 4000)';
     overlay.innerHTML = `
       <div class="modal-box" style="max-width:420px;text-align:center;padding:24px 28px;">
         <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px;">
@@ -8689,8 +8868,10 @@ aiImportBtn.addEventListener('click', () => {
 
   function cleanup() {
     overlay.classList.add('hidden');
+    if (activeAiImportClose === onCancel) activeAiImportClose = null;
     okBtn.removeEventListener('click', onOk);
     cancelBtn.removeEventListener('click', onCancel);
+    overlay.removeEventListener('click', onBackdrop);
   }
 
   function fail(message) {
@@ -8699,6 +8880,8 @@ aiImportBtn.addEventListener('click', () => {
   }
 
   function onCancel() { cleanup(); }
+  function onBackdrop(e) { if (e.target === overlay) onCancel(); }
+  activeAiImportClose = onCancel;
 
   function onOk() {
     let parsed;
@@ -8744,6 +8927,7 @@ aiImportBtn.addEventListener('click', () => {
 
   okBtn.addEventListener('click', onOk);
   cancelBtn.addEventListener('click', onCancel);
+  overlay.addEventListener('click', onBackdrop);
 });
 
 // --- AI response parsing ------------------------------------------------
@@ -10177,16 +10361,23 @@ const tutorialLangSelect = document.getElementById('tutorial-language-select');
 function syncLangSelects(locale) {
   if (setupLangSelect) setupLangSelect.value = locale;
   if (tutorialLangSelect) tutorialLangSelect.value = locale;
+  if (setLanguageSelect) setLanguageSelect.value = locale;
 }
 
 async function changeLanguage(locale) {
   await setLocale(locale);
   syncLangSelects(locale);
-  if (uncategorizedPinned) {
-    pinUncatBtn.textContent = t('toolbar.unpinUncat');
-  } else {
-    pinUncatBtn.textContent = t('toolbar.pinUncat');
+  if (pinUncatBtn) {
+    pinUncatBtn.textContent = uncategorizedPinned ? t('toolbar.unpinUncat') : t('toolbar.pinUncat');
   }
+  updateSaveStateUI();
+  updateActiveOnlyBtn();
+  updateBoardFilterUI();
+  updateUncatWarningBar();
+  updateCollapseAllBtn();
+  if (typeof updateProfileLabel === 'function') updateProfileLabel();
+  renderColumns();
+  updateDetailPanel();
   if (config) {
     config.language = locale;
     persistConfig();

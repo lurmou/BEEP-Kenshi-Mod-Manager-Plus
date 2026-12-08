@@ -24,7 +24,7 @@
   "toolbar.unpinUncat": "Unpin Uncategorized",
   "toolbar.activeOnly": "Active Only",
   "toolbar.activeOnlyTooltip": "Show only enabled mods in the board",
-  "toolbar.aiSort": "AI Sort",
+  "toolbar.aiSort": "Sort",
   "toolbar.more": "More",
   "toolbar.update": "Check for updates",
   "toolbar.github": "GitHub",
@@ -745,5 +745,10 @@
   "search.placeholderName": "Search mod name (Ctrl+F)...",
   "search.placeholderAuthor": "Search author name (Ctrl+F)...",
   "search.placeholderNote": "Search my notes (Ctrl+F)...",
-  "search.placeholderFilename": "Search .mod filename (Ctrl+F)..."
+  "search.placeholderFilename": "Search .mod filename (Ctrl+F)...",
+  "settings.language": "Language",
+  "confirm.unlinkAll": "Remove symlinks for {count} Steam mod(s) from the game Mods folder?",
+  "confirm.resetSettings": "Reset all settings (scale, column width, scroll speed, and reminders) to defaults?",
+  "status.settingsReset": "Settings reset to defaults.",
+  "category.emptyName": "Please enter a category name."
 }

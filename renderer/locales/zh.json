@@ -24,7 +24,7 @@
   "toolbar.unpinUncat": "取消固定未分类",
   "toolbar.activeOnly": "仅看已启用",
   "toolbar.activeOnlyTooltip": "只显示当前方案中已启用的模组，隐藏未启用的本地模组",
-  "toolbar.aiSort": "AI 排序",
+  "toolbar.aiSort": "排序",
   "toolbar.more": "更多",
   "toolbar.update": "检查更新",
   "toolbar.github": "GitHub",
@@ -745,5 +745,10 @@
   "search.placeholderName": "仅按模组名搜索 (Ctrl+F)...",
   "search.placeholderAuthor": "仅按作者名搜索 (Ctrl+F)...",
   "search.placeholderNote": "仅搜索我的笔记内容 (Ctrl+F)...",
-  "search.placeholderFilename": "仅按 .mod 文件名搜索 (Ctrl+F)..."
+  "search.placeholderFilename": "仅按 .mod 文件名搜索 (Ctrl+F)...",
+  "settings.language": "界面语言",
+  "confirm.unlinkAll": "确定从游戏 Mods 目录移除 {count} 个创意工坊模组的符号链接？",
+  "confirm.resetSettings": "将所有设置（缩放、列宽、滚动速度与提醒选项）恢复为默认值？",
+  "status.settingsReset": "已恢复默认设置。",
+  "category.emptyName": "请输入分类名称。"
 }

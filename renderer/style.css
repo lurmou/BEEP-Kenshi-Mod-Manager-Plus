@@ -1,5 +1,12 @@
 :root {
   color-scheme: dark;
+  --z-dropdown: 900;
+  --z-context: 1000;
+  --z-modal: 2000;
+  --z-confirm: 3000;
+  --z-toast: 3500;
+  --z-progress: 4000;
+  --z-grain: 9999;
 }
 
 select option {
@@ -33,7 +40,7 @@ body::after {
   content: '';
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  z-index: var(--z-grain);
   pointer-events: none;
   opacity: 0.03;
   mix-blend-mode: overlay;
@@ -56,7 +63,7 @@ body::after {
   color: #e0e0e0;
   border-radius: 4px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .btn:hover {
@@ -64,12 +71,13 @@ body::after {
 }
 
 .btn-primary {
-  background: #4a6fa5;
+  background: #3a5f96;
   border-color: #4a6fa5;
+  color: #ffffff;
 }
 
 .btn-primary:hover {
-  background: #5a80b8;
+  background: #4870ad;
 }
 
 .btn-primary:disabled {
@@ -174,13 +182,14 @@ body::after {
 }
 
 .btn-play {
-  background: #2d6a2d;
-  border-color: #2d6a2d;
+  background: #2d6a37;
+  border-color: #3d8b49;
+  color: #f3fff3;
   font-weight: 600;
 }
 
 .btn-play:hover {
-  background: #3a8a3a;
+  background: #367d42;
 }
 
 .btn-icon {
@@ -337,7 +346,8 @@ body::after {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
   padding: 8px 14px;
   background: #141418;
   border-bottom: 1px solid #252528;
@@ -447,10 +457,11 @@ body.kenshi-theme .profile-item.active {
   border-radius: 9px;
   background: #6b4a1e;
   color: #f0c070;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   text-align: center;
   line-height: 15px;
+  font-variant-numeric: tabular-nums;
 }
 
 .health-badge.hidden {
@@ -539,8 +550,7 @@ body.kenshi-theme .profile-item.active {
 .health-row-clickable:hover,
 .health-row-clickable:focus-visible {
   background: rgba(255, 255, 255, 0.04);
-  border-color: #33333c;
-  outline: none;
+  border-color: #4a6fa5;
 }
 
 .health-row-main {
@@ -852,7 +862,7 @@ body.kenshi-theme .health-dep-badge-required {
 .search-input-wrap {
   position: relative;
   flex: 1 1 200px;
-  min-width: 180px;
+  min-width: min(180px, 100%);
   display: flex;
   align-items: center;
 }
@@ -1082,7 +1092,9 @@ body.kenshi-theme .health-dep-badge-required {
   display: flex;
   gap: 4px;
   align-items: center;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .btn.btn-subbar {
@@ -1205,35 +1217,12 @@ body.kenshi-theme :focus-visible {
   outline-color: #e0b070;
 }
 
-/* Buttons must not rely on colour alone to look primary: Play is the single filled
-   accent on screen, everything else is secondary or ghost. */
-.btn-play {
-  background: transparent;
-  border-color: #3a8a3a;
-  color: #7cc47c;
-}
-
-.btn-play:hover {
-  background: rgba(58, 138, 58, 0.18);
-  color: #9ada9a;
-}
-
-body.kenshi-theme .btn-play {
-  border-color: #8a7a45;
-  color: #d8c078;
-}
-
-body.kenshi-theme .btn-play:hover {
-  background: rgba(138, 122, 69, 0.2);
-  color: #efd79a;
-}
-
 /* Empty column: say what to do next, not just nothing. */
 .column-empty {
   padding: 20px 12px;
   font-size: 11px;
   line-height: 1.6;
-  color: #6f6f7a;
+  color: #9696a4;
   text-align: center;
   pointer-events: none;
 }
@@ -1253,7 +1242,7 @@ body.kenshi-theme .column-empty {
   display: flex;
   flex-direction: column-reverse;
   gap: 8px;
-  z-index: 2000;
+  z-index: var(--z-toast);
   pointer-events: none;
 }
 
@@ -1357,7 +1346,7 @@ body.kenshi-theme .setting-select {
   border-radius: 6px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   padding: 4px;
-  z-index: 900;
+  z-index: var(--z-dropdown);
   display: flex;
   flex-direction: column;
 }
@@ -1607,9 +1596,10 @@ body.kenshi-theme .pinned-search-input::placeholder {
 
 .column-header-count {
   font-size: 11px;
-  color: #666;
+  color: #9c9ca8;
   flex-shrink: 0;
   margin-left: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 
@@ -1704,7 +1694,7 @@ body.kenshi-theme .column-header-name-editable:hover {
 }
 
 .mod-card.inactive {
-  opacity: 0.45;
+  opacity: 0.65;
 }
 
 .mod-card.drag-over-card {
@@ -1839,8 +1829,8 @@ body.kenshi-theme .drag-ghost-more {
 
 .mod-card .card-handle {
   cursor: grab;
-  color: #666;
-  font-size: 10px;
+  color: #9696a4;
+  font-size: 11px;
   flex-shrink: 0;
   user-select: none;
   text-align: right;
@@ -1874,7 +1864,7 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .source-badge {
-  font-size: 9px;
+  font-size: 10px;
   padding: 1px 5px;
   border-radius: 3px;
   text-transform: uppercase;
@@ -1899,7 +1889,7 @@ body.kenshi-theme .drag-ghost-more {
   border-radius: 4px;
   padding: 4px 0;
   min-width: 160px;
-  z-index: 1000;
+  z-index: var(--z-context);
   box-shadow: 0 4px 12px rgba(0,0,0,0.4);
 }
 
@@ -1914,13 +1904,13 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .context-danger {
-  color: #e74c3c;
+  color: #f07b72;
 }
 
 .context-label {
   padding: 4px 16px 2px;
-  font-size: 10px;
-  color: #666;
+  font-size: 11px;
+  color: #9a9aa8;
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -2100,9 +2090,9 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .detail-path {
-  font-size: 10px;
+  font-size: 11px;
   word-break: break-all;
-  color: #777;
+  color: #9c9ca8;
 }
 
 .detail-desc-section {
@@ -2111,13 +2101,11 @@ body.kenshi-theme .drag-ghost-more {
 
 .detail-desc-section p {
   margin-top: 3px;
-  color: #bbb;
+  color: #ccc;
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 200px;
-  overflow-y: auto;
 }
 
 /* ===== Mod Packs ===== */
@@ -2169,8 +2157,8 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .pack-meta {
-  font-size: 10px;
-  color: #666;
+  font-size: 11px;
+  color: #9c9ca8;
   margin-top: 2px;
 }
 
@@ -2223,7 +2211,8 @@ body.kenshi-theme .drag-ghost-more {
 .ai-sort-status.error { color: #e74c3c; }
 
 .modal-wide {
-  min-width: 500px;
+  min-width: min(500px, 92vw);
+  max-width: min(640px, 92vw);
 }
 
 .ai-guide-body {
@@ -2281,6 +2270,9 @@ body.kenshi-theme .drag-ghost-more {
   flex-direction: column;
   gap: 10px;
   margin-bottom: 12px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 4px;
 }
 
 .ai-export-option {
@@ -2292,7 +2284,8 @@ body.kenshi-theme .drag-ghost-more {
   transition: border-color 0.15s;
 }
 
-.ai-export-option:hover {
+.ai-export-option:hover,
+.ai-export-option:focus-visible {
   border-color: #4a6fa5;
 }
 
@@ -2449,20 +2442,22 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .conflict-order-num {
-  color: #666;
-  font-size: 10px;
+  color: #9696a4;
+  font-size: 11px;
   margin-right: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .conflict-count-badge {
   background: #33333c;
-  color: #a9b4c4;
-  font-size: 9px;
-  padding: 1px 4px;
+  color: #c2cce0;
+  font-size: 10px;
+  padding: 1px 5px;
   border-radius: 3px;
   margin-left: 4px;
   font-weight: 600;
   cursor: pointer;
+  font-variant-numeric: tabular-nums;
 }
 
 .conflict-count-badge.conflict-dead {
@@ -2908,7 +2903,7 @@ body.kenshi-theme .conflict-value-divider {
   background: #141418;
   border-top: 1px solid #252528;
   font-size: 12px;
-  color: #666;
+  color: #9a9aa8;
   height: 28px;
   line-height: 20px;
 }
@@ -2948,12 +2943,12 @@ body.kenshi-theme .conflict-value-divider {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 2000;
+  z-index: var(--z-modal);
 }
 
-/* Shared prompt/confirm overlay opens above secondary modals (restore, health, extensions) and toasts */
+/* Shared prompt/confirm overlay opens above secondary modals (restore, health, extensions) */
 #input-modal {
-  z-index: 3500;
+  z-index: var(--z-confirm);
 }
 
 .modal-box {
@@ -2961,7 +2956,11 @@ body.kenshi-theme .conflict-value-divider {
   border: 1px solid #444;
   border-radius: 6px;
   padding: 20px;
-  min-width: 320px;
+  min-width: min(320px, 92vw);
+  max-width: 92vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
   box-shadow: 0 8px 24px rgba(0,0,0,0.5);
 }
 
@@ -2997,8 +2996,9 @@ body.kenshi-theme .conflict-value-divider {
 .tutorial-modal {
   display: flex;
   flex-direction: row;
-  min-width: 600px;
-  max-width: 650px;
+  min-width: min(600px, 92vw);
+  max-width: min(650px, 92vw);
+  max-height: 88vh;
   padding: 0;
   overflow: hidden;
 }
@@ -3012,6 +3012,8 @@ body.kenshi-theme .conflict-value-divider {
 
 .tutorial-content {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding: 24px;
   display: flex;
   flex-direction: column;
@@ -3738,6 +3740,15 @@ body.kenshi-theme .conflict-prop-zone:hover {
   height: 0;
 }
 
+.toggle-switch input:focus-visible + .toggle-slider {
+  outline: 2px solid #8ab4f8;
+  outline-offset: 2px;
+}
+
+body.kenshi-theme .toggle-switch input:focus-visible + .toggle-slider {
+  outline-color: #e0b070;
+}
+
 .toggle-slider {
   position: absolute;
   cursor: pointer;
@@ -3830,23 +3841,23 @@ body.kenshi-theme .btn:hover {
 }
 
 body.kenshi-theme .btn-primary {
-  background: #ab5a42;
-  border-color: #ab5a42;
-  color: #f4e4c4;
+  background: #8f422b;
+  border-color: #ab563c;
+  color: #fcf4e3;
 }
 
 body.kenshi-theme .btn-primary:hover {
-  background: #c06548;
+  background: #a14d33;
 }
 
 body.kenshi-theme .btn-play {
-  background: #6a8b45;
-  border-color: #6a8b45;
-  color: #e8dcc8;
+  background: #426326;
+  border-color: #6b8e45;
+  color: #f8f3e6;
 }
 
 body.kenshi-theme .btn-play:hover {
-  background: #7a9b55;
+  background: #4f752f;
 }
 
 body.kenshi-theme .btn-danger-subtle {
@@ -4439,7 +4450,6 @@ body.kenshi-theme .mod-note-badge {
   border-radius: 4px;
   padding: 3px 6px;
   font-size: 12px;
-  outline: none;
 }
 
 .profile-inline-btn {
@@ -5358,4 +5368,237 @@ body.kenshi-theme .multi-select-move {
   background: #3a2f20;
   color: #e8dcc8;
   border-color: #7a6a55;
+}
+
+/* ===== Batch 3: Danger Menu Item, Inline Status, Contrast, Tabular-Nums & Responsive Polish ===== */
+
+.dropdown-item-danger {
+  color: #f28b82;
+}
+
+.dropdown-item-danger:hover {
+  background: rgba(217, 83, 79, 0.18);
+  color: #ffb4ad;
+}
+
+body.kenshi-theme .dropdown-item-danger {
+  color: #f4a48e;
+}
+
+body.kenshi-theme .dropdown-item-danger:hover {
+  background: rgba(171, 90, 66, 0.28);
+  color: #ffd5c9;
+}
+
+.setting-inline-status {
+  margin: -6px 0 12px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: rgba(255, 255, 255, 0.06);
+  color: #d8dce6;
+  border: 1px solid #3a3a44;
+}
+
+.setting-inline-status.ok {
+  background: rgba(74, 159, 74, 0.16);
+  border-color: #4a9f4a;
+  color: #a6eba6;
+}
+
+.setting-inline-status.error {
+  background: rgba(217, 83, 79, 0.16);
+  border-color: #c94a4a;
+  color: #ffb0aa;
+}
+
+body.kenshi-theme .setting-inline-status {
+  background: #362d25;
+  border-color: #7a6a55;
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .setting-inline-status.ok {
+  background: rgba(82, 134, 52, 0.28);
+  border-color: #7ca355;
+  color: #daf3b8;
+}
+
+body.kenshi-theme .setting-inline-status.error {
+  background: rgba(171, 70, 56, 0.3);
+  border-color: #c46858;
+  color: #ffd0c6;
+}
+
+.mod-count,
+.dep-mod,
+.zone-detail-mod,
+.collection-stat-val,
+.health-translate-progress-text {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Kenshi theme missing overrides & legible muted contrast (>= 4.5:1) */
+body.kenshi-theme #setup-screen {
+  background: #332a22;
+}
+
+body.kenshi-theme .setup-container h1 {
+  color: #f4dca6;
+}
+
+body.kenshi-theme .setup-steps {
+  background: #3e3428;
+  border-color: #6a5a45;
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .language-select,
+body.kenshi-theme .setting-select {
+  background: #3a2f20;
+  color: #f0e4cc;
+  border-color: #7a6a55;
+}
+
+body.kenshi-theme .path-picker input {
+  background: #2b221a;
+  color: #f0e4cc;
+  border-color: #7a6a55;
+}
+
+body.kenshi-theme .setup-field small {
+  color: #cbb89a;
+}
+
+body.kenshi-theme .mod-card .card-handle,
+body.kenshi-theme .detail-path,
+body.kenshi-theme .column-empty,
+body.kenshi-theme .pack-meta,
+body.kenshi-theme .context-label,
+body.kenshi-theme .context-send-range,
+body.kenshi-theme .health-empty,
+body.kenshi-theme .dep-state,
+body.kenshi-theme .health-section-title,
+body.kenshi-theme .health-row-sub,
+body.kenshi-theme .setting-hint,
+body.kenshi-theme .detail-placeholder,
+body.kenshi-theme .zone-no-conflicts {
+  color: #cbb89a;
+}
+
+body.kenshi-theme .profile-more-btn {
+  color: #cbb89a;
+}
+
+body.kenshi-theme .profile-more-btn:focus-visible,
+body.kenshi-theme .profile-more-btn.open {
+  background: rgba(244, 228, 196, 0.12);
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .profile-row-action,
+body.kenshi-theme .profile-inline-btn {
+  background: #3a2f20;
+  border-color: #7a6a55;
+  color: #f0e4cc;
+}
+
+body.kenshi-theme .profile-row-action:hover,
+body.kenshi-theme .profile-inline-btn:hover {
+  border-color: #d4a862;
+  color: #fff6e0;
+}
+
+body.kenshi-theme .profile-rename-input {
+  background: #2b221a;
+  color: #f4e4c4;
+  border-color: #d4a862;
+}
+
+body.kenshi-theme .dep-link {
+  color: #f4cf88;
+}
+
+body.kenshi-theme .dep-link:hover {
+  color: #ffe3ab;
+}
+
+body.kenshi-theme .dep-toggle-btn,
+body.kenshi-theme .detail-back-btn {
+  background: rgba(212, 168, 98, 0.16);
+  border-color: rgba(212, 168, 98, 0.42);
+  color: #f4cf88;
+}
+
+body.kenshi-theme .dep-toggle-btn:hover,
+body.kenshi-theme .detail-back-btn:hover {
+  background: rgba(212, 168, 98, 0.28);
+  color: #fff3d6;
+}
+
+body.kenshi-theme .packs-header h4 {
+  color: #f4dca6;
+}
+
+body.kenshi-theme .conflict-overview-row:hover {
+  background: #4a4038;
+}
+
+body.kenshi-theme .toast {
+  background: #3e3428;
+  color: #f4e4c4;
+  border-left-color: #d4a862;
+}
+
+body.kenshi-theme .toast.error {
+  border-left-color: #e07a68;
+}
+
+/* Narrow viewport polish (700x500 to 1080px wide) */
+@media (max-width: 1080px) {
+  .toolbar {
+    padding: 6px 10px;
+    gap: 6px 8px;
+  }
+
+  .btn-group {
+    border-right: none;
+    padding-right: 0;
+    margin-right: 0;
+  }
+}
+
+@media (max-width: 820px) {
+  .toolbar-left h2,
+  .theme-toggle .theme-label {
+    display: none;
+  }
+
+  .tutorial-image {
+    display: none;
+  }
+
+  .collection-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .detail-panel {
+    max-width: min(280px, 40vw);
+  }
+
+  .pinned-uncat-panel {
+    max-width: min(230px, 36vw);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

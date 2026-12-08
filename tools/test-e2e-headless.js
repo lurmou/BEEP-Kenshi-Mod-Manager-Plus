@@ -503,6 +503,7 @@ function buildApiMockScript() {
           },
         }),
         invalidateConflictCache: async () => {},
+        testProxy: async () => ({ ok: true }),
         setZoomFactor: async () => {},
         openFileDialog: async () => currentFileToImport,
         openExternal: async () => {},
@@ -1146,8 +1147,202 @@ async function run() {
       document.getElementById('health-close-btn').click();
     `);
 
+    // 11. Batch 3 Declutter, Active/Inactive Mutual Exclusion, Dirty CTA, Live Settings Language & Inline Proxy
+    await runCase('Batch 3 declutter, dirty CTA, Active/Inactive guard, Settings language & inline proxy', `
+      if (document.getElementById('first-run-hint') !== null) {
+        throw new Error('#first-run-hint should be removed');
+      }
+      if (document.getElementById('ai-guide-modal') !== null) {
+        throw new Error('#ai-guide-modal should be removed');
+      }
+      const resetBtn = document.getElementById('reset-categories-btn');
+      if (!resetBtn || !resetBtn.closest('#more-menu')) {
+        throw new Error('#reset-categories-btn must live inside #more-menu');
+      }
+
+      // Clean #save-btn must NOT carry .btn-primary; dirty state promotes it; saving demotes it
+      const saveBtn = document.getElementById('save-btn');
+      saveBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      if (saveBtn.classList.contains('btn-primary')) {
+        throw new Error('Clean #save-btn should not have .btn-primary');
+      }
+      setModActive('Dark UI.mod', false);
+      updateSaveStateUI();
+      if (!saveBtn.classList.contains('btn-primary') || !saveBtn.classList.contains('is-dirty')) {
+        throw new Error('Dirty #save-btn must gain .btn-primary and .is-dirty');
+      }
+      saveBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      if (saveBtn.classList.contains('btn-primary')) {
+        throw new Error('#save-btn should lose .btn-primary after saving');
+      }
+
+      // Active Only vs Inactive Only mutual exclusion
+      const activeBtn = document.getElementById('active-only-btn');
+      const filterBtn = document.getElementById('board-filter-btn');
+      const filterPop = document.getElementById('board-filter-popover');
+      if (!activeOnlyFilter) activeBtn.click();
+      filterBtn.click();
+      filterPop.querySelector('.filter-facet-item[data-facet="inactive"]').click();
+      if (activeOnlyFilter !== false) {
+        throw new Error('Selecting Inactive only must auto-clear activeOnlyFilter');
+      }
+      if (![...document.querySelectorAll('.mod-card')].some((c) => c.dataset.filename === 'Dark UI.mod')) {
+        throw new Error('Inactive Dark UI.mod should be visible when Inactive only is chosen');
+      }
+      activeBtn.click();
+      if (boardFilter !== 'all') {
+        throw new Error('Toggling Active Only ON must clear Inactive only facet');
+      }
+      activeBtn.click();
+      setModActive('Dark UI.mod', true);
+      saveBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      // Settings modal: live language switch + inline proxy feedback + Escape dismissal
+      document.getElementById('app-settings-btn').click();
+      const setLang = document.getElementById('set-language');
+      setLang.value = 'en';
+      setLang.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 60));
+      if (document.documentElement.lang !== 'en' || document.getElementById('ai-sort-menu-btn').textContent.trim() !== 'Sort') {
+        throw new Error('Switching language to en in Settings did not update <html lang> & toolbar live');
+      }
+      setLang.value = 'zh';
+      setLang.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 60));
+      if (document.documentElement.lang !== 'zh' || document.getElementById('ai-sort-menu-btn').textContent.trim() !== '排序') {
+        throw new Error('Switching language back to zh in Settings did not update live');
+      }
+
+      document.getElementById('set-proxy-test').click();
+      await new Promise((r) => setTimeout(r, 40));
+      const proxyStatus = document.getElementById('set-proxy-status');
+      if (!proxyStatus || proxyStatus.classList.contains('hidden') || !proxyStatus.classList.contains('ok')) {
+        throw new Error('#set-proxy-status should display inline ok status after proxy test');
+      }
+    `);
+
+    await snap('e2e-kenshi-settings.png');
+    await evalAsync(`(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (!document.getElementById('app-settings-modal').classList.contains('hidden')) {
+        throw new Error('Escape should close #app-settings-modal');
+      }
+    })()`);
+    await snap('e2e-kenshi-batch3-clean.png');
+
+    // 12. Batch 3 Unified Escape, Narrow 760x540 Viewport & Kenshi CTA Contrast
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 760,
+      height: 540,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await runCase('Batch 3 unified Escape, narrow 760x540 viewport & Kenshi WCAG contrast', `
+      // Trigger wrapped #more-menu & verify dropdown anchors right beneath trigger
+      const moreBtn = document.getElementById('more-menu-btn');
+      const moreMenu = document.getElementById('more-menu');
+      moreBtn.click();
+      if (moreMenu.classList.contains('hidden')) throw new Error('#more-menu did not open');
+      const trigRect = moreBtn.getBoundingClientRect();
+      const menuRect = moreMenu.getBoundingClientRect();
+      if (menuRect.top < trigRect.bottom - 2 || menuRect.top > trigRect.bottom + 14) {
+        throw new Error('Wrapped toolbar #more-menu misaligned: trigger bottom=' + trigRect.bottom + ', menu top=' + menuRect.top);
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (!moreMenu.classList.contains('hidden')) {
+        throw new Error('Escape should close open #more-menu');
+      }
+
+      // Unified Escape on Extensions + AI Export + AI Import
+      document.getElementById('extensions-btn').click();
+      if (document.getElementById('extensions-modal').classList.contains('hidden')) {
+        throw new Error('#extensions-modal did not open');
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (!document.getElementById('extensions-modal').classList.contains('hidden')) {
+        throw new Error('Escape should close #extensions-modal');
+      }
+
+      document.getElementById('ai-export-btn').click();
+      await new Promise((r) => setTimeout(r, 40));
+      const exportBox = document.querySelector('#ai-export-modal .modal-box').getBoundingClientRect();
+      if (exportBox.bottom > 540 || exportBox.right > 760) {
+        throw new Error('#ai-export-modal clipped at 760x540: ' + JSON.stringify(exportBox));
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise((r) => setTimeout(r, 30));
+      if (!document.getElementById('ai-export-modal').classList.contains('hidden')) {
+        throw new Error('Escape should close #ai-export-modal');
+      }
+
+      document.getElementById('ai-import-btn').click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (!document.getElementById('ai-import-modal').classList.contains('hidden')) {
+        throw new Error('Escape should close #ai-import-modal');
+      }
+
+      // Tutorial modal stays within 760x540
+      const tut = document.getElementById('tutorial-modal');
+      tut.classList.remove('hidden');
+      const tutBox = tut.querySelector('.tutorial-modal').getBoundingClientRect();
+      if (tutBox.bottom > 540 || tutBox.right > 760) {
+        throw new Error('#tutorial-modal clipped at 760x540: ' + JSON.stringify(tutBox));
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (!tut.classList.contains('hidden')) {
+        throw new Error('Escape should close #tutorial-modal');
+      }
+
+      // Compute WCAG 2.1 contrast for Kenshi .btn-play and .btn-primary
+      const parseRgb = (str) => {
+        const m = str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+      };
+      const lum = ([r, g, b]) => {
+        const lin = [r, g, b].map((v) => {
+          const c = v / 255;
+          return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      };
+      const ratio = (fg, bg) => {
+        const l1 = lum(fg), l2 = lum(bg);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const playStyle = getComputedStyle(document.getElementById('play-btn'));
+      const playContrast = ratio(parseRgb(playStyle.color), parseRgb(playStyle.backgroundColor));
+      if (playContrast < 4.5) {
+        throw new Error('Kenshi .btn-play contrast below 4.5:1: ' + playContrast.toFixed(2));
+      }
+
+      const saveBtn = document.getElementById('save-btn');
+      saveBtn.classList.add('btn-primary');
+      const primStyle = getComputedStyle(saveBtn);
+      const primContrast = ratio(parseRgb(primStyle.color), parseRgb(primStyle.backgroundColor));
+      saveBtn.classList.remove('btn-primary');
+      if (primContrast < 4.5) {
+        throw new Error('Kenshi .btn-primary contrast below 4.5:1: ' + primContrast.toFixed(2));
+      }
+
+      const layoutBtnRect = document.getElementById('layout-toggle-btn').getBoundingClientRect();
+      if (layoutBtnRect.right > 760) {
+        throw new Error('.search-bar-controls clipped past 760px: right=' + layoutBtnRect.right);
+      }
+    `);
+
+    await snap('e2e-kenshi-narrow-760x540.png');
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (11/11 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (13/13 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {
