@@ -21,6 +21,8 @@ let lastClickedMod = null; // for shift-click range select
 let uncategorizedPinned = false;
 let activeOnlyFilter = false;
 let tutorialDismissed = false;
+let hideUncatWarning = false;
+let uncatWarningDismissedSession = false;
 let minimizedCategories = new Set();
 const DEFAULT_MAP_ZOOM_SPEED = 0.1;       // half of the original 0.2 per wheel notch
 const DEFAULT_COLUMN_SCROLL_SPEED = 0.5;  // half of the original 1.0x deltaY
@@ -649,30 +651,92 @@ activeOnlyBtn?.addEventListener('click', () => {
   applyGlobalSearchFilter();
 });
 
+const uncatWarnWrap = document.getElementById('uncat-warning-wrap');
+const uncatWarnPill = document.getElementById('uncat-warning-pill');
+const uncatWarnPopover = document.getElementById('uncat-warning-popover');
+
+function closeUncatPopover() {
+  uncatWarnPopover?.classList.add('hidden');
+}
+
+uncatWarnPill?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  uncatWarnPopover?.classList.toggle('hidden');
+});
+
+document.addEventListener('click', (e) => {
+  if (!uncatWarnPopover || uncatWarnPopover.classList.contains('hidden')) return;
+  if (uncatWarnWrap && !uncatWarnWrap.contains(e.target)) {
+    closeUncatPopover();
+  }
+});
+
 function updateUncatWarningBar() {
-  const bar = document.getElementById('uncat-warning-bar');
-  if (!bar) return;
+  if (!uncatWarnWrap || !uncatWarnPill || !uncatWarnPopover) return;
   const uncatActive = mods.filter((m) => isActiveSlot(m) && m.category === UNCATEGORIZED).length;
-  if (categories.length === 0 || uncatActive === 0) {
-    bar.classList.add('hidden');
-    bar.innerHTML = '';
+  if (categories.length === 0 || uncatActive === 0 || hideUncatWarning || uncatWarningDismissedSession) {
+    uncatWarnWrap.classList.add('hidden');
+    uncatWarnPopover.classList.add('hidden');
+    uncatWarnPopover.innerHTML = '';
     return;
   }
-  const isZh = typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh');
-  bar.innerHTML = '';
-  const msg = document.createElement('span');
-  msg.textContent = isZh
-    ? `提示：「未分类」中有 ${uncatActive} 个已启用模组，将在「汉化」与「补丁」之后加载，可能覆盖汉化或引发冲突。`
-    : `Notice: ${uncatActive} active mod(s) in Uncategorized will load after Translations and Patches, which may override translations or patches.`;
+
+  uncatWarnPill.textContent = `\u26A0 ${t('uncatWarn.pill', { count: uncatActive })}`;
+  uncatWarnPopover.innerHTML = '';
+
+  const msg = document.createElement('div');
+  msg.textContent = t('uncatWarn.message', { count: uncatActive });
+
   const actions = document.createElement('div');
-  actions.className = 'uncat-warning-actions';
+  actions.className = 'uncat-popover-actions';
+
+  const quickBtn = document.createElement('button');
+  quickBtn.type = 'button';
+  quickBtn.className = 'btn btn-small btn-primary';
+  quickBtn.textContent = t('uncatWarn.quickSort');
+  quickBtn.addEventListener('click', () => {
+    closeUncatPopover();
+    openQuickSortModal();
+  });
+
   const aiBtn = document.createElement('button');
-  aiBtn.className = 'btn btn-small btn-primary';
-  aiBtn.textContent = isZh ? '去 AI 排序' : 'AI Sort';
-  aiBtn.addEventListener('click', () => aiExportBtn?.click());
-  actions.appendChild(aiBtn);
-  bar.append(msg, actions);
-  bar.classList.remove('hidden');
+  aiBtn.type = 'button';
+  aiBtn.className = 'btn btn-small';
+  aiBtn.textContent = t('uncatWarn.aiSort');
+  aiBtn.addEventListener('click', () => {
+    closeUncatPopover();
+    aiExportBtn?.click();
+  });
+
+  actions.append(quickBtn, aiBtn);
+
+  const dismissRow = document.createElement('div');
+  dismissRow.className = 'uncat-popover-dismiss';
+
+  const dismissSession = document.createElement('button');
+  dismissSession.type = 'button';
+  dismissSession.className = 'uncat-popover-link';
+  dismissSession.textContent = t('uncatWarn.dismissNow');
+  dismissSession.addEventListener('click', () => {
+    uncatWarningDismissedSession = true;
+    closeUncatPopover();
+    updateUncatWarningBar();
+  });
+
+  const dontShow = document.createElement('button');
+  dontShow.type = 'button';
+  dontShow.className = 'uncat-popover-link';
+  dontShow.textContent = t('uncatWarn.dontShowAgain');
+  dontShow.addEventListener('click', () => {
+    hideUncatWarning = true;
+    closeUncatPopover();
+    persistConfig();
+    updateUncatWarningBar();
+  });
+
+  dismissRow.append(dismissSession, dontShow);
+  uncatWarnPopover.append(msg, actions, dismissRow);
+  uncatWarnWrap.classList.remove('hidden');
 }
 
 // ===== Panel Resize =====
@@ -1705,6 +1769,7 @@ const setUiScale = document.getElementById('set-ui-scale');
 const setColWidth = document.getElementById('set-col-width');
 const setProxyInput = document.getElementById('set-proxy');
 const setProxyTest = document.getElementById('set-proxy-test');
+const setShowUncatWarning = document.getElementById('set-show-uncat-warning');
 
 function applyUiScale() {
   if (window.api && typeof window.api.setZoomFactor === 'function') {
@@ -1724,6 +1789,7 @@ function syncSettingsUI() {
   setUiScale.value = String(uiScale);
   setColWidth.value = String(columnWidth);
   setProxyInput.value = config.proxyUrl || '';
+  if (setShowUncatWarning) setShowUncatWarning.checked = !hideUncatWarning;
 }
 
 appSettingsBtn.addEventListener('click', () => {
@@ -1798,14 +1864,25 @@ settingsResetBtn.addEventListener('click', () => {
   columnScrollSpeed = DEFAULT_COLUMN_SCROLL_SPEED;
   uiScale = 1;
   columnWidth = 175;
+  hideUncatWarning = false;
+  uncatWarningDismissedSession = false;
   config.mapZoomSpeed = mapZoomSpeed;
   config.columnScrollSpeed = columnScrollSpeed;
   config.uiScale = uiScale;
   config.columnWidth = columnWidth;
+  config.hideUncatWarning = false;
   applyUiScale();
   applyColumnWidth();
   syncSettingsUI();
+  updateUncatWarningBar();
   persistConfig();
+});
+
+setShowUncatWarning?.addEventListener('change', () => {
+  hideUncatWarning = !setShowUncatWarning.checked;
+  if (!hideUncatWarning) uncatWarningDismissedSession = false;
+  persistConfig();
+  updateUncatWarningBar();
 });
 
 // ===== Zone Map Modal =====
@@ -2643,6 +2720,7 @@ async function persistConfig() {
   config.uncategorizedPinned = uncategorizedPinned;
   config.kenshiTheme = document.body.classList.contains('kenshi-theme');
   config.tutorialDismissed = tutorialDismissed;
+  config.hideUncatWarning = hideUncatWarning;
   // Keep the active profile in sync with the working copy.
   if (config.profiles && config.activeProfileId && config.profiles[config.activeProfileId]) {
     const existing = config.profiles[config.activeProfileId];
@@ -3642,16 +3720,22 @@ function createModCard(mod, catColor, globalOrder) {
     const ghost = document.createElement('div');
     ghost.className = 'drag-ghost';
     ghost.style.width = `${Math.max(140, card.offsetWidth)}px`;
+    if (isMulti) {
+      const badge = document.createElement('div');
+      badge.className = 'drag-ghost-badge';
+      badge.textContent = t('drag.movingCount', { count: orderedSelection.length });
+      ghost.appendChild(badge);
+    }
     for (const n of names) {
       const item = document.createElement('div');
       item.className = 'drag-ghost-item';
       item.textContent = n;
       ghost.appendChild(item);
     }
-    if (isMulti && selectedMods.size > 5) {
+    if (isMulti && orderedSelection.length > 5) {
       const more = document.createElement('div');
       more.className = 'drag-ghost-more';
-      more.textContent = `+${selectedMods.size - 5} more`;
+      more.textContent = t('drag.more', { count: orderedSelection.length - 5 });
       ghost.appendChild(more);
     }
 
@@ -3663,13 +3747,21 @@ function createModCard(mod, catColor, globalOrder) {
     // frame (rAF) lets Chromium fall back to a full-page snapshot.
     setTimeout(() => ghost.remove(), 0);
 
-    requestAnimationFrame(() => card.classList.add('dragging'));
+    requestAnimationFrame(() => {
+      if (isMulti) {
+        const selectedSet = new Set(orderedSelection);
+        document.querySelectorAll('.mod-card').forEach((el) => {
+          if (selectedSet.has(el.dataset.filename)) el.classList.add('dragging');
+        });
+      } else {
+        card.classList.add('dragging');
+      }
+    });
   });
 
   card.addEventListener('dragend', () => {
-    card.classList.remove('dragging');
-    document.querySelectorAll('.drag-over-card, .drag-over-column, .drop-above, .drop-below').forEach((el) => {
-      el.classList.remove('drag-over-card', 'drag-over-column', 'drop-above', 'drop-below');
+    document.querySelectorAll('.mod-card.dragging, .drag-over-card, .drag-over-column, .drop-above, .drop-below').forEach((el) => {
+      el.classList.remove('dragging', 'drag-over-card', 'drag-over-column', 'drop-above', 'drop-below');
     });
   });
 
@@ -6827,6 +6919,7 @@ function showContextMenu(x, y, catId) {
   toggleAction('enable-all', vis.enableAll);
   toggleAction('disable-all', vis.disableAll);
   toggleAction('select-all', vis.selectAll);
+  toggleAction('quick-sort', vis.quickSort);
   toggleAction('move-earlier', vis.moveEarlier);
   toggleAction('move-later', vis.moveLater);
   toggleAction('delete', vis.deleteCat);
@@ -7100,6 +7193,10 @@ contextMenu.addEventListener('click', async (e) => {
     const targetCat = contextTarget;
     hideContextMenu();
     selectAllVisibleInCategory(targetCat);
+    return;
+  } else if (action === 'quick-sort') {
+    hideContextMenu();
+    openQuickSortModal();
     return;
   }
 
@@ -7531,21 +7628,33 @@ function showExportChoiceModal() {
     const batchCount = Math.max(1, Math.ceil(activeMods.length / BATCH_SIZE));
 
     const uncatCountEl = document.getElementById('ai-export-uncat-count');
-    if (uncatCount > 50) {
-      uncatCountEl.textContent = `${uncatCount} mods — not recommended, use Compact instead`;
-      uncatBtn.classList.add('export-not-recommended');
-    } else {
-      uncatCountEl.textContent = `${uncatCount} mods to sort, ${sortedCount} already placed`;
+    const noUncat = uncatCount === 0;
+    if (noUncat) {
+      uncatCountEl.textContent = t('aiExport.countUncatEmpty', { sorted: sortedCount });
       uncatBtn.classList.remove('export-not-recommended');
+      uncatBtn.classList.add('is-disabled');
+      uncatCompactBtn.classList.add('is-disabled');
+      document.getElementById('ai-export-uncat-compact-count').textContent =
+        t('aiExport.countUncatEmpty', { sorted: sortedCount });
+    } else {
+      uncatBtn.classList.remove('is-disabled');
+      uncatCompactBtn.classList.remove('is-disabled');
+      if (uncatCount > 50) {
+        uncatCountEl.textContent = t('aiExport.countUncatNotRec', { count: uncatCount });
+        uncatBtn.classList.add('export-not-recommended');
+      } else {
+        uncatCountEl.textContent = t('aiExport.countUncat', { count: uncatCount, sorted: sortedCount });
+        uncatBtn.classList.remove('export-not-recommended');
+      }
+      document.getElementById('ai-export-uncat-compact-count').textContent =
+        t('aiExport.countUncatCompact', { count: uncatCount });
     }
-    document.getElementById('ai-export-uncat-compact-count').textContent =
-      `${uncatCount} mods to sort — compact, single file`;
     document.getElementById('ai-export-compact-count').textContent =
-      `${activeMods.length} mods — compact format, single file`;
+      t('aiExport.countCompact', { count: activeMods.length });
     document.getElementById('ai-export-all-count').textContent =
-      `${activeMods.length} mods — full descriptions`;
+      t('aiExport.countAll', { count: activeMods.length });
     document.getElementById('ai-export-split-count').textContent =
-      `${activeMods.length} mods — auto-split into ≤50 KB files (cleaned descriptions)`;
+      t('aiExport.countSplit', { count: activeMods.length });
 
     if (modsToSort > 100) {
       warning.classList.remove('hidden');
@@ -7563,14 +7672,18 @@ function showExportChoiceModal() {
       allBtn.removeEventListener('click', onAll);
       splitBtn.removeEventListener('click', onSplit);
       cancelBtn.removeEventListener('click', onCancel);
+      overlay.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
     }
 
-    function onUncat() { cleanup(); resolve('uncategorized'); }
-    function onUncatCompact() { cleanup(); resolve('uncategorized-compact'); }
+    function onUncat() { if (!noUncat) { cleanup(); resolve('uncategorized'); } }
+    function onUncatCompact() { if (!noUncat) { cleanup(); resolve('uncategorized-compact'); } }
     function onCompact() { cleanup(); resolve('compact'); }
     function onAll() { cleanup(); resolve('all'); }
     function onSplit() { cleanup(); resolve('split'); }
     function onCancel() { cleanup(); resolve(null); }
+    function onBackdrop(e) { if (e.target === overlay) onCancel(); }
+    function onKey(e) { if (e.key === 'Escape') onCancel(); }
 
     uncatBtn.addEventListener('click', onUncat);
     uncatCompactBtn.addEventListener('click', onUncatCompact);
@@ -7578,8 +7691,178 @@ function showExportChoiceModal() {
     allBtn.addEventListener('click', onAll);
     splitBtn.addEventListener('click', onSplit);
     cancelBtn.addEventListener('click', onCancel);
+    overlay.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
   });
 }
+
+// ===== Quick Sort (Tags, Keywords & Dependency Rules) =====
+
+const quickSortModal = document.getElementById('quick-sort-modal');
+const quickSortSummary = document.getElementById('quick-sort-summary');
+const quickSortBody = document.getElementById('quick-sort-body');
+const quickSortCancelBtn = document.getElementById('quick-sort-cancel-btn');
+const quickSortApplyBtn = document.getElementById('quick-sort-apply-btn');
+const quickSortMenuBtn = document.getElementById('quick-sort-btn');
+
+let quickSortPending = null;
+
+function closeQuickSortModal() {
+  quickSortPending = null;
+  quickSortModal?.classList.add('hidden');
+}
+
+quickSortCancelBtn?.addEventListener('click', closeQuickSortModal);
+quickSortModal?.addEventListener('click', (e) => {
+  if (e.target === quickSortModal) closeQuickSortModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && quickSortModal && !quickSortModal.classList.contains('hidden')) {
+    e.preventDefault();
+    closeQuickSortModal();
+  }
+});
+
+quickSortMenuBtn?.addEventListener('click', () => {
+  closeDropdowns();
+  openQuickSortModal();
+});
+
+async function openQuickSortModal() {
+  if (!quickSortModal || !window.BeepQuickSort) return;
+  const allUncat = window.BeepSelection.dedupePrimaryMods(
+    mods.filter((m) => (m.category || UNCATEGORIZED) === UNCATEGORIZED && !m.shadowed),
+  );
+  const activeUncat = allUncat.filter((m) => m.active);
+  const targetMods = activeUncat.length > 0 ? activeUncat : allUncat;
+
+  if (targetMods.length === 0) {
+    setStatus(t('status.allSorted'), 'success');
+    return;
+  }
+
+  quickSortPending = null;
+  quickSortSummary.textContent = t('quickSort.fetching');
+  quickSortBody.innerHTML = '';
+  quickSortApplyBtn.disabled = true;
+  quickSortModal.classList.remove('hidden');
+
+  const workshopIds = [...new Set(
+    targetMods.filter((m) => m.source === 'steam').map(getWorkshopId).filter(Boolean),
+  )];
+  let workshopDetails = {};
+  if (workshopIds.length > 0 && window.api?.fetchWorkshopDetails) {
+    try {
+      workshopDetails = await window.api.fetchWorkshopDetails(workshopIds);
+    } catch {
+      workshopDetails = {};
+    }
+  }
+
+  ensureDefaultCategories();
+  const plan = window.BeepQuickSort.classifyModsForQuickSort(
+    targetMods,
+    categories,
+    workshopDetails || {},
+    mods,
+  );
+  quickSortPending = plan;
+  quickSortBody.innerHTML = '';
+
+  quickSortSummary.textContent = t('quickSort.summary', {
+    matched: plan.matched.length,
+    total: targetMods.length,
+    unmatched: plan.unmatched.length,
+  });
+
+  if (plan.matched.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'health-empty';
+    empty.textContent = t('quickSort.noneMatched');
+    quickSortBody.appendChild(empty);
+  } else {
+    quickSortApplyBtn.disabled = false;
+    for (const item of plan.matched) {
+      const row = document.createElement('label');
+      row.className = 'quick-sort-row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = true;
+      cb.dataset.filename = item.filename;
+
+      const name = document.createElement('span');
+      name.className = 'quick-sort-name';
+      name.textContent = item.displayName;
+      name.title = item.filename;
+
+      const arrow = document.createElement('span');
+      arrow.className = 'quick-sort-arrow';
+      arrow.textContent = '\u2192';
+
+      const catBadge = document.createElement('span');
+      catBadge.className = 'quick-sort-cat';
+      const catObj = categories.find((c) => c.id === item.targetCatId);
+      catBadge.textContent = catObj ? categoryLabel(catObj) : item.targetCatName;
+
+      const reason = document.createElement('span');
+      reason.className = 'quick-sort-reason';
+      const reasonKey = item.reasonType === 'tag'
+        ? 'quickSort.reasonTag'
+        : item.reasonType === 'dependency'
+          ? 'quickSort.reasonDependency'
+          : 'quickSort.reasonKeyword';
+      reason.textContent = t(reasonKey, { value: item.reasonDetail });
+
+      row.append(cb, name, arrow, catBadge, reason);
+      quickSortBody.appendChild(row);
+    }
+  }
+
+  if (plan.unmatched.length > 0) {
+    const unTitle = document.createElement('div');
+    unTitle.className = 'quick-sort-unmatched-title';
+    unTitle.textContent = t('quickSort.unmatchedTitle', { count: plan.unmatched.length });
+    quickSortBody.appendChild(unTitle);
+    for (const u of plan.unmatched) {
+      const row = document.createElement('div');
+      row.className = 'quick-sort-row';
+      const name = document.createElement('span');
+      name.className = 'quick-sort-name';
+      name.textContent = u.displayName;
+      name.title = u.filename;
+      row.appendChild(name);
+      quickSortBody.appendChild(row);
+    }
+  }
+}
+
+quickSortApplyBtn?.addEventListener('click', () => {
+  if (!quickSortPending) return;
+  const checked = new Set(
+    [...quickSortBody.querySelectorAll('input[type="checkbox"]:checked')].map((cb) => cb.dataset.filename),
+  );
+  const items = quickSortPending.matched.filter((item) => checked.has(item.filename));
+  closeQuickSortModal();
+  if (items.length === 0) {
+    setStatus(t('status.quickSortNone'), 'info');
+    return;
+  }
+
+  pushUndo();
+  let moved = 0;
+  for (const item of items) {
+    const mod = mods.find((m) => m.filename === item.filename && !m.shadowed)
+      || mods.find((m) => m.filename === item.filename);
+    if (mod) {
+      moveMod(mod, item.targetCatId, null, true);
+      moved += 1;
+    }
+  }
+  syncModCategories();
+  persistConfig();
+  renderColumns();
+  setStatus(t('status.quickSorted', { count: moved }), 'success');
+});
 
 function buildPromptHeader(catNames, expectedCount, endMarker) {
   let h = '';
@@ -9580,6 +9863,7 @@ async function init() {
       themeToggleCb.checked = true;
     }
     tutorialDismissed = config.tutorialDismissed || false;
+    hideUncatWarning = Boolean(config.hideUncatWarning);
     if (!tutorialDismissed) {
       tutorialModal.classList.remove('hidden');
     }

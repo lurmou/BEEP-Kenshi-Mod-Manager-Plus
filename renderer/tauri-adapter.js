@@ -222,7 +222,7 @@
     let pendingFrame = 0;
 
     const overlaysOpen = () =>
-      !!document.querySelector('.modal-overlay:not(.hidden), .context-menu:not(.hidden), .dropdown:not(.hidden), .panel-resize-handle.dragging');
+      !!document.querySelector('.modal-overlay:not(.hidden), .context-menu:not(.hidden), .dropdown:not(.hidden), .uncat-warning-popover:not(.hidden), .panel-resize-handle.dragging');
 
     const rectOf = (element) => {
       const rect = element.getBoundingClientRect();

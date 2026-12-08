@@ -279,23 +279,16 @@ fn chunk_ids<T>(items: &[T], chunk_size: usize) -> Vec<&[T]> {
     items.chunks(chunk_size).collect()
 }
 
-/// Port of steam-api.js fetchWorkshopDetails. Returns id -> { title, description, tags }.
-#[command]
-pub async fn fetch_workshop_details(
-    app: tauri::AppHandle,
-    workshop_ids: Vec<String>,
+const STEAM_WORKSHOP_DETAILS_ENDPOINT: &str =
+    "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
+
+async fn fetch_workshop_details_at(
+    client: &reqwest::Client,
+    endpoint: &str,
+    workshop_ids: &[String],
 ) -> Value {
-    if workshop_ids.is_empty() {
-        return json!({});
-    }
-
-    let client = match build_client(&app) {
-        Ok(c) => c,
-        Err(_) => return json!({}),
-    };
-
     let mut result = HashMap::new();
-    for (batch_idx, chunk) in chunk_ids(&workshop_ids, WORKSHOP_DETAILS_BATCH_SIZE)
+    for (batch_idx, chunk) in chunk_ids(workshop_ids, WORKSHOP_DETAILS_BATCH_SIZE)
         .into_iter()
         .enumerate()
     {
@@ -306,7 +299,7 @@ pub async fn fetch_workshop_details(
         }
 
         let response = client
-            .post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")
+            .post(endpoint)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(form)
             .send()
@@ -365,6 +358,24 @@ pub async fn fetch_workshop_details(
         }
     }
     Value::Object(result.into_iter().collect())
+}
+
+/// Port of steam-api.js fetchWorkshopDetails. Returns id -> { title, description, tags }.
+#[command]
+pub async fn fetch_workshop_details(
+    app: tauri::AppHandle,
+    workshop_ids: Vec<String>,
+) -> Value {
+    if workshop_ids.is_empty() {
+        return json!({});
+    }
+
+    let client = match build_client(&app) {
+        Ok(c) => c,
+        Err(_) => return json!({}),
+    };
+
+    fetch_workshop_details_at(&client, STEAM_WORKSHOP_DETAILS_ENDPOINT, &workshop_ids).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1007,5 +1018,95 @@ mod tests {
         assert_eq!(c250[0].len(), 100);
         assert_eq!(c250[1].len(), 100);
         assert_eq!(c250[2].len(), 50);
+    }
+
+    #[test]
+    fn fetch_workshop_details_batches_250_ids_over_real_http() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock steam listener");
+        let addr = listener.local_addr().unwrap();
+
+        let server = std::thread::spawn(move || {
+            let mut batch_sizes = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().expect("accept request");
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 2048];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    let n = stream.read(&mut chunk).expect("read http request");
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                            let headers = String::from_utf8_lossy(&raw[..pos]);
+                            for line in headers.lines() {
+                                if let Some(val) = line
+                                    .strip_prefix("content-length:")
+                                    .or_else(|| line.strip_prefix("Content-Length:"))
+                                {
+                                    content_len = val.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end {
+                        if raw.len() >= end + content_len {
+                            break;
+                        }
+                    }
+                }
+                let body = String::from_utf8_lossy(&raw[header_end.unwrap_or(0)..]).to_string();
+                let mut ids = Vec::new();
+                for pair in body.split('&') {
+                    if let Some((k, v)) = pair.split_once('=') {
+                        if k.starts_with("publishedfileids[") {
+                            ids.push(v.to_string());
+                        }
+                    }
+                }
+                batch_sizes.push(ids.len());
+                let details: Vec<Value> = ids
+                    .into_iter()
+                    .map(|id| {
+                        json!({
+                            "publishedfileid": id,
+                            "result": 1,
+                            "title": format!("Mod {id}"),
+                            "description": format!("Desc {id}"),
+                            "tags": [{ "tag": "UI" }],
+                            "time_updated": 1700000000i64,
+                            "file_size": 1024i64,
+                        })
+                    })
+                    .collect();
+                let payload = json!({ "response": { "publishedfiledetails": details } }).to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream.write_all(resp.as_bytes()).expect("write response");
+            }
+            batch_sizes
+        });
+
+        let ids: Vec<String> = (1000..1250).map(|i| i.to_string()).collect();
+        let client = reqwest::Client::new();
+        let endpoint = format!("http://{addr}/GetPublishedFileDetails/v1/");
+        let result = tauri::async_runtime::block_on(fetch_workshop_details_at(&client, &endpoint, &ids));
+
+        let batch_sizes = server.join().expect("join mock steam server");
+        assert_eq!(batch_sizes, vec![100, 100, 50]);
+        let obj = result.as_object().expect("workshop object");
+        assert_eq!(obj.len(), 250);
+        assert_eq!(obj["1000"]["title"], "Mod 1000");
+        assert_eq!(obj["1249"]["tags"][0], "UI");
     }
 }

@@ -103,6 +103,7 @@
       enableAll: true,
       disableAll: true,
       selectAll: true,
+      quickSort: isUncat,
       moveEarlier: !isUncat,
       moveLater: !isUncat,
       deleteCat: !isUncat,

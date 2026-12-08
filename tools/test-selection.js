@@ -18,6 +18,9 @@ const {
   computeSendToInsertion,
   computeImportedDiffActiveRemovals,
 } = require('../renderer/selection-helpers.js');
+const {
+  classifyModsForQuickSort,
+} = require('../renderer/quick-sort.js');
 
 function test(name, fn) {
   try {
@@ -145,7 +148,7 @@ test('applyBulkActiveState toggles duplicate copies in sync and counts unique ch
   assert.strictEqual(allMods[2].active, false);
 });
 
-test('getColumnMenuVisibility exposes bulk actions for uncategorized without category-only options', () => {
+test('getColumnMenuVisibility exposes bulk actions and quickSort only for uncategorized', () => {
   const uncat = getColumnMenuVisibility('uncategorized', 'uncategorized');
   assert.deepStrictEqual(uncat, {
     rename: false,
@@ -153,6 +156,7 @@ test('getColumnMenuVisibility exposes bulk actions for uncategorized without cat
     enableAll: true,
     disableAll: true,
     selectAll: true,
+    quickSort: true,
     moveEarlier: false,
     moveLater: false,
     deleteCat: false,
@@ -166,11 +170,44 @@ test('getColumnMenuVisibility exposes bulk actions for uncategorized without cat
     enableAll: true,
     disableAll: true,
     selectAll: true,
+    quickSort: false,
     moveEarlier: true,
     moveLater: true,
     deleteCat: true,
     showCatSeparators: true,
   });
+});
+
+test('classifyModsForQuickSort classifies by tags, keywords, and leaves meta-mods unmatched', () => {
+  const categories = [
+    { id: 'c-ui', name: 'UI, Graphics, Performance', order: 0 },
+    { id: 'c-anim', name: 'Animations', order: 1 },
+    { id: 'c-races', name: 'New Races & Race Edits', order: 2 },
+    { id: 'c-patches', name: 'Patches', order: 3 },
+    { id: 'c-trans', name: 'Translations', order: 4 },
+  ];
+  const targetMods = [
+    { filename: 'Universal Animation Patcher.mod', displayName: 'Universal Animation Patcher', source: 'steam', filePath: 'D:/ws/111/Universal Animation Patcher.mod' },
+    { filename: 'Nude Mod HD.mod', displayName: 'Nude Mod HD', source: 'local', filePath: 'D:/Mods/Nude Mod HD.mod' },
+    { filename: 'Nude Mod HD Races - JRPG Vanilla.mod', displayName: 'Nude Mod HD Races - JRPG Vanilla', source: 'local', filePath: 'D:/Mods/Nude Mod HD Races - JRPG Vanilla.mod' },
+    { filename: 'Mystery Steam Mod.mod', displayName: 'Mystery Steam Mod', source: 'steam', filePath: 'D:/ws/222/Mystery Steam Mod.mod', url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=222' },
+    { filename: 'AwesomeMod_CN.mod', displayName: 'Awesome Mod 汉化', source: 'local', filePath: 'D:/Mods/AwesomeMod_CN.mod' },
+    { filename: 'BEEP Kenshi Mod Manager Plus.mod', displayName: 'BEEP Kenshi Mod Manager Plus', source: 'local', filePath: 'D:/Mods/BEEP.mod' },
+  ];
+  const workshopDetails = {
+    '222': { title: 'Mystery Steam Mod', tags: ['Graphical', 'UI'] },
+  };
+
+  const plan = classifyModsForQuickSort(targetMods, categories, workshopDetails, targetMods);
+  const byFile = Object.fromEntries(plan.matched.map((m) => [m.filename, m]));
+
+  assert.strictEqual(byFile['Universal Animation Patcher.mod'].targetCatId, 'c-anim');
+  assert.strictEqual(byFile['Nude Mod HD.mod'].targetCatId, 'c-races');
+  assert.strictEqual(byFile['Nude Mod HD Races - JRPG Vanilla.mod'].targetCatId, 'c-races');
+  assert.strictEqual(byFile['Mystery Steam Mod.mod'].targetCatId, 'c-ui');
+  assert.strictEqual(byFile['Mystery Steam Mod.mod'].reasonType, 'tag');
+  assert.strictEqual(byFile['AwesomeMod_CN.mod'].targetCatId, 'c-trans');
+  assert.deepStrictEqual(plan.unmatched.map((u) => u.filename), ['BEEP Kenshi Mod Manager Plus.mod']);
 });
 
 test('getModMenuState computes single, shadowed, and mixed multi-select menu states', () => {
@@ -346,6 +383,12 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'redo-btn',
     'modpage-empty',
     'input-modal-extra',
+    'quick-sort-btn',
+    'quick-sort-modal',
+    'uncat-warning-wrap',
+    'uncat-warning-pill',
+    'uncat-warning-popover',
+    'set-show-uncat-warning',
   ];
   for (const id of requiredIds) {
     assert(html.includes(`id="${id}"`), `Missing #${id} in renderer/index.html`);
@@ -353,17 +396,21 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   }
 
   assert(html.includes('data-action="select-all"'), 'Missing select-all item in #context-menu');
+  assert(html.includes('data-action="quick-sort"'), 'Missing quick-sort item in #context-menu');
+  assert(html.includes('id="ai-export-warning" class="ai-export-warning hidden" data-i18n="aiExport.warning"'), '#ai-export-warning must have data-i18n');
   assert(html.includes('<script src="selection-helpers.js"></script>'), 'Missing selection-helpers.js script tag');
+  assert(html.includes('<script src="quick-sort.js"></script>'), 'Missing quick-sort.js script tag');
   assert(
-    html.indexOf('<script src="selection-helpers.js"></script>') < html.indexOf('<script src="app.js"></script>'),
-    'selection-helpers.js must load before app.js',
+    html.indexOf('<script src="quick-sort.js"></script>') < html.indexOf('<script src="app.js"></script>'),
+    'quick-sort.js must load before app.js',
   );
 
-  // Batch 1 static regressions
+  // Batch 1 & 1.5 static regressions
   const reorderMatches = appJs.match(/function reorderCategory\(/g) || [];
   assert.strictEqual(reorderMatches.length, 1, 'Dead duplicate reorderCategory must stay removed');
   assert(appJs.includes('payload.patchPath || payload.outputPath'), 'Partial translation patchPath key missing');
   assert(adapterJs.includes('.dropdown:not(.hidden)'), 'overlaysOpen must include dropdown menus');
+  assert(adapterJs.includes('.uncat-warning-popover:not(.hidden)'), 'overlaysOpen must include uncat warning popover');
   assert(adapterJs.includes('.panel-resize-handle.dragging'), 'overlaysOpen must include resize drags');
 
   const requiredKeys = [
@@ -399,6 +446,20 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'fcsGuard.saveAndLaunch',
     'fcsGuard.launchWithoutSaving',
     'detail.noModPage',
+    'aiExport.countUncat',
+    'aiExport.countCompact',
+    'aiExport.countAll',
+    'toolbar.quickSort',
+    'category.quickSort',
+    'uncatWarn.pill',
+    'uncatWarn.quickSort',
+    'uncatWarn.dontShowAgain',
+    'settings.showUncatWarning',
+    'drag.movingCount',
+    'drag.more',
+    'quickSort.title',
+    'quickSort.apply',
+    'status.quickSorted',
   ];
   for (const k of requiredKeys) {
     assert(typeof en[k] === 'string' && en[k].length > 0, `Missing en.json key: ${k}`);

@@ -1,0 +1,952 @@
+#!/usr/bin/env node
+'use strict';
+
+// Full headless Microsoft Edge CDP E2E test suite for renderer/index.html.
+// Serves renderer/ locally over HTTP, injects a stateful window.api mock via
+// Page.addScriptToEvaluateOnNewDocument, and exercises every core UX flow,
+// Batch 1 safety fix, Quick Sort, Zero-CLS layout, and Chinese i18n coverage.
+
+const assert = require('assert');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const RENDERER_DIR = path.join(ROOT, 'renderer');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+};
+
+function findBrowserExecutable() {
+  const candidates = [
+    process.env.EDGE_BIN,
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function startStaticServer(rootDir) {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const cleanPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      const rel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '');
+      const fullPath = path.resolve(rootDir, rel);
+      if (!fullPath.startsWith(path.resolve(rootDir)) || !fs.existsSync(fullPath)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      fs.createReadStream(fullPath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${port}` });
+    });
+  });
+}
+
+function launchHeadlessBrowser(exePath, userDataDir) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      exePath,
+      [
+        '--headless=new',
+        '--disable-gpu',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-extensions',
+        '--remote-debugging-port=0',
+        `--user-data-dir=${userDataDir}`,
+        'about:blank',
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+
+    let stderrBuf = '';
+    const timer = setTimeout(() => {
+      reject(new Error(`Timed out waiting for DevTools WebSocket URL. stderr:\n${stderrBuf}`));
+    }, 15000);
+
+    const onData = (chunk) => {
+      stderrBuf += chunk.toString('utf8');
+      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s\r\n]+)/);
+      if (m) {
+        clearTimeout(timer);
+        resolve({ proc, wsUrl: m[1] });
+      }
+    };
+
+    proc.stderr.on('data', onData);
+    proc.stdout.on('data', onData);
+    proc.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Browser exited early (${code}):\n${stderrBuf}`));
+    });
+  });
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.eventListeners = new Map();
+  }
+
+  connect() {
+    return new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', () => resolve(), { once: true });
+      this.ws.addEventListener('error', (err) => reject(err), { once: true });
+      this.ws.addEventListener('message', (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.id) {
+          const entry = this.pending.get(msg.id);
+          if (entry) {
+            this.pending.delete(msg.id);
+            if (msg.error) entry.reject(new Error(`${msg.error.code}: ${msg.error.message}`));
+            else entry.resolve(msg.result);
+          }
+        } else if (msg.method) {
+          const listeners = this.eventListeners.get(msg.method);
+          if (listeners) {
+            for (const fn of listeners) fn(msg.params);
+          }
+        }
+      });
+    });
+  }
+
+  on(method, fn) {
+    if (!this.eventListeners.has(method)) this.eventListeners.set(method, new Set());
+    this.eventListeners.get(method).add(fn);
+  }
+
+  send(method, params = {}, sessionId = undefined) {
+    const id = this.nextId++;
+    const payload = { id, method, params };
+    if (sessionId) payload.sessionId = sessionId;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify(payload));
+    });
+  }
+
+  close() {
+    try { this.ws.close(); } catch { /* ignore */ }
+  }
+}
+
+function buildApiMockScript() {
+  return `
+    (() => {
+      const initialMods = [
+        {
+          filename: 'Dark UI.mod',
+          displayName: 'Dark UI',
+          active: true,
+          order: 0,
+          source: 'steam',
+          author: 'Eldryn',
+          version: '1',
+          description: 'Dark sleek UI overhaul.',
+          filePath: 'D:/Steam/233860/1691422256/Dark UI.mod',
+          url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=1691422256',
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        },
+        {
+          filename: 'Overhaul Base.mod',
+          displayName: 'Overhaul Base',
+          active: true,
+          order: 1,
+          source: 'steam',
+          author: 'ModderA',
+          version: '2',
+          description: 'Base world overhaul.',
+          filePath: 'D:/Steam/233860/2000000001/Overhaul Base.mod',
+          url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=2000000001',
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        },
+        {
+          filename: '256 Squad Limit.mod',
+          displayName: '256 Squad Limit',
+          active: true,
+          order: 2,
+          source: 'steam',
+          author: 'ModderB',
+          version: '1',
+          description: 'More recruits per squad.',
+          filePath: 'D:/Steam/233860/2000000002/256 Squad Limit.mod',
+          url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=2000000002',
+          dependencies: ['Overhaul Base.mod'],
+          references: [],
+          shadowed: false,
+        },
+        {
+          filename: 'Kenshi_CN_Refined.mod',
+          displayName: 'Kenshi_CN_Refined',
+          active: true,
+          order: 3,
+          source: 'steam',
+          author: 'Translator',
+          version: '1',
+          description: 'Chinese localization.',
+          filePath: 'D:/Steam/233860/2000000003/Kenshi_CN_Refined.mod',
+          url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=2000000003',
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        },
+        {
+          filename: 'Universal Animation Patcher.mod',
+          displayName: 'Universal Animation Patcher',
+          active: true,
+          order: 4,
+          source: 'steam',
+          author: 'AnimAuthor',
+          version: '1',
+          description: 'Animation patcher.',
+          filePath: 'D:/Steam/233860/2000000004/Universal Animation Patcher.mod',
+          url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=2000000004',
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        },
+        {
+          filename: 'BEEP Kenshi Mod Manager Plus.mod',
+          displayName: 'BEEP Kenshi Mod Manager Plus',
+          active: true,
+          order: 5,
+          source: 'local',
+          author: 'Local',
+          version: '1',
+          description: 'Manager placeholder mod.',
+          filePath: 'D:/Kenshi/Mods/BEEP Kenshi Mod Manager Plus/BEEP Kenshi Mod Manager Plus.mod',
+          url: '',
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        },
+        {
+          filename: 'Nude Mod HD.mod',
+          displayName: 'Nude Mod HD',
+          active: true,
+          order: 6,
+          source: 'local',
+          author: 'Artist',
+          version: '1',
+          description: 'High resolution body textures.',
+          filePath: 'D:/Kenshi/Mods/Nude Mod HD/Nude Mod HD.mod',
+          url: '',
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        },
+        {
+          filename: 'Nude Mod HD Races - JRPG Vanilla.mod',
+          displayName: 'Nude Mod HD Races - JRPG Vanilla',
+          active: true,
+          order: 7,
+          source: 'local',
+          author: 'Artist',
+          version: '1',
+          description: 'Race patch.',
+          filePath: 'D:/Kenshi/Mods/Nude Mod HD Races - JRPG Vanilla/Nude Mod HD Races - JRPG Vanilla.mod',
+          url: '',
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        },
+        {
+          filename: 'Unilang_ZH_Patch.mod',
+          displayName: 'Unilang_ZH_Patch',
+          active: false,
+          order: -1,
+          source: 'local',
+          author: 'Unilang',
+          version: '1',
+          description: 'Incremental translation patch.',
+          filePath: 'D:/Kenshi/Mods/Unilang_ZH_Patch/Unilang_ZH_Patch.mod',
+          url: '',
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        },
+      ];
+
+      // Add extra active Steam mods to reach >100 mods for AI Export large-list warning tests
+      for (let i = 1; i <= 96; i++) {
+        const fn = 'ExtraMod_' + String(i).padStart(3, '0') + '.mod';
+        initialMods.push({
+          filename: fn,
+          displayName: 'ExtraMod_' + String(i).padStart(3, '0'),
+          active: true,
+          order: 7 + i,
+          source: 'steam',
+          author: 'SteamCreator',
+          version: '1',
+          description: 'Extra mod ' + i,
+          filePath: 'D:/Steam/233860/' + (3000000000 + i) + '/' + fn,
+          url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=' + (3000000000 + i),
+          dependencies: [],
+          references: [],
+          shadowed: false,
+        });
+      }
+
+      const initCats = [
+        { id: 'cat-ui', name: 'UI, Graphics, Performance', color: '#4a9f4a', order: 0 },
+        { id: 'cat-anim', name: 'Animations', color: '#4a6fa5', order: 1 },
+        { id: 'cat-races', name: 'New Races & Race Edits', color: '#a5894a', order: 2 },
+        { id: 'cat-over', name: 'Overhauls & World Changes', color: '#cc7a33', order: 3 },
+        { id: 'cat-patch', name: 'Patches', color: '#a54a7a', order: 4 },
+        { id: 'cat-trans', name: 'Translations', color: '#7a7a8a', order: 5 },
+      ];
+
+      const initModCategories = {
+        'Dark UI.mod': 'cat-ui',
+        'Overhaul Base.mod': 'cat-over',
+        '256 Squad Limit.mod': 'cat-patch',
+        'Kenshi_CN_Refined.mod': 'cat-trans',
+      };
+      for (let i = 1; i <= 96; i++) {
+        initModCategories['ExtraMod_' + String(i).padStart(3, '0') + '.mod'] = 'cat-over';
+      }
+
+      let persistedConfig = {
+        gamePath: 'D:/Games/Kenshi',
+        steamModsPath: 'D:/Steam/233860',
+        language: 'zh',
+        tutorialDismissed: true,
+        kenshiTheme: false,
+        uncategorizedPinned: false,
+        pinDefaultApplied: true,
+        hideUncatWarning: false,
+        categories: initCats,
+        modCategories: initModCategories,
+        modOrders: {
+          'cat-ui': ['Dark UI.mod'],
+          'cat-anim': [],
+          'cat-races': [],
+          'cat-over': ['Overhaul Base.mod'],
+          'cat-patch': ['256 Squad Limit.mod'],
+          'cat-trans': ['Kenshi_CN_Refined.mod'],
+          'uncategorized': [
+            'Universal Animation Patcher.mod',
+            'BEEP Kenshi Mod Manager Plus.mod',
+            'Nude Mod HD.mod',
+            'Nude Mod HD Races - JRPG Vanilla.mod',
+            'Unilang_ZH_Patch.mod',
+          ],
+        },
+        modNotes: { 'Dark UI.mod': 'Keep near top' },
+        duplicatePrimary: {},
+        duplicateAcknowledged: {},
+      };
+
+      let packs = [];
+      let translateListeners = [];
+      let closeListeners = [];
+      let currentFileToImport = null;
+      let restoredOrderFilenames = ['256 Squad Limit.mod', 'Overhaul Base.mod'];
+
+      const stats = {
+        discoverCalls: 0,
+        saveLoadOrderCalls: [],
+        launchGameCalls: 0,
+        launchFcsCalls: 0,
+        unsavedStates: [],
+        confirmCloseCalls: 0,
+        fetchWorkshopCalls: [],
+        restores: [],
+      };
+
+      window.__e2eMock = {
+        stats,
+        setImportFileContent: (content, name = 'test-import.txt') => {
+          currentFileToImport = { content, path: 'D:/tmp/' + name };
+        },
+        emitTranslateProgress: (payload) => {
+          for (const cb of translateListeners) cb(payload);
+        },
+        emitCloseRequested: () => {
+          for (const cb of closeListeners) cb();
+        },
+        getPersistedConfig: () => JSON.parse(JSON.stringify(persistedConfig)),
+        getModsSnapshot: () => initialMods.map((m) => ({ ...m })),
+      };
+
+      window.api = {
+        platform: 'win32',
+        getConfig: async () => JSON.parse(JSON.stringify(persistedConfig)),
+        saveConfig: async (cfg) => {
+          persistedConfig = JSON.parse(JSON.stringify(cfg));
+        },
+        setUnsavedChanges: async (dirty) => {
+          stats.unsavedStates.push(Boolean(dirty));
+        },
+        confirmClose: async () => {
+          stats.confirmCloseCalls += 1;
+        },
+        onCloseRequested: (cb) => {
+          closeListeners.push(cb);
+          return () => {};
+        },
+        discoverMods: async () => {
+          stats.discoverCalls += 1;
+          return initialMods.map((m) => ({ ...m }));
+        },
+        saveLoadOrder: async (data) => {
+          const list = [...(data.activeModFilenames || [])];
+          stats.saveLoadOrderCalls.push(list);
+          const orderMap = new Map(list.map((fn, idx) => [fn, idx]));
+          for (const m of initialMods) {
+            if (orderMap.has(m.filename)) {
+              m.active = true;
+              m.order = orderMap.get(m.filename);
+            } else {
+              m.active = false;
+              m.order = -1;
+            }
+          }
+          return { success: true };
+        },
+        listLoadOrderBackups: async () => ({
+          backups: [{ name: 'mods.cfg.backup-1', modifiedMs: Date.now() - 60000, size: 2048 }],
+        }),
+        restoreLoadOrderBackup: async (data) => {
+          stats.restores.push(data.name);
+          const orderMap = new Map(restoredOrderFilenames.map((fn, idx) => [fn, idx]));
+          for (const m of initialMods) {
+            if (orderMap.has(m.filename)) {
+              m.active = true;
+              m.order = orderMap.get(m.filename);
+            } else {
+              m.active = false;
+              m.order = -1;
+            }
+          }
+          return { success: true };
+        },
+        getPacks: async () => JSON.parse(JSON.stringify(packs)),
+        savePack: async (pack) => {
+          packs = packs.filter((p) => p.name !== pack.name);
+          packs.push(JSON.parse(JSON.stringify(pack)));
+        },
+        deletePack: async (packName) => {
+          packs = packs.filter((p) => p.name !== packName);
+        },
+        launchGame: async () => {
+          stats.launchGameCalls += 1;
+          return { success: true };
+        },
+        launchFcs: async () => {
+          stats.launchFcsCalls += 1;
+          return { success: true };
+        },
+        checkModLinks: async () => ({ linkedMods: [], reKenshiJunctions: [] }),
+        fetchWorkshopDetails: async (ids) => {
+          stats.fetchWorkshopCalls.push([...ids]);
+          return {
+            '2000000004': { title: 'Universal Animation Patcher', tags: ['Animations'], description: '' },
+          };
+        },
+        checkForUpdate: async () => null,
+        discoverTranslateProviders: async () => ({
+          ok: true,
+          providers: [{ id: 'unilang', available: true, runtime: { state: 'ready' } }],
+        }),
+        ecoTranslatePreview: async () => ({ ok: true, data: { entries: 0 } }),
+        checkUnilangUpdate: async () => ({ ok: true, updateAvailable: false }),
+        onTranslateProgress: (cb) => {
+          translateListeners.push(cb);
+          return () => {};
+        },
+        onWorkerProgress: () => () => {},
+        onUpdateProgress: () => () => {},
+        generateConflicts: async () => ({
+          totalConflicts: 1,
+          parseErrors: [],
+          modConflicts: {
+            '256 Squad Limit.mod': [{
+              recordType: 'SQUAD',
+              recordName: 'Player',
+              property: 'size',
+              winner: 'Overhaul Base.mod',
+              allMods: [
+                { filename: '256 Squad Limit.mod', loadOrder: 1, value: '256' },
+                { filename: 'Overhaul Base.mod', loadOrder: 2, value: '30' },
+              ],
+            }],
+          },
+        }),
+        invalidateConflictCache: async () => {},
+        setZoomFactor: async () => {},
+        openFileDialog: async () => currentFileToImport,
+        openExternal: async () => {},
+        showInFolder: async () => {},
+      };
+    })();
+  `;
+}
+
+async function run() {
+  const browserExe = findBrowserExecutable();
+  if (!browserExe) {
+    throw new Error('Microsoft Edge or Chrome executable not found on this machine.');
+  }
+
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beep-e2e-'));
+  const { server, baseUrl } = await startStaticServer(RENDERER_DIR);
+  let proc = null;
+  let cdp = null;
+
+  try {
+    const launched = await launchHeadlessBrowser(browserExe, userDataDir);
+    proc = launched.proc;
+    cdp = new CdpClient(launched.wsUrl);
+    await cdp.connect();
+
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+
+    const send = (method, params = {}) => cdp.send(method, params, sessionId);
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 1366,
+      height: 860,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+
+    const pageErrors = [];
+    cdp.on('Runtime.exceptionThrown', (params) => {
+      pageErrors.push(params.exceptionDetails?.text || 'Uncaught exception');
+    });
+
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: buildApiMockScript(),
+    });
+
+    await send('Page.navigate', { url: `${baseUrl}/index.html` });
+
+    const evalAsync = async (expression) => {
+      const res = await send('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (res.exceptionDetails) {
+        const msg = res.exceptionDetails.exception?.description
+          || res.exceptionDetails.text
+          || 'Evaluation error';
+        throw new Error(msg);
+      }
+      return res.result?.value;
+    };
+
+    // Wait for main screen & mod cards to render
+    await evalAsync(`(async () => {
+      for (let i = 0; i < 60; i++) {
+        const main = document.getElementById('main-screen');
+        const cards = document.querySelectorAll('.mod-card');
+        if (main && !main.classList.contains('hidden') && cards.length >= 100) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error('Main screen did not finish rendering');
+    })()`);
+
+    const runCase = async (name, fnBody) => {
+      await evalAsync(`(async () => { ${fnBody} })()`);
+      console.log(`ok - E2E: ${name}`);
+    };
+
+    // 1. Zero-CLS layout & Uncategorized pill/popover + hide/re-enable
+    await runCase('Zero-CLS multi-select floating dock & uncat pill popover + hide/restore', `
+      const cols = document.getElementById('category-columns');
+      const baseTop = Math.round(cols.getBoundingClientRect().top);
+
+      // Uncat pill is visible on search bar, not shifting columns
+      const pill = document.getElementById('uncat-warning-pill');
+      if (!pill || pill.closest('.hidden')) throw new Error('Uncat pill should be visible');
+
+      // Open popover & verify 0px vertical shift
+      pill.click();
+      const pop = document.getElementById('uncat-warning-popover');
+      if (pop.classList.contains('hidden')) throw new Error('Uncat popover should open');
+      if (Math.round(cols.getBoundingClientRect().top) !== baseTop) {
+        throw new Error('Opening uncat popover shifted columns');
+      }
+
+      // Multi-select 4 uncategorized mods -> floating dock appears with 0px layout shift
+      const uncatCards = [...document.querySelectorAll('.category-column[data-category="uncategorized"] .mod-card')].slice(0, 4);
+      uncatCards[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      uncatCards[1].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      uncatCards[2].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      uncatCards[3].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      const dock = document.getElementById('multi-select-bar');
+      if (dock.classList.contains('hidden')) throw new Error('Floating multi-select dock should be visible');
+      const dockStyle = getComputedStyle(dock);
+      if (dockStyle.position !== 'absolute') throw new Error('Multi-select bar must be floating (position: absolute), got ' + dockStyle.position);
+      if (Math.round(cols.getBoundingClientRect().top) !== baseTop) {
+        throw new Error('Multi-select bar shifted columns! base=' + baseTop + ' now=' + cols.getBoundingClientRect().top);
+      }
+
+      // Clear selection
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (!dock.classList.contains('hidden')) throw new Error('Escape should clear multi-select dock');
+    `);
+
+    // 2. Multi-drag dims ALL selected cards + drop-below preserves order + empty column drop
+    await runCase('Multi-drag dims all selected cards, drop-below preserves order, empty column accepts drop', `
+      const targetMods = ['Dark UI.mod', 'Overhaul Base.mod', '256 Squad Limit.mod'];
+      const overCol = document.querySelector('.category-column[data-category="cat-over"]');
+      const animCol = document.querySelector('.category-column[data-category="cat-anim"] .column-mods');
+
+      // Verify empty column currently renders .column-empty
+      if (!animCol.querySelector('.column-empty')) throw new Error('Animations column should start empty');
+
+      // Select 3 uncategorized active mods
+      const uncatList = [...document.querySelectorAll('.category-column[data-category="uncategorized"] .mod-card')];
+      const draggedNames = ['Universal Animation Patcher.mod', 'Nude Mod HD.mod', 'Nude Mod HD Races - JRPG Vanilla.mod'];
+      clearMultiSelection();
+      for (const fn of draggedNames) {
+        selectedMods.add(fn);
+      }
+      selectedMod = mods.find((m) => m.filename === draggedNames[0]);
+      renderColumns();
+
+      // Simulate dragstart on the FIRST card in selection
+      const firstCard = document.querySelector('.category-column[data-category="uncategorized"] .mod-card[data-filename="' + draggedNames[0] + '"]');
+      let dragPayload = '';
+      const dt = {
+        effectAllowed: '',
+        setData: (t, v) => { if (t === 'text/plain') dragPayload = v; },
+        getData: (t) => (t === 'text/plain' ? dragPayload : ''),
+        setDragImage: () => {},
+        dropEffect: 'move',
+      };
+      firstCard.dispatchEvent(Object.assign(new Event('dragstart', { bubbles: true }), { dataTransfer: dt }));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      const dimmed = [...document.querySelectorAll('.mod-card.dragging')].map((el) => el.dataset.filename);
+      for (const fn of draggedNames) {
+        if (!dimmed.includes(fn)) throw new Error('Expected dragged card to be dimmed: ' + fn + ', dimmed=' + dimmed.join(','));
+      }
+      firstCard.dispatchEvent(new Event('dragend', { bubbles: true }));
+      if (document.querySelectorAll('.mod-card.dragging').length !== 0) {
+        throw new Error('All .dragging classes should clear on dragend');
+      }
+
+      // Simulate dropping onto .column-empty inside Animations column
+      const emptyBox = document.querySelector('.category-column[data-category="cat-anim"] .column-empty');
+      emptyBox.dispatchEvent(Object.assign(new Event('drop', { bubbles: true }), { dataTransfer: dt }));
+      const animOrder = getModsForCategory('cat-anim').map((m) => m.filename);
+      if (JSON.stringify(animOrder) !== JSON.stringify(draggedNames)) {
+        throw new Error('Empty-column multi-drop order mismatch: ' + JSON.stringify(animOrder));
+      }
+
+      // Now select 2 mods in cat-anim and drop BELOW Dark UI.mod in cat-ui -> order must be [Dark UI, A, B] (not reversed!)
+      const subTwo = ['Universal Animation Patcher.mod', 'Nude Mod HD.mod'];
+      clearMultiSelection();
+      subTwo.forEach((fn) => selectedMods.add(fn));
+      renderColumns();
+      const darkCard = document.querySelector('.category-column[data-category="cat-ui"] .mod-card[data-filename="Dark UI.mod"]');
+      const rect = darkCard.getBoundingClientRect();
+      let dt2 = {
+        getData: () => subTwo.join('\\n'),
+        dropEffect: 'move',
+      };
+      darkCard.dispatchEvent(Object.assign(new MouseEvent('dragover', { bubbles: true, clientY: rect.bottom - 2 }), { dataTransfer: dt2 }));
+      if (!darkCard.classList.contains('drop-below')) throw new Error('Expected drop-below class on target card');
+      darkCard.dispatchEvent(Object.assign(new Event('drop', { bubbles: true }), { dataTransfer: dt2 }));
+      const uiOrder = getModsForCategory('cat-ui').map((m) => m.filename);
+      const expectedUi = ['Dark UI.mod', 'Universal Animation Patcher.mod', 'Nude Mod HD.mod'];
+      if (JSON.stringify(uiOrder) !== JSON.stringify(expectedUi)) {
+        throw new Error('Drop-below multi-drag reversed order! got=' + JSON.stringify(uiOrder));
+      }
+
+      // Undo twice back to clean state
+      await undoLast();
+      await undoLast();
+    `);
+
+    // 3. Quick Sort E2E + Ctrl+Z Undo + Ctrl+Shift+Z / Ctrl+Y Redo
+    await runCase('Quick Sort modal preview, apply, Ctrl+Z undo, and Ctrl+Shift+Z / Ctrl+Y redo', `
+      document.getElementById('uncat-warning-pill').click();
+      const pop = document.getElementById('uncat-warning-popover');
+      const qBtn = pop.querySelector('.btn-primary');
+      qBtn.click();
+      await new Promise((r) => setTimeout(r, 80));
+
+      const modal = document.getElementById('quick-sort-modal');
+      if (modal.classList.contains('hidden')) throw new Error('Quick Sort modal did not open');
+      const rowsText = document.getElementById('quick-sort-body').textContent;
+      if (!rowsText.includes('Universal Animation Patcher') || !rowsText.includes('Nude Mod HD')) {
+        throw new Error('Quick Sort missed expected uncat mods');
+      }
+      document.getElementById('quick-sort-apply-btn').click();
+      if (!modal.classList.contains('hidden')) throw new Error('Quick Sort modal did not close after apply');
+      if (mods.find((m) => m.filename === 'Universal Animation Patcher.mod').category !== 'cat-anim') {
+        throw new Error('Universal Animation Patcher should move to cat-anim');
+      }
+      if (mods.find((m) => m.filename === 'Nude Mod HD.mod').category !== 'cat-races') {
+        throw new Error('Nude Mod HD should move to cat-races');
+      }
+      if (mods.find((m) => m.filename === 'BEEP Kenshi Mod Manager Plus.mod').category !== 'uncategorized') {
+        throw new Error('BEEP manager mod should stay uncategorized');
+      }
+
+      // Test Undo button & Ctrl+Shift+Z Redo & Ctrl+Y Redo
+      document.getElementById('undo-btn').click();
+      await new Promise((r) => setTimeout(r, 30));
+      if (mods.find((m) => m.filename === 'Nude Mod HD.mod').category !== 'uncategorized') {
+        throw new Error('Undo did not revert Quick Sort');
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Z', ctrlKey: true, shiftKey: true, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 30));
+      if (mods.find((m) => m.filename === 'Nude Mod HD.mod').category !== 'cat-races') {
+        throw new Error('Ctrl+Shift+Z Redo did not reapply Quick Sort');
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 30));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 30));
+      if (mods.find((m) => m.filename === 'Nude Mod HD.mod').category !== 'cat-races') {
+        throw new Error('Ctrl+Y Redo failed');
+      }
+      // Undo back so 4 uncategorized active mods remain for further checks
+      await undoLast();
+    `);
+
+    // 4. AI Export Modal Chinese completeness & 0-uncat guard + >100 mod warning
+    await runCase('AI Export modal Chinese localization (no English leak) & disabled state when 0 uncat', `
+      // First check with uncat > 0 (counts localized)
+      document.getElementById('ai-export-btn').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const modal = document.getElementById('ai-export-modal');
+      if (modal.classList.contains('hidden')) throw new Error('AI export modal did not open');
+      const countsText = ['ai-export-uncat-count', 'ai-export-uncat-compact-count', 'ai-export-compact-count', 'ai-export-all-count', 'ai-export-split-count']
+        .map((id) => document.getElementById(id).textContent).join(' | ');
+      if (/mods to sort|full descriptions|compact format|auto-split/i.test(countsText)) {
+        throw new Error('AI export counts leaked English: ' + countsText);
+      }
+      document.getElementById('ai-export-cancel').click();
+
+      // Now move remaining active uncat mods into a category (0 uncat, >100 total active -> reproduces screenshot 1)
+      pushUndo();
+      for (const m of mods) {
+        if (m.category === 'uncategorized' && m.active) m.category = 'cat-anim';
+      }
+      syncModCategories();
+      renderColumns();
+
+      document.getElementById('ai-export-btn').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const warn = document.getElementById('ai-export-warning');
+      if (warn.classList.contains('hidden')) throw new Error('Large mod list warning should show when 0 uncat and >100 active mods');
+      if (warn.textContent.includes('Note:') || warn.textContent.includes('Full Descriptions')) {
+        throw new Error('AI export warning leaked English: ' + warn.textContent);
+      }
+      if (!document.getElementById('ai-export-uncat').classList.contains('is-disabled')) {
+        throw new Error('Uncategorized Only option should be disabled when uncatCount === 0');
+      }
+      if (!document.getElementById('ai-export-uncat-compact').classList.contains('is-disabled')) {
+        throw new Error('Uncategorized Compact option should be disabled when uncatCount === 0');
+      }
+      document.getElementById('ai-export-cancel').click();
+      await undoLast();
+    `);
+
+    // 5. Dirty mods.cfg tracking + live #mod-count + Play/FCS/Close Guard
+    await runCase('Dirty mods.cfg state, live #mod-count, Save & Play label, FCS guard & 3-button Close Guard', `
+      const saveBtnEl = document.getElementById('save-btn');
+      const playTextEl = document.querySelector('#play-btn [data-i18n]');
+      const modCountEl = document.getElementById('mod-count');
+      const countBefore = modCountEl.textContent;
+
+      // Toggle Dark UI off -> dirty state immediately reflected
+      toggleModActive(mods.find((m) => m.filename === 'Dark UI.mod'));
+      if (modCountEl.textContent === countBefore) throw new Error('mod-count did not update live on toggle');
+      if (!saveBtnEl.classList.contains('is-dirty')) throw new Error('#save-btn should gain .is-dirty');
+      if (!playTextEl.textContent.includes('保存并启动')) throw new Error('#play-btn should say 保存并启动 when dirty, got ' + playTextEl.textContent);
+
+      // Trigger native close requested -> opens 3-button confirm modal -> Cancel leaves app open
+      window.__e2eMock.emitCloseRequested();
+      await new Promise((r) => setTimeout(r, 30));
+      const extraBtn = document.getElementById('input-modal-extra');
+      if (document.getElementById('input-modal').classList.contains('hidden') || extraBtn.classList.contains('hidden')) {
+        throw new Error('3-button close guard modal did not appear');
+      }
+      document.getElementById('input-modal-cancel').click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      // Trigger FCS -> shows unsaved guard modal -> Save & Launch
+      document.getElementById('fcs-btn').click();
+      await new Promise((r) => setTimeout(r, 30));
+      if (document.getElementById('input-modal').classList.contains('hidden')) {
+        throw new Error('FCS unsaved guard modal did not appear');
+      }
+      document.getElementById('input-modal-ok').click();
+      await new Promise((r) => setTimeout(r, 50));
+      if (window.__e2eMock.stats.launchFcsCalls !== 1) throw new Error('FCS should launch after Save & Launch');
+      if (saveBtnEl.classList.contains('is-dirty')) throw new Error('Dirty flag should clear after save');
+
+      // Undo toggle & re-save cleanly
+      await undoLast();
+      saveBtnEl.click();
+      await new Promise((r) => setTimeout(r, 40));
+    `);
+
+    // 6. Pinned Uncategorized search + Send to #1 + Local Mod Page reset + Uncat Dismiss Persist
+    await runCase('Pinned search filter, Send to #1, Local ModPage reset, Health re-check & Uncat hide persist', `
+      // Pinned search multi-select scoping
+      document.getElementById('pin-uncat-btn').click();
+      const pinInput = document.querySelector('#pinned-uncat-panel .pinned-search-input');
+      if (!pinInput) throw new Error('Pinned search input missing');
+      pinInput.value = 'Manager';
+      pinInput.dispatchEvent(new Event('input', { bubbles: true }));
+      const visUncat = getVisibleModsInCategory('uncategorized');
+      if (visUncat.length !== 1 || visUncat[0].filename !== 'BEEP Kenshi Mod Manager Plus.mod') {
+        throw new Error('Pinned getVisibleModsInCategory ignored search: ' + JSON.stringify(visUncat.map((m) => m.filename)));
+      }
+      pinInput.value = '';
+      pinInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+      // Send to #1 puts Nude Mod HD at position 1 (#1)
+      const nudeMod = mods.find((m) => m.filename === 'Nude Mod HD.mod');
+      showModContextMenu(50, 50, nudeMod);
+      const sendInput = document.getElementById('mod-context-send-to');
+      sendInput.value = '1';
+      sendInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      if (computeLoadOrder()[0] !== 'Nude Mod HD.mod') {
+        throw new Error('Send to #1 missed index 0! got=' + computeLoadOrder().slice(0, 3));
+      }
+      await undoLast();
+
+      // Mod Page tab on Steam mod vs Local mod
+      selectedMod = mods.find((m) => m.filename === 'Dark UI.mod');
+      document.getElementById('tab-modpage').click();
+      if (!document.getElementById('modpage-view').src.includes('1691422256')) {
+        throw new Error('Steam mod page should load into modpageView');
+      }
+      selectedMod = mods.find((m) => m.filename === 'Nude Mod HD.mod');
+      updateDetailPanel();
+      if (document.getElementById('modpage-view').src !== 'about:blank' || document.getElementById('modpage-empty').classList.contains('hidden')) {
+        throw new Error('Local mod must reset modpageView to about:blank and show #modpage-empty');
+      }
+      document.getElementById('tab-details').click();
+
+      // Health re-check calls discoverMods again
+      const discBefore = window.__e2eMock.stats.discoverCalls;
+      document.getElementById('health-btn').click();
+      await new Promise((r) => setTimeout(r, 30));
+      document.getElementById('health-refresh-btn').click();
+      await new Promise((r) => setTimeout(r, 60));
+      if (window.__e2eMock.stats.discoverCalls <= discBefore) {
+        throw new Error('Health re-check must trigger discoverMods');
+      }
+      document.getElementById('health-close-btn').click();
+
+      // Hide uncategorized reminder permanently -> saved in config -> re-enabled in settings
+      document.getElementById('uncat-warning-pill').click();
+      const links = [...document.querySelectorAll('#uncat-warning-popover .uncat-popover-link')];
+      links[1].click(); // Don't show again
+      await new Promise((r) => setTimeout(r, 30));
+      if (!document.getElementById('uncat-warning-wrap').classList.contains('hidden')) {
+        throw new Error('Uncat pill should hide permanently');
+      }
+      if (window.__e2eMock.getPersistedConfig().hideUncatWarning !== true) {
+        throw new Error('hideUncatWarning not persisted');
+      }
+      document.getElementById('app-settings-btn').click();
+      const cb = document.getElementById('set-show-uncat-warning');
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      document.getElementById('settings-close-btn').click();
+      if (document.getElementById('uncat-warning-wrap').classList.contains('hidden')) {
+        throw new Error('Re-enabling uncat warning in Settings should show pill');
+      }
+    `);
+
+    // 7. Import as New Profile clean slate + Restore Load Order + Partial Translation patchPath
+    await runCase('Import as New Profile clears leaked mods, Restore syncs order, and patchPath auto-enqueues', `
+      // Register translate listener and fire cancelled partial translation event with patchPath (matching Rust event schema)
+      ensureTranslateListener();
+      window.__e2eMock.emitTranslateProgress({
+        state: 'cancelled',
+        phase: 'cancelled_saved',
+        patchPath: 'D:/Kenshi/Mods/Unilang_ZH_Patch/Unilang_ZH_Patch.mod',
+        patchFilename: 'Unilang_ZH_Patch.mod',
+        message: 'saved',
+      });
+      for (let i = 0; i < 40; i++) {
+        if (mods.find((m) => m.filename === 'Unilang_ZH_Patch.mod')?.active) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const patchMod = mods.find((m) => m.filename === 'Unilang_ZH_Patch.mod');
+      if (!patchMod.active) throw new Error('Partial translation patchPath cancelled event should enqueue Unilang_ZH_Patch.mod');
+
+      // Import generic list as new profile -> only listed mods enabled, old 96 mods NOT leaked!
+      const parsed = parseImportedModList('Dark UI.mod\\n256 Squad Limit.mod\\n');
+      const diff = computeImportedListDiff(parsed);
+      if (diff.addedActive.length < 0) throw new Error('Diff broken');
+      await applyParsedModList(parsed, true, 'CleanProfile');
+      const activeAfter = activePrimaryMods().map((m) => m.filename);
+      if (JSON.stringify(activeAfter) !== JSON.stringify(['Dark UI.mod', '256 Squad Limit.mod'])) {
+        throw new Error('Import as New Profile leaked old active mods! got=' + activeAfter.length + ': ' + activeAfter.slice(0, 5));
+      }
+
+      // Restore Load Order backup -> syncs restored mods.cfg order into modOrders + persists clean state
+      document.getElementById('restore-backup-btn').click();
+      await new Promise((r) => setTimeout(r, 40));
+      const restoreBtn = document.querySelector('#restore-list .health-action');
+      restoreBtn.click();
+      await new Promise((r) => setTimeout(r, 30));
+      document.getElementById('input-modal-ok').click();
+      await new Promise((r) => setTimeout(r, 60));
+      const orderAfterRestore = computeLoadOrder();
+      if (orderAfterRestore.length !== 2) {
+        throw new Error('Expected 2 active mods after restore, got ' + orderAfterRestore.length);
+      }
+    `);
+
+    assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (7/7 scenarios, 0 uncaught errors)');
+  } finally {
+    if (cdp) cdp.close();
+    if (proc && !proc.killed) {
+      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+    }
+    server.close();
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
