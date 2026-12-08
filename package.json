@@ -20,6 +20,7 @@
     "tauri:build": "tauri build",
     "tauri:zip": "node tools/zip-tauri.js",
     "workshop:stage": "node tools/stage-workshop.js",
+    "release:all": "node tools/release-all.js",
     "manifest": "node tools/make-version-json.js"
   },
   "build": {
