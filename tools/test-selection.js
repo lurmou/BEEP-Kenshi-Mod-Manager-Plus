@@ -422,6 +422,18 @@ test('modMatchesFacet evaluates all board filter facets including has-note clean
   assert.strictEqual(modMatchesFacet(steamMod, 'conflicts', ctx), true);
   assert.strictEqual(modMatchesFacet(steamMod, 'updated', ctx), true);
   assert.strictEqual(modMatchesFacet(localMod, 'updated', ctx), false);
+
+  const ignoredCtx = {
+    ...ctx,
+    ignoredMods: new Set([localMod.filename]),
+  };
+  assert.strictEqual(modMatchesFacet(localMod, 'ignored', ignoredCtx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'all', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'inactive', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'local', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'has-note', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(steamMod, 'ignored', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(steamMod, 'all', ignoredCtx), true);
 });
 
 test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.json', () => {
@@ -459,6 +471,9 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'global-search-clear',
     'detail-note-status',
     'game-path-warning',
+    'mod-context-ignore',
+    'mod-context-unignore',
+    'conflicts-tab-badge',
   ];
   for (const id of requiredIds) {
     assert(html.includes(`id="${id}"`), `Missing #${id} in renderer/index.html`);
@@ -481,6 +496,13 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   );
   const i18nJs = fs.readFileSync(path.join(root, 'renderer', 'i18n.js'), 'utf8');
   assert(i18nJs.includes('document.documentElement.lang = currentLocale'), 'i18n.js must keep <html lang> synced');
+  const isZhMatches = appJs.match(/\bconst\s+isZh\b|\bisZh\s*\?/g) || [];
+  assert.strictEqual(isZhMatches.length, 0, 'All inline isZh branches must use t() keys');
+  assert.deepStrictEqual(
+    Object.keys(en).sort(),
+    Object.keys(zh).sort(),
+    'en.json and zh.json must maintain exact key parity',
+  );
   const styleCss = fs.readFileSync(path.join(root, 'renderer', 'style.css'), 'utf8');
   assert(styleCss.includes('color-scheme: dark'), 'Dark color-scheme rule required for Windows selects');
 
@@ -585,6 +607,20 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'confirm.resetSettings',
     'status.settingsReset',
     'category.emptyName',
+    'context.ignoreMod',
+    'context.unignoreMod',
+    'filter.ignored',
+    'filter.restoreShort',
+    'status.ignoredMods',
+    'status.restoredMods',
+    'conflicts.showMoreProps',
+    'aiExport.skipOrCancel',
+    'aiImport.partialReportTitle',
+    'collection.openInSteam',
+    'extensions.unilangChecking',
+    'detail.depCollapse',
+    'zoneMap.winnerTag',
+    'packs.meta',
   ];
   for (const k of requiredKeys) {
     assert(typeof en[k] === 'string' && en[k].length > 0, `Missing en.json key: ${k}`);

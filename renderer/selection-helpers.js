@@ -236,6 +236,9 @@
   function modMatchesFacet(mod, facet, ctx) {
     if (!mod) return false;
     const mode = facet || 'all';
+    const isIgnored = Boolean(ctx?.ignoredMods && ctx.ignoredMods.has(mod.filename));
+    if (mode === 'ignored') return isIgnored;
+    if (isIgnored) return false;
     if (mode === 'all') return true;
     if (mode === 'has-note') {
       return Boolean(ctx?.modNotes && String(ctx.modNotes[mod.filename] || '').trim());

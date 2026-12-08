@@ -96,7 +96,7 @@
             <button id="profile-import-collection-btn" class="dropdown-item" data-i18n="collection.menuEntry">Import Steam Collection…</button>
           </div>
         </div>
-        <div class="theme-toggle" title="Toggle Kenshi theme">
+        <div class="theme-toggle" data-i18n-title="toolbar.themeToggle" title="Toggle Dark / Kenshi theme">
           <span class="theme-label" data-i18n="toolbar.themeDark">Dark</span>
           <label class="toggle-switch">
             <input type="checkbox" id="theme-toggle-cb">
@@ -173,7 +173,7 @@
           <div class="detail-tabs detail-tabs-bottom" role="tablist">
             <button id="tab-details" class="detail-tab active" role="tab" aria-selected="true" data-i18n="tabs.details">Details</button>
             <button id="tab-modpage" class="detail-tab" role="tab" aria-selected="false" data-i18n="tabs.modPage">Mod Page</button>
-            <button id="tab-conflicts" class="detail-tab" role="tab" aria-selected="false" data-i18n="tabs.conflicts">Conflicts</button>
+            <button id="tab-conflicts" class="detail-tab" role="tab" aria-selected="false"><span data-i18n="tabs.conflicts">Conflicts</span><span id="conflicts-tab-badge" class="tab-badge hidden"></span></button>
           </div>
         </div>
         <div id="detail-view" class="detail-view">
@@ -309,7 +309,7 @@
             </ol>
             <p data-i18n="tutorial.aiSort.privacy">No data is sent automatically — you are the middleman. The app only contacts Steam's public API for descriptions.</p>
 
-            <h4>AI Export Modes</h4>
+            <h4 data-i18n="tutorial.aiExportTitle">AI Export Modes</h4>
             <ul>
               <li data-i18n-html="tutorial.aiExport.1"><strong>Uncategorized Only</strong> — unsorted mods with full descriptions (recommended)</li>
               <li data-i18n-html="tutorial.aiExport.2"><strong>Uncategorized Compact</strong> — tags + truncated descriptions (50+ mods)</li>
@@ -318,7 +318,7 @@
               <li data-i18n-html="tutorial.aiExport.5"><strong>Split Batches</strong> — multiple files with ~50 mods each</li>
             </ul>
 
-            <h4>AI Response Format</h4>
+            <h4 data-i18n="tutorial.aiResponseTitle">AI Response Format</h4>
             <pre class="ai-guide-sample">[UI, Graphics, Performance]
 Dark UI.mod
 Nice Map.mod
@@ -448,6 +448,9 @@ Test.mod</pre>
     <div class="context-separator"></div>
     <div class="context-label" data-i18n="category.moveTo">Move to category:</div>
     <div id="mod-context-categories"></div>
+    <div id="mod-context-ignore-sep" class="context-separator"></div>
+    <div id="mod-context-ignore" class="context-item hidden" data-i18n="context.ignoreMod">Ignore Mod (Exclude)</div>
+    <div id="mod-context-unignore" class="context-item hidden" data-i18n="context.unignoreMod">Restore to Managed</div>
     <div id="mod-context-clear-sep" class="context-separator hidden"></div>
     <div id="mod-context-clear-selection" class="context-item hidden" data-i18n="context.clearSelection">Clear Selection</div>
   </div>

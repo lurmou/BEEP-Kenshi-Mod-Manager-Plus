@@ -10,6 +10,7 @@ let categories = []; // { id, name, color, order }
 let modCategories = {}; // filename -> categoryId
 let modOrders = {}; // categoryId -> [filename, ...]
 let modNotes = {}; // filename -> free-text note ("load above X, below Y")
+let ignoredMods = new Set(); // filenames excluded from management & mods.cfg
 let contextTarget = null; // category id for context menu
 let verticalLayout = false;
 let lastSavedLoadOrder = null; // last mods.cfg active mod list known on disk
@@ -394,6 +395,9 @@ async function loadMods() {
     applyCategoriesToMods();
     sanitizeModOrders();
     applyActiveProfileAfterLoad();
+    for (const mod of mods) {
+      if (ignoredMods.has(mod.filename)) mod.active = false;
+    }
 
     // The mod set may have changed on disk — drop cached conflict results so the
     // next scan reflects reality (asset files can change without the .mod changing).
@@ -508,10 +512,15 @@ function syncDuplicateCategories() {
   }
 }
 
+function isModIgnored(modOrFilename) {
+  const fn = typeof modOrFilename === 'string' ? modOrFilename : modOrFilename?.filename;
+  return Boolean(fn && ignoredMods.has(fn));
+}
+
 // Only the non-shadowed copy of a duplicated filename is actually loaded;
 // shadowed copies are listed for transparency but never count as enabled.
 function isActiveSlot(mod) {
-  return !!mod.active && !mod.shadowed;
+  return !!mod.active && !mod.shadowed && !ignoredMods.has(mod.filename);
 }
 
 function activePrimaryMods() {
@@ -520,14 +529,15 @@ function activePrimaryMods() {
 
 // Duplicate copies are separate cards but one mod slot.
 function uniqueModCount() {
-  return new Set(mods.map((m) => m.filename)).size;
+  return new Set(mods.filter((m) => !ignoredMods.has(m.filename)).map((m) => m.filename)).size;
 }
 
 // Enabled state belongs to the filename (mods.cfg), so every copy of a
 // duplicated mod flips together.
 function setModActive(filename, active) {
+  const targetActive = Boolean(active) && !ignoredMods.has(filename);
   for (const mod of mods) {
-    if (mod.filename === filename) mod.active = active;
+    if (mod.filename === filename) mod.active = targetActive;
   }
 }
 
@@ -560,6 +570,7 @@ const BOARD_FACET_OPTIONS = [
   { id: 'dep-issues', key: 'filter.depIssues' },
   { id: 'conflicts', key: 'filter.conflicts' },
   { id: 'updated', key: 'filter.updated' },
+  { id: 'ignored', key: 'filter.ignored' },
 ];
 
 function getBoardFilterContext() {
@@ -573,7 +584,7 @@ function getBoardFilterContext() {
   const updatedWorkshopIds = new Set(
     (pendingWorkshopUpdates || []).map((u) => u.id).filter(Boolean),
   );
-  return { depIssueFilenames, conflictFilenames, updatedWorkshopIds, getWorkshopId, modNotes };
+  return { depIssueFilenames, conflictFilenames, updatedWorkshopIds, getWorkshopId, modNotes, ignoredMods };
 }
 
 function updateCollapseAllBtn() {
@@ -668,7 +679,12 @@ function renderBoardFilterPopover() {
   const facetList = document.createElement('div');
   facetList.className = 'filter-facet-list';
 
+  const ignoredCount = primaryMods.filter((m) => ignoredMods.has(m.filename)).length;
+  const managedPrimaryCount = primaryMods.length - ignoredCount;
+
   for (const opt of BOARD_FACET_OPTIONS) {
+    if (opt.id === 'ignored' && ignoredCount === 0 && boardFilter !== 'ignored') continue;
+
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'filter-facet-item' + (boardFilter === opt.id ? ' active' : '');
@@ -680,7 +696,7 @@ function renderBoardFilterPopover() {
     const cnt = document.createElement('span');
     cnt.className = 'filter-facet-count';
     const matches = opt.id === 'all'
-      ? primaryMods.length
+      ? managedPrimaryCount
       : primaryMods.filter((m) => window.BeepSelection.modMatchesFacet(m, opt.id, ctx)).length;
     cnt.textContent = String(matches);
 
@@ -688,7 +704,7 @@ function renderBoardFilterPopover() {
     item.addEventListener('click', (e) => {
       e.stopPropagation();
       boardFilter = opt.id;
-      if (opt.id === 'inactive' && activeOnlyFilter) {
+      if ((opt.id === 'inactive' || opt.id === 'ignored') && activeOnlyFilter) {
         activeOnlyFilter = false;
         updateActiveOnlyBtn();
       }
@@ -972,7 +988,7 @@ function updateActiveOnlyBtn() {
 }
 activeOnlyBtn?.addEventListener('click', () => {
   activeOnlyFilter = !activeOnlyFilter;
-  if (activeOnlyFilter && boardFilter === 'inactive') {
+  if (activeOnlyFilter && (boardFilter === 'inactive' || boardFilter === 'ignored')) {
     boardFilter = 'all';
     updateBoardFilterUI();
   }
@@ -1564,6 +1580,7 @@ async function runConflictCheck() {
     const fullyOverridden = deadConflictMods().length;
     renderColumns(); // re-render conflict highlights
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
+    updateConflictsTabBadge();
     // renderColumns() updates the status bar, so set the summary afterwards.
     if (conflictData.totalConflicts > 0) {
       // Overlaps are informational: do not present them as errors.
@@ -2464,7 +2481,7 @@ function renderZoneSidebar() {
   if (zoneConflicts.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'zone-no-conflicts';
-    empty.textContent = t('zoneMap.noConflicts', { layer: zoneLayer });
+    empty.textContent = t('zoneMap.noConflicts', { layer: t('zoneMap.' + zoneLayer) });
     zoneSidebarList.appendChild(empty);
     return;
   }
@@ -2494,7 +2511,7 @@ function renderZoneSidebar() {
 
     const countSpan = document.createElement('span');
     countSpan.className = 'zone-mod-count';
-    countSpan.textContent = `${group.zones.length} zones`;
+    countSpan.textContent = t('zoneMap.zones', { count: group.zones.length });
 
     modHeader.append(arrow, nameSpan, countSpan);
 
@@ -2510,11 +2527,11 @@ function renderZoneSidebar() {
 
       const name = document.createElement('span');
       name.className = 'zone-conflict-name';
-      name.textContent = `zone ${zc.zx}, ${zc.zy}`;
+      name.textContent = t('zoneMap.zone', { x: zc.zx, y: zc.zy });
 
       const count = document.createElement('span');
       count.className = 'zone-conflict-count';
-      count.textContent = Object.keys(zc.mods).length + ' mods';
+      count.textContent = t('zoneMap.mods', { count: Object.keys(zc.mods).length });
 
       item.append(name, count);
       item.addEventListener('click', () => selectZone(zcKey));
@@ -2532,7 +2549,7 @@ function renderZoneSidebar() {
           row.className = 'zone-detail-mod';
           if (m.filename === zc.winner) row.classList.add('winner');
           const mName = m.filename.replace(/\.mod$/i, '');
-          row.textContent = `#${m.loadOrder} ${mName}${m.filename === zc.winner ? ' (winner)' : ''}`;
+          row.textContent = `#${m.loadOrder} ${mName}${m.filename === zc.winner ? t('zoneMap.winnerTag') : ''}`;
           detail.appendChild(row);
         }
 
@@ -2542,20 +2559,20 @@ function renderZoneSidebar() {
           renderConflictOverlap(detail, zc);
         } else if (zc.details && zc.details.length > 0) {
           const detailHeader = document.createElement('div');
-          detailHeader.style.cssText = 'margin-top:6px;padding-top:4px;border-top:1px solid #333;font-size:9px;color:#888;';
-          detailHeader.textContent = `${zc.details.length} conflicting properties:`;
+          detailHeader.style.cssText = 'margin-top:6px;padding-top:4px;border-top:1px solid #333;font-size:11px;color:#9a9aa8;';
+          detailHeader.textContent = t('zoneMap.properties', { count: zc.details.length });
           detail.appendChild(detailHeader);
 
           for (const d of zc.details.slice(0, 10)) {
             const dRow = document.createElement('div');
-            dRow.style.cssText = 'font-size:9px;color:#999;padding:1px 0 1px 6px;';
+            dRow.style.cssText = 'font-size:11px;color:#b8b8c4;padding:1px 0 1px 6px;';
             dRow.textContent = `${d.name} → ${d.prop}`;
             detail.appendChild(dRow);
           }
           if (zc.details.length > 10) {
             const more = document.createElement('div');
-            more.style.cssText = 'font-size:9px;color:#666;padding:1px 0 1px 6px;';
-            more.textContent = `...and ${zc.details.length - 10} more`;
+            more.style.cssText = 'font-size:11px;color:#9a9aa8;padding:1px 0 1px 6px;';
+            more.textContent = t('zoneMap.andMore', { count: zc.details.length - 10 });
             detail.appendChild(more);
           }
         }
@@ -2632,7 +2649,7 @@ function renderEditModSidebar() {
   if (modFiles.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'zone-no-conflicts';
-    empty.textContent = t('zoneMap.noEdits', { layer: zoneLayer });
+    empty.textContent = t('zoneMap.noEdits', { layer: t('zoneMap.' + zoneLayer) });
     zoneSidebarList.appendChild(empty);
     return;
   }
@@ -2675,18 +2692,18 @@ function renderEditModSidebar() {
           renderSectorDiff(detail, zone);
         } else {
           const head = document.createElement('div');
-          head.style.cssText = 'font-size:9px;color:#888;padding-bottom:2px;';
+          head.style.cssText = 'font-size:11px;color:#9a9aa8;padding-bottom:2px;';
           head.textContent = t('zoneMap.editsInZone', { x: zone.zx, y: zone.zy, count: zone.itemCount });
           detail.appendChild(head);
           for (const it of zone.items) {
             const row = document.createElement('div');
-            row.style.cssText = 'font-size:9px;color:#999;padding:1px 0 1px 6px;';
+            row.style.cssText = 'font-size:11px;color:#b8b8c4;padding:1px 0 1px 6px;';
             row.textContent = `${it.name} → ${it.prop}`;
             detail.appendChild(row);
           }
           if (zone.itemCount > zone.items.length) {
             const more = document.createElement('div');
-            more.style.cssText = 'font-size:9px;color:#666;padding:1px 0 1px 6px;';
+            more.style.cssText = 'font-size:11px;color:#9a9aa8;padding:1px 0 1px 6px;';
             more.textContent = t('zoneMap.andMore', { count: zone.itemCount - zone.items.length });
             detail.appendChild(more);
           }
@@ -3099,8 +3116,8 @@ function categoryLabel(cat) {
   return label === key ? cat.name : label;
 }
 
-function getModsForCategory(catId) {
-  const catMods = mods.filter((m) => m.category === catId);
+function getModsForCategory(catId, includeIgnored = false) {
+  const catMods = mods.filter((m) => m.category === catId && (includeIgnored || !ignoredMods.has(m.filename)));
   const orderList = modOrders[catId] || [];
 
   catMods.sort((a, b) => {
@@ -3137,6 +3154,7 @@ async function persistConfig() {
   config.modCategories = modCategories;
   config.modOrders = modOrders;
   config.modNotes = modNotes;
+  config.ignoredMods = [...ignoredMods];
   config.duplicatePrimary = duplicatePrimary;
   config.duplicateAcknowledged = duplicateAcknowledged;
   config.uncategorizedPinned = uncategorizedPinned;
@@ -3173,6 +3191,7 @@ function captureUndoSnapshot() {
       Object.entries(modOrders).map(([key, list]) => [key, [...list]]),
     ),
     modNotes: { ...modNotes },
+    ignoredMods: [...ignoredMods],
     modState: Object.fromEntries(
       mods.map((m) => [m.filename, { category: m.category, active: m.active }]),
     ),
@@ -3184,11 +3203,12 @@ function restoreUndoSnapshot(snapshot) {
   modCategories = snapshot.modCategories;
   modOrders = snapshot.modOrders;
   modNotes = snapshot.modNotes;
+  ignoredMods = new Set(Array.isArray(snapshot.ignoredMods) ? snapshot.ignoredMods : []);
   for (const mod of mods) {
     const state = snapshot.modState[mod.filename];
     if (state) {
       mod.category = state.category;
-      mod.active = state.active;
+      mod.active = ignoredMods.has(mod.filename) ? false : state.active;
     }
   }
 }
@@ -3280,8 +3300,9 @@ function getAllModsVisualOrder() {
 }
 
 function getVisibleModsInCategory(catId) {
-  let list = getModsForCategory(catId);
-  if (activeOnlyFilter) {
+  const showIgnored = boardFilter === 'ignored';
+  let list = getModsForCategory(catId, showIgnored);
+  if (activeOnlyFilter && !showIgnored) {
     list = list.filter((m) => m.active);
   }
   if (boardFilter !== 'all') {
@@ -3303,7 +3324,8 @@ function getSelectedPrimaryMods() {
 }
 
 function setModsActiveBulk(targetMods, turnOn) {
-  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods).filter((m) => !m.shadowed);
+  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods)
+    .filter((m) => !m.shadowed && !ignoredMods.has(m.filename));
   if (uniqueTargets.length === 0) return 0;
   const filenames = uniqueTargets.map((m) => m.filename);
   const wouldChange = uniqueTargets.some((m) => Boolean(m.active) !== Boolean(turnOn));
@@ -3316,6 +3338,37 @@ function setModsActiveBulk(targetMods, turnOn) {
   renderColumns();
   setStatus(t(turnOn ? 'status.enabledMods' : 'status.disabledMods', { count: changedCount }), 'success');
   return changedCount;
+}
+
+function setModsIgnoredBulk(targetMods, shouldIgnore) {
+  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods);
+  const changed = uniqueTargets.filter((m) => ignoredMods.has(m.filename) !== Boolean(shouldIgnore));
+  if (changed.length === 0) return 0;
+
+  pushUndo();
+  for (const mod of changed) {
+    if (shouldIgnore) {
+      ignoredMods.add(mod.filename);
+      setModActive(mod.filename, false);
+      selectedMods.delete(mod.filename);
+      if (selectedMod?.filename === mod.filename) selectedMod = null;
+    } else {
+      ignoredMods.delete(mod.filename);
+    }
+  }
+  if (!shouldIgnore && ignoredMods.size === 0 && boardFilter === 'ignored') {
+    boardFilter = 'all';
+    updateBoardFilterUI();
+  }
+  markConflictsStale();
+  syncModCategories();
+  persistConfig();
+  renderColumns();
+  setStatus(
+    t(shouldIgnore ? 'status.ignoredMods' : 'status.restoredMods', { count: changed.length }),
+    'success',
+  );
+  return changed.length;
 }
 
 function toggleSelectedModsActive() {
@@ -3626,6 +3679,8 @@ function renderColumns(opts = {}) {
   updateUndoRedoButtons();
   updateCollapseAllBtn();
   updateBoardFilterUI();
+  updateConflictsTabBadge();
+  updateExtensionsButtonState();
   if (globalSearchInput?.value) applyGlobalSearchFilter();
 }
 
@@ -3664,10 +3719,11 @@ function createColumn(catId, name, color, globalOrder) {
   header.className = 'column-header';
   header.style.borderTopColor = color;
 
-  const catMods = getModsForCategory(catId);
+  const showIgnored = boardFilter === 'ignored';
+  const catMods = getModsForCategory(catId, showIgnored);
   const activeInCat = catMods.filter(isActiveSlot);
   const facetCtx = boardFilter !== 'all' ? getBoardFilterContext() : null;
-  let visibleCatMods = activeOnlyFilter ? catMods.filter((m) => m.active) : catMods;
+  let visibleCatMods = (activeOnlyFilter && !showIgnored) ? catMods.filter((m) => m.active) : catMods;
   if (facetCtx) {
     visibleCatMods = visibleCatMods.filter((m) => window.BeepSelection.modMatchesFacet(m, boardFilter, facetCtx));
   }
@@ -3903,8 +3959,10 @@ function createColumn(catId, name, color, globalOrder) {
 function createModCard(mod, catColor, globalOrder) {
   const card = document.createElement('div');
   card.className = 'mod-card';
+  const modIgnored = ignoredMods.has(mod.filename);
   card.style.borderLeftColor = catColor;
   if (!mod.active) card.classList.add('inactive');
+  if (modIgnored) card.classList.add('mod-ignored');
   const isSelected = selectedMods.has(mod.filename)
     && (selectedMods.size > 1 || !selectedMod || selectedMod.filename !== mod.filename || selectedMod.filePath === mod.filePath);
   if (isSelected) card.classList.add('selected');
@@ -3930,7 +3988,7 @@ function createModCard(mod, catColor, globalOrder) {
   const cb = document.createElement('input');
   cb.type = 'checkbox';
   cb.checked = mod.active;
-  cb.disabled = !!mod.shadowed;
+  cb.disabled = !!mod.shadowed || modIgnored;
   if (mod.shadowed) cb.title = t('duplicate.shadowedCheckbox');
   cb.addEventListener('change', (e) => {
     e.stopPropagation();
@@ -4030,6 +4088,19 @@ function createModCard(mod, catColor, globalOrder) {
     cardItems.push(noteBadge);
   }
 
+  if (modIgnored) {
+    const restoreBtn = document.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'btn-restore-inline';
+    restoreBtn.textContent = t('filter.restoreShort');
+    restoreBtn.title = t('context.unignoreMod');
+    restoreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setModsIgnoredBulk([mod], false);
+    });
+    cardItems.push(restoreBtn);
+  }
+
   cardItems.push(src);
   card.append(...cardItems);
 
@@ -4126,6 +4197,7 @@ function createModCard(mod, catColor, globalOrder) {
     detailBackStack.length = 0;
     renderColumns();
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
+    updateConflictsTabBadge();
   });
 
   // Right-click to assign category / enable / disable (bulk if multi-selected)
@@ -4630,7 +4702,7 @@ async function acknowledgeWorkshopUpdates(ids) {
 function computeHealth() {
   const groups = new Map();
   for (const mod of mods) {
-    if (!mod.duplicateGroup) continue;
+    if (!mod.duplicateGroup || ignoredMods.has(mod.filename)) continue;
     if (!groups.has(mod.duplicateGroup)) {
       groups.set(mod.duplicateGroup, {
         key: mod.duplicateGroup,
@@ -4649,9 +4721,9 @@ function computeHealth() {
       acknowledged: (config?.duplicateAcknowledged?.[group.key] || '') === (group.primary?.filePath || ''),
     })),
     dependency: dependencyReport(),
-    reKenshiJunctions: mods.filter((m) => m.source === 'steam' && !m.shadowed && reKenshiJunctionMods.has(m.filename)),
-    unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename)),
-    parseErrors: mods.filter((m) => m.parseError),
+    reKenshiJunctions: mods.filter((m) => m.source === 'steam' && !m.shadowed && !ignoredMods.has(m.filename) && reKenshiJunctionMods.has(m.filename)),
+    unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !ignoredMods.has(m.filename) && !linkedMods.has(m.filename)),
+    parseErrors: mods.filter((m) => m.parseError && !ignoredMods.has(m.filename)),
     updates: pendingWorkshopUpdates,
     conflicts: conflictData
       ? {
@@ -4967,7 +5039,32 @@ let translateJob = null;
 let translateBusy = false;
 let translateUnlisten = null;
 
+function updateExtensionsButtonState() {
+  if (!extensionsBtn) return;
+  const active = translateJob && ['queued', 'running', 'cancelling'].includes(translateJob.state);
+  extensionsBtn.classList.toggle('is-busy', Boolean(active));
+  if (active) {
+    const pct = translateJob.total > 0
+      ? Math.min(100, Math.round((translateJob.done / translateJob.total) * 100))
+      : 0;
+    extensionsBtn.textContent = pct > 0
+      ? `${t('toolbar.extensions')} ${pct}%`
+      : `${t('toolbar.extensions')}…`;
+  } else {
+    extensionsBtn.textContent = t('toolbar.extensions');
+  }
+}
+
+function updateConflictsTabBadge() {
+  const badge = document.getElementById('conflicts-tab-badge');
+  if (!badge) return;
+  const count = conflictData ? Object.keys(conflictData.modConflicts || {}).length : 0;
+  badge.textContent = count > 99 ? '99+' : String(count);
+  badge.classList.toggle('hidden', count === 0);
+}
+
 function renderTranslatePanels() {
+  updateExtensionsButtonState();
   if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
     renderExtensionsModal();
   }
@@ -5247,9 +5344,8 @@ let unilangInstallStatus = '';
 
 async function startOneClickInstallUnilang() {
   if (unilangInstalling || !window.api.installUnilangExtension) return;
-  const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
   unilangInstalling = true;
-  unilangInstallStatus = isZh ? '正在查询 Unilang 最新版本…' : 'Checking latest Unilang release…';
+  unilangInstallStatus = t('extensions.unilangChecking');
   renderTranslatePanels();
 
   let unsub = null;
@@ -5261,13 +5357,9 @@ async function startOneClickInstallUnilang() {
         if (p.total && p.total > 0) {
           const mbTot = (p.total / (1024 * 1024)).toFixed(1);
           const pct = Math.min(100, Math.round((p.received / p.total) * 100));
-          unilangInstallStatus = isZh
-            ? `正在下载 Unilang… ${mbRec} / ${mbTot} MB (${pct}%)`
-            : `Downloading Unilang… ${mbRec} / ${mbTot} MB (${pct}%)`;
+          unilangInstallStatus = t('extensions.unilangDownloadingPct', { rec: mbRec, tot: mbTot, pct });
         } else {
-          unilangInstallStatus = isZh
-            ? `正在下载 Unilang… ${mbRec} MB`
-            : `Downloading Unilang… ${mbRec} MB`;
+          unilangInstallStatus = t('extensions.unilangDownloading', { rec: mbRec });
         }
       } else if (p.message) {
         unilangInstallStatus = p.message;
@@ -5282,14 +5374,12 @@ async function startOneClickInstallUnilang() {
       unilangInstallStatus = '';
       unilangUpdateInfo = null;
       setStatus(
-        isZh
-          ? `Unilang ${res.version || ''} 安装并注册完成！`
-          : `Unilang ${res.version || ''} installed and registered!`,
+        t('extensions.unilangInstalled', { version: res.version || '' }).trim(),
         'success',
       );
       await refreshTranslateProviders(true);
     } else {
-      const errMsg = res?.error || (isZh ? '安装失败' : 'Install failed');
+      const errMsg = res?.error || t('extensions.installFailed');
       unilangInstallStatus = errMsg;
       setStatus(errMsg, 'error');
     }
@@ -5315,7 +5405,6 @@ function appendTranslateSection(container = healthBody) {
 
   const provider = translateProviders[0];
   if (!provider) {
-    const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
     const card = document.createElement('div');
     card.className = 'ext-card';
 
@@ -5325,7 +5414,7 @@ function appendTranslateSection(container = healthBody) {
     infoWrap.className = 'ext-card-info';
     const titleEl = document.createElement('div');
     titleEl.className = 'ext-card-title';
-    titleEl.textContent = isZh ? 'Unilang · 未安装' : 'Unilang · Not installed';
+    titleEl.textContent = t('extensions.notInstalled');
     const detailEl = document.createElement('div');
     detailEl.className = 'ext-card-detail';
     detailEl.textContent = unilangInstallStatus || t('health.translateNoProviderHint');
@@ -5339,9 +5428,7 @@ function appendTranslateSection(container = healthBody) {
     actions.className = 'ext-card-actions';
 
     const installBtn = healthButton(
-      unilangInstalling
-        ? (isZh ? '正在安装…' : 'Installing…')
-        : (isZh ? '一键安装 Unilang' : 'Install Unilang'),
+      unilangInstalling ? t('extensions.installing') : t('extensions.installBtn'),
       () => startOneClickInstallUnilang(),
     );
     installBtn.classList.add('btn-primary');
@@ -5349,7 +5436,7 @@ function appendTranslateSection(container = healthBody) {
     actions.appendChild(installBtn);
 
     const manualBtn = healthButton(
-      isZh ? '打开发布页' : 'Releases',
+      t('extensions.releasesBtn'),
       () => window.api.openExternal('https://github.com/lurmou/Unilang/releases'),
     );
     actions.appendChild(manualBtn);
@@ -5368,7 +5455,6 @@ function appendTranslateSection(container = healthBody) {
     return;
   }
 
-  const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
   const statusText = provider.online
     ? t('health.translateOnline', { version: provider.version || '' })
     : t('health.translateOffline');
@@ -5376,9 +5462,10 @@ function appendTranslateSection(container = healthBody) {
     if (unilangInstalling && unilangInstallStatus) return unilangInstallStatus;
     if (!translatePreview) {
       if (unilangUpdateInfo?.hasUpdate && unilangUpdateInfo.latestVersion) {
-        return isZh
-          ? `发现 Unilang 新版本 v${unilangUpdateInfo.latestVersion}（当前 v${unilangUpdateInfo.currentVersion || provider.version || '?'}），可点击右上角一键更新。`
-          : `New Unilang v${unilangUpdateInfo.latestVersion} available (current v${unilangUpdateInfo.currentVersion || provider.version || '?'}).`;
+        return t('extensions.updateAvailHint', {
+          latest: unilangUpdateInfo.latestVersion,
+          current: unilangUpdateInfo.currentVersion || provider.version || '?',
+        });
       }
       return t('health.translateReadyHint');
     }
@@ -5419,8 +5506,8 @@ function appendTranslateSection(container = healthBody) {
   if (unilangUpdateInfo?.hasUpdate && unilangUpdateInfo.latestVersion) {
     const updBtn = healthButton(
       unilangInstalling
-        ? (isZh ? '正在更新…' : 'Updating…')
-        : (isZh ? `更新至 v${unilangUpdateInfo.latestVersion}` : `Update v${unilangUpdateInfo.latestVersion}`),
+        ? t('extensions.updating')
+        : t('extensions.updateBtn', { latest: unilangUpdateInfo.latestVersion }),
       () => startOneClickInstallUnilang(),
     );
     updBtn.classList.add('btn-primary');
@@ -5492,7 +5579,6 @@ function appendTranslateSection(container = healthBody) {
   section.appendChild(card);
 
   if (patchExistsDisabled) {
-    const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
     const notice = document.createElement('div');
     notice.className = 'health-row';
     notice.style.background = 'rgba(212, 168, 98, 0.12)';
@@ -5504,26 +5590,20 @@ function appendTranslateSection(container = healthBody) {
     textWrap.className = 'health-row-main';
     const lbl = document.createElement('div');
     lbl.className = 'health-row-label';
-    lbl.textContent = isZh
-      ? `检测到本地已有翻译补丁「${existingPatchMod.filename}」，但当前方案未启用`
-      : `Existing translation patch "${existingPatchMod.filename}" is installed but disabled`;
+    lbl.textContent = t('extensions.existingPatchTitle', { name: existingPatchMod.filename });
     const sub = document.createElement('div');
     sub.className = 'health-row-sub';
-    sub.textContent = isZh
-      ? '直接启用并置底即可复用已有译文，无需重新翻译。'
-      : 'Enable and place it at the bottom to reuse existing translations without regenerating.';
+    sub.textContent = t('extensions.existingPatchSub');
     textWrap.append(lbl, sub);
     const enableBtn = healthButton(
-      isZh ? '直接启用已有补丁' : 'Enable Existing Patch',
+      t('extensions.enablePatchBtn'),
       async () => {
         enableBtn.disabled = true;
         try {
           await autoEnqueueTranslationPatch(existingPatchMod.filename);
           await refreshTranslatePreviewAfterJob();
           setStatus(
-            isZh
-              ? `已启用并置底翻译补丁：${existingPatchMod.filename}`
-              : `Enabled and placed translation patch at bottom: ${existingPatchMod.filename}`,
+            t('extensions.patchEnabled', { name: existingPatchMod.filename }),
             'success',
           );
           renderTranslatePanels();
@@ -5593,7 +5673,6 @@ function formatTranslatePhaseMessage(job, pct) {
 }
 
     if (translateJob && ['succeeded', 'failed', 'cancelled'].includes(translateJob.state)) {
-      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
       const banner = document.createElement('div');
       const isOk = translateJob.state === 'succeeded';
       const isErr = translateJob.state === 'failed';
@@ -5615,9 +5694,7 @@ function formatTranslatePhaseMessage(job, pct) {
       const prefix = isOk ? '✓ ' : isErr ? '✕ ' : '• ';
       let text = `${prefix}${mainMsg}`;
       if (isOk && translatePreview && translatePreview.totalMissingUnits > 0) {
-        text += isZh
-          ? `（仍有 ${translatePreview.totalMissingUnits} 条因引擎返回空值或限流未写入，可点击“打开界面”检查引擎或重试）`
-          : ` (${translatePreview.totalMissingUnits} entries still untranslated due to empty engine response or rate limit — check engine in Unilang or retry)`;
+        text += t('extensions.untranslatedNote', { count: translatePreview.totalMissingUnits });
       }
       banner.textContent = text;
       card.appendChild(banner);
@@ -6509,7 +6586,9 @@ function loadProfileIntoWorking(profile) {
 function applyProfileActiveMods(profile) {
   if (!profile || !Array.isArray(profile.activeMods) || mods.length === 0) return false;
   const activeSet = new Set(profile.activeMods);
-  for (const mod of mods) mod.active = activeSet.has(mod.filename);
+  for (const mod of mods) {
+    mod.active = activeSet.has(mod.filename) && !ignoredMods.has(mod.filename);
+  }
   return true;
 }
 
@@ -6876,21 +6955,19 @@ function formatUnixDate(ts) {
   return `${y}-${m}-${day}`;
 }
 
-function formatSubsCount(n, isZh) {
+function formatSubsCount(n) {
   const v = Number(n) || 0;
   if (v <= 0) return '';
-  if (isZh) {
-    if (v >= 10000) return `${(v / 10000).toFixed(1)}万`;
-    return String(v);
+  if (v >= 10000 && t('collection.subsWan') !== '{val}0k') {
+    return t('collection.subsWan', { val: (v / 10000).toFixed(1) });
   }
-  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  if (v >= 1000) return t('collection.subsK', { val: (v / 1000).toFixed(1) });
   return String(v);
 }
 
 function renderCollectionResult() {
   if (!collectionResultEl) return;
   collectionResultEl.innerHTML = '';
-  const isZh = (typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh'));
 
   if (fetchingCollection) {
     collectionResultEl.innerHTML = `<div class="collection-empty">${t('collection.fetching')}</div>`;
@@ -6942,7 +7019,7 @@ function renderCollectionResult() {
   const metaSub = document.createElement('div');
   metaSub.className = 'collection-meta-sub';
   const updatedStr = formatUnixDate(fetchedCollection.timeUpdated);
-  metaSub.textContent = `#${fetchedCollection.collectionId}` + (updatedStr ? ` · ${isZh ? '更新于' : 'Updated'} ${updatedStr}` : '');
+  metaSub.textContent = `#${fetchedCollection.collectionId}` + (updatedStr ? ` · ${t('collection.updated', { date: updatedStr })}` : '');
   headerRow.appendChild(titleEl);
   headerRow.appendChild(metaSub);
   overview.appendChild(headerRow);
@@ -6956,13 +7033,13 @@ function renderCollectionResult() {
     card.innerHTML = `<span class="collection-stat-label">${label}</span><span class="collection-stat-val ${extraClass}">${val}</span>`;
     return card;
   };
-  statsGrid.appendChild(makeStat(isZh ? '合集模组总数' : 'Total Mods', `${items.length}`));
-  statsGrid.appendChild(makeStat(isZh ? '本地已安装' : 'Installed', `${installed.length} (${pct}%)`, 'is-installed'));
-  statsGrid.appendChild(makeStat(isZh ? '待订阅模组' : 'Missing', `${missing.length}`, missing.length > 0 ? 'is-missing' : 'is-installed'));
+  statsGrid.appendChild(makeStat(t('collection.statTotal'), `${items.length}`));
+  statsGrid.appendChild(makeStat(t('collection.statInstalled'), `${installed.length} (${pct}%)`, 'is-installed'));
+  statsGrid.appendChild(makeStat(t('collection.statMissing'), `${missing.length}`, missing.length > 0 ? 'is-missing' : 'is-installed'));
   const sizeVal = missingBytes > 0
     ? `${formatBytesHuman(missingBytes)} / ${formatBytesHuman(totalBytes)}`
     : formatBytesHuman(totalBytes);
-  statsGrid.appendChild(makeStat(isZh ? '待下载 / 总大小' : 'Missing / Total Size', sizeVal));
+  statsGrid.appendChild(makeStat(t('collection.statSize'), sizeVal));
   overview.appendChild(statsGrid);
 
   // Progress bar
@@ -6980,18 +7057,12 @@ function renderCollectionResult() {
     modeBar.className = 'collection-mode-bar';
     const modeLabel = document.createElement('span');
     modeLabel.className = 'collection-mode-label';
-    modeLabel.textContent = isZh ? '新方案布局：' : 'New Profile Layout:';
+    modeLabel.textContent = t('collection.layoutLabel');
     const modeGroup = document.createElement('div');
     modeGroup.className = 'collection-mode-group';
     const modeDefs = [
-      {
-        id: 'standard',
-        label: isZh ? '标准 12 分类（推荐，便于排序）' : 'Standard 12 Categories (Recommended)',
-      },
-      {
-        id: 'linear',
-        label: isZh ? '保留合集原序（单列整合包）' : 'Keep Collection Order (Single Column)',
-      },
+      { id: 'standard', label: t('collection.layoutStandard') },
+      { id: 'linear', label: t('collection.layoutLinear') },
     ];
     for (const def of modeDefs) {
       const btn = document.createElement('button');
@@ -7026,6 +7097,16 @@ function renderCollectionResult() {
     actionsBar.appendChild(curProfBtn);
   }
   if (fetchedCollection.url) {
+    const steamClientBtn = document.createElement('button');
+    steamClientBtn.className = 'btn';
+    steamClientBtn.textContent = t('collection.openInSteam');
+    steamClientBtn.addEventListener('click', () => {
+      window.api.openExternal(`steam://openurl/${fetchedCollection.url}`).catch(() => {
+        window.api.openExternal(fetchedCollection.url).catch(() => {});
+      });
+    });
+    actionsBar.appendChild(steamClientBtn);
+
     const openColBtn = document.createElement('button');
     openColBtn.className = 'btn';
     openColBtn.textContent = t('collection.openPage');
@@ -7034,10 +7115,10 @@ function renderCollectionResult() {
   }
   const refreshLocalBtn = document.createElement('button');
   refreshLocalBtn.className = 'btn';
-  refreshLocalBtn.textContent = isZh ? '刷新本地状态' : 'Refresh Local Status';
+  refreshLocalBtn.textContent = t('collection.refreshLocal');
   refreshLocalBtn.addEventListener('click', async () => {
     refreshLocalBtn.disabled = true;
-    refreshLocalBtn.textContent = isZh ? '正在扫描本地...' : 'Refreshing...';
+    refreshLocalBtn.textContent = t('collection.refreshing');
     try {
       await loadMods();
     } finally {
@@ -7055,9 +7136,9 @@ function renderCollectionResult() {
   const tabsWrap = document.createElement('div');
   tabsWrap.className = 'collection-tabs';
   const tabDefs = [
-    { id: 'all', label: isZh ? `全部 (${items.length})` : `All (${items.length})` },
-    { id: 'missing', label: isZh ? `未安装 (${missing.length})` : `Missing (${missing.length})` },
-    { id: 'installed', label: isZh ? `已安装 (${installed.length})` : `Installed (${installed.length})` },
+    { id: 'all', label: t('collection.tabAll', { count: items.length }) },
+    { id: 'missing', label: t('collection.tabMissing', { count: missing.length }) },
+    { id: 'installed', label: t('collection.tabInstalled', { count: installed.length }) },
   ];
 
   const listWrap = document.createElement('div');
@@ -7082,7 +7163,7 @@ function renderCollectionResult() {
     if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'collection-empty';
-      empty.textContent = isZh ? '没有匹配的模组' : 'No matching mods';
+      empty.textContent = t('collection.noMatches');
       listWrap.appendChild(empty);
       return;
     }
@@ -7125,9 +7206,9 @@ function renderCollectionResult() {
       metaParts.push(`#${item.workshopId}`);
       if (item.fileSize > 0) metaParts.push(formatBytesHuman(item.fileSize));
       const upd = formatUnixDate(item.timeUpdated);
-      if (upd) metaParts.push(`${isZh ? '更新' : 'Upd'} ${upd}`);
-      const subs = formatSubsCount(item.subscriptions, isZh);
-      if (subs) metaParts.push(`${isZh ? '订阅' : 'Subs'} ${subs}`);
+      if (upd) metaParts.push(t('collection.metaUpdated', { date: upd }));
+      const subs = formatSubsCount(item.subscriptions);
+      if (subs) metaParts.push(t('collection.metaSubs', { count: subs }));
       for (const p of metaParts) {
         const sp = document.createElement('span');
         sp.textContent = p;
@@ -7143,7 +7224,7 @@ function renderCollectionResult() {
         btn.className = 'btn';
         btn.style.padding = '4px 10px';
         btn.style.fontSize = '12px';
-        btn.textContent = localMod ? (isZh ? '工坊页' : 'Workshop') : t('collection.subscribe');
+        btn.textContent = localMod ? t('collection.workshopBtn') : t('collection.subscribe');
         btn.addEventListener('click', () => window.api.openExternal(item.url));
         rowActions.appendChild(btn);
       }
@@ -7169,7 +7250,7 @@ function renderCollectionResult() {
   const searchInput = document.createElement('input');
   searchInput.type = 'text';
   searchInput.className = 'collection-search-input';
-  searchInput.placeholder = isZh ? '筛选模组名 / 标签 / ID...' : 'Filter by name, tag, or ID...';
+  searchInput.placeholder = t('collection.searchPlaceholder');
   searchInput.value = collectionSearchQuery;
   searchInput.addEventListener('input', () => {
     collectionSearchQuery = searchInput.value;
@@ -7452,6 +7533,22 @@ document.getElementById('mod-context-disable').addEventListener('click', () => {
   setModsActiveBulk(targets, false);
 });
 
+document.getElementById('mod-context-ignore')?.addEventListener('click', () => {
+  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  hideContextMenu();
+  setModsIgnoredBulk(targets, true);
+});
+
+document.getElementById('mod-context-unignore')?.addEventListener('click', () => {
+  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  hideContextMenu();
+  setModsIgnoredBulk(targets, false);
+});
+
 document.getElementById('mod-context-clear-selection').addEventListener('click', () => {
   hideContextMenu();
   clearMultiSelection();
@@ -7468,9 +7565,10 @@ document.getElementById('mod-context-create-links').addEventListener('click', as
   const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
     ? getSelectedPrimaryMods()
     : (modContextTarget ? [modContextTarget] : []);
-  const steamMods = bulkMods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
+  const targetIsIgnored = bulkMods.length > 0 && bulkMods.every((m) => ignoredMods.has(m.filename));
   hideContextMenu();
-  if (steamMods.length === 0) return;
+  if (targetIsIgnored) return;
+  if (bulkMods.length === 0) return;
 
   setStatus(t('status.creatingLinks', { count: steamMods.length }));
   try {
@@ -7561,33 +7659,60 @@ function showModContextMenu(x, y, mod) {
     ? getSelectedPrimaryMods()
     : [mod];
 
-  // Enable / Disable / Clear Selection / Single-mod items
+  // Enable / Disable / Ignore / Clear Selection / Single-mod items
   const menuState = window.BeepSelection.getModMenuState(bulkMods);
+  const allIgnored = bulkMods.length > 0 && bulkMods.every((m) => ignoredMods.has(m.filename));
   const enableItem = document.getElementById('mod-context-enable');
   const disableItem = document.getElementById('mod-context-disable');
   const toggleSep = document.getElementById('mod-context-toggle-separator');
   const openFolderItem = document.getElementById('mod-context-open-folder');
   const sendSep = document.getElementById('mod-context-send-sep');
   const sendRow = document.getElementById('mod-context-send-row');
+  const moveLabel = modContextMenu.querySelector('[data-i18n="category.moveTo"]');
+  const ignoreSep = document.getElementById('mod-context-ignore-sep');
+  const ignoreItem = document.getElementById('mod-context-ignore');
+  const unignoreItem = document.getElementById('mod-context-unignore');
   const clearSep = document.getElementById('mod-context-clear-sep');
   const clearItem = document.getElementById('mod-context-clear-selection');
 
-  enableItem.classList.toggle('hidden', !menuState.showEnable);
-  if (menuState.showEnable) {
+  const showEnable = !allIgnored && menuState.showEnable;
+  const showDisable = !allIgnored && menuState.showDisable;
+  enableItem.classList.toggle('hidden', !showEnable);
+  if (showEnable) {
     enableItem.textContent = menuState.isBulk
       ? t('context.enableSelectedCount', { count: menuState.enableCount })
       : t('context.enableMod');
   }
-  disableItem.classList.toggle('hidden', !menuState.showDisable);
-  if (menuState.showDisable) {
+  disableItem.classList.toggle('hidden', !showDisable);
+  if (showDisable) {
     disableItem.textContent = menuState.isBulk
       ? t('context.disableSelectedCount', { count: menuState.disableCount })
       : t('context.disableMod');
   }
-  toggleSep.classList.toggle('hidden', !menuState.showEnable && !menuState.showDisable);
+  toggleSep.classList.toggle('hidden', !showEnable && !showDisable);
   openFolderItem.classList.toggle('hidden', !menuState.showSingleActions);
-  sendSep.classList.toggle('hidden', !menuState.showSingleActions);
-  sendRow.classList.toggle('hidden', !menuState.showSingleActions);
+  sendSep.classList.toggle('hidden', allIgnored || !menuState.showSingleActions);
+  sendRow.classList.toggle('hidden', allIgnored || !menuState.showSingleActions);
+  if (moveLabel) {
+    moveLabel.previousElementSibling?.classList.toggle('hidden', allIgnored);
+    moveLabel.classList.toggle('hidden', allIgnored);
+  }
+  modContextCategories.classList.toggle('hidden', allIgnored);
+
+  if (ignoreSep) ignoreSep.classList.toggle('hidden', false);
+  if (ignoreItem) {
+    ignoreItem.classList.toggle('hidden', allIgnored);
+    ignoreItem.textContent = bulkMods.length > 1
+      ? t('context.ignoreSelectedCount', { count: bulkMods.length })
+      : t('context.ignoreMod');
+  }
+  if (unignoreItem) {
+    unignoreItem.classList.toggle('hidden', !allIgnored);
+    unignoreItem.textContent = bulkMods.length > 1
+      ? t('context.unignoreSelectedCount', { count: bulkMods.length })
+      : t('context.unignoreMod');
+  }
+
   clearSep.classList.toggle('hidden', !menuState.showClearSelection);
   clearItem.classList.toggle('hidden', !menuState.showClearSelection);
 
@@ -7595,7 +7720,7 @@ function showModContextMenu(x, y, mod) {
   const linkSep = document.getElementById('mod-context-link-separator');
   const createLinksItem = document.getElementById('mod-context-create-links');
   const removeLinksItem = document.getElementById('mod-context-remove-links');
-  const steamInSelection = bulkMods.filter(m => m.source === 'steam' && !m.shadowed);
+  const steamInSelection = allIgnored ? [] : bulkMods.filter(m => m.source === 'steam' && !m.shadowed);
   const unlinkedSteam = steamInSelection.filter(m => !linkedMods.has(m.filename));
   const linkedSteam = steamInSelection.filter(m => linkedMods.has(m.filename));
 
@@ -8049,7 +8174,10 @@ async function refreshPacksList() {
     const meta = document.createElement('div');
     meta.className = 'pack-meta';
     const date = new Date(pack.savedAt);
-    meta.textContent = `${pack.activeMods?.length || 0} mods \u00B7 ${date.toLocaleDateString()}`;
+    meta.textContent = t('packs.meta', {
+      count: pack.activeMods?.length || 0,
+      date: date.toLocaleDateString(),
+    });
     info.append(nameEl, meta);
 
     const actions = document.createElement('div');
@@ -8259,7 +8387,7 @@ quickSortMenuBtn?.addEventListener('click', () => {
 async function openQuickSortModal() {
   if (!quickSortModal || !window.BeepQuickSort) return;
   const allUncat = window.BeepSelection.dedupePrimaryMods(
-    mods.filter((m) => (m.category || UNCATEGORIZED) === UNCATEGORIZED && !m.shadowed),
+    mods.filter((m) => (m.category || UNCATEGORIZED) === UNCATEGORIZED && !m.shadowed && !ignoredMods.has(m.filename)),
   );
   const activeUncat = allUncat.filter((m) => m.active);
   const targetMods = activeUncat.length > 0 ? activeUncat : allUncat;
@@ -8604,7 +8732,9 @@ function buildConflictSummarySection(focusFilenames = null) {
   return s;
 }
 
-function setAiExportProgress(stepText, detailText = '') {
+let aiExportCancelId = 0;
+
+function setAiExportProgress(stepText, detailText = '', onCancel = null) {
   let overlay = document.getElementById('ai-export-progress-overlay');
   if (!overlay) {
     overlay = document.createElement('div');
@@ -8612,12 +8742,15 @@ function setAiExportProgress(stepText, detailText = '') {
     overlay.className = 'modal-overlay';
     overlay.style.zIndex = 'var(--z-progress, 4000)';
     overlay.innerHTML = `
-      <div class="modal-box" style="max-width:420px;text-align:center;padding:24px 28px;">
+      <div class="modal-box" role="dialog" aria-modal="true" style="max-width:420px;text-align:center;padding:24px 28px;">
         <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px;">
           <span class="ai-export-spinner" style="width:18px;height:18px;border:2.5px solid rgba(255,255,255,0.2);border-top-color:var(--accent,#d4a03a);border-radius:50%;display:inline-block;animation:spin 0.8s linear infinite;"></span>
           <strong id="ai-export-progress-title" style="font-size:15px;"></strong>
         </div>
-        <div id="ai-export-progress-detail" style="font-size:12.5px;color:var(--text-muted,#a0a4b0);line-height:1.5;"></div>
+        <div id="ai-export-progress-detail" style="font-size:12.5px;color:var(--text-muted,#a0a4b0);line-height:1.5;margin-bottom:14px;"></div>
+        <div class="modal-buttons" style="justify-content:center;margin-top:0;">
+          <button type="button" id="ai-export-progress-cancel" class="btn"></button>
+        </div>
       </div>`;
     if (!document.getElementById('ai-export-spinner-style')) {
       const st = document.createElement('style');
@@ -8629,8 +8762,14 @@ function setAiExportProgress(stepText, detailText = '') {
   }
   const titleEl = document.getElementById('ai-export-progress-title');
   const detailEl = document.getElementById('ai-export-progress-detail');
+  const cancelBtn = document.getElementById('ai-export-progress-cancel');
   if (titleEl) titleEl.textContent = stepText;
   if (detailEl) detailEl.textContent = detailText;
+  if (cancelBtn) {
+    cancelBtn.textContent = t('aiExport.skipOrCancel');
+    cancelBtn.classList.toggle('hidden', typeof onCancel !== 'function');
+    cancelBtn.onclick = typeof onCancel === 'function' ? onCancel : null;
+  }
   overlay.classList.remove('hidden');
 }
 
@@ -8665,26 +8804,35 @@ aiExportBtn.addEventListener('click', async () => {
   }
 
   const modsToDescribe = (choice === 'all' || choice === 'compact' || choice === 'split') ? activeMods : uncatMods;
-  const isZh = (typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh'));
   const origBtnText = aiExportBtn.textContent;
+  const runId = ++aiExportCancelId;
+  const isCancelled = () => aiExportCancelId !== runId;
+  const cancelExport = () => {
+    aiExportCancelId++;
+    hideAiExportProgress();
+    setStatus(t('status.exportCancelled'));
+  };
+
   aiExportBtn.disabled = true;
   aiExportBtn.dataset.busy = '1';
-  aiExportBtn.textContent = isZh ? '导出中...' : 'Exporting...';
+  aiExportBtn.textContent = t('aiExport.exporting');
 
   try {
     // Step 1: Ensure fresh binary conflict data so AI can make informed conflict-resolution decisions.
     if (!conflictData || conflictsStale) {
-      const scanMsg = isZh ? '步骤 1/3：正在扫描模组冲突...' : 'Step 1/3: Scanning mod conflicts...';
+      const scanMsg = t('aiExport.step1Title');
       setBusy(scanMsg);
       setAiExportProgress(
         scanMsg,
-        isZh ? `正在分析 ${activeMods.length} 个已启用模组的记录覆盖关系，请稍候` : `Analyzing record overlaps across ${activeMods.length} active mods...`
+        t('aiExport.step1Detail', { count: activeMods.length }),
+        cancelExport,
       );
       try {
         await runConflictCheck();
       } catch {
         // Non-fatal: still allow AI prompt export if conflict scan fails or is cancelled.
       }
+      if (isCancelled()) return;
     }
 
     const workshopIds = modsToDescribe
@@ -8695,21 +8843,21 @@ aiExportBtn.addEventListener('click', async () => {
     // Step 2: Fetch Steam Workshop descriptions (runConflictCheck clears busy on finish, so re-assert it here).
     let workshopDetails = {};
     if (workshopIds.length > 0) {
-      const fetchMsg = isZh
-        ? `步骤 2/3：正在获取 Steam 简介（${workshopIds.length} 个模组）...`
-        : `Step 2/3: Fetching Steam descriptions (${workshopIds.length} mods)...`;
+      const fetchMsg = t('aiExport.step2Title', { count: workshopIds.length });
       setBusy(fetchMsg);
       setAiExportProgress(
         fetchMsg,
-        isZh ? '正在从 Steam 创意工坊拉取模组标签与简介，通常需要 3–10 秒' : 'Fetching Workshop tags and descriptions from Steam (typically 3–10s)...'
+        t('aiExport.step2Detail'),
+        cancelExport,
       );
       workshopDetails = await window.api.fetchWorkshopDetails(workshopIds);
+      if (isCancelled()) return;
     }
 
     // Step 3: Build content
-    const buildMsg = isZh ? '步骤 3/3：正在生成导出内容...' : 'Step 3/3: Generating export content...';
+    const buildMsg = t('aiExport.step3Title');
     setBusy(buildMsg);
-    setAiExportProgress(buildMsg, isZh ? '正在组装排序提示词与冲突数据' : 'Building sort prompt and conflict summary...');
+    setAiExportProgress(buildMsg, t('aiExport.step3Detail'), cancelExport);
 
   if (choice === 'split') {
     // === SPLIT MODE — dedicated folder containing <=50 KB batch files ===
@@ -8742,9 +8890,9 @@ aiExportBtn.addEventListener('click', async () => {
       return;
     }
 
-    const saveMsg = isZh ? `正在写入 ${batches.length} 个分批文件...` : `Writing ${batches.length} batch files...`;
+    const saveMsg = t('aiExport.stepSaveTitle', { count: batches.length });
     setBusy(saveMsg);
-    setAiExportProgress(saveMsg, isZh ? '正在创建专属导出文件夹并写入所有批次' : 'Creating dedicated batch folder and writing files...');
+    setAiExportProgress(saveMsg, t('aiExport.stepSaveDetail'));
 
     const sep = parentDir.includes('\\') ? '\\' : '/';
     const now = new Date();
@@ -8883,7 +9031,7 @@ aiImportBtn.addEventListener('click', () => {
   function onBackdrop(e) { if (e.target === overlay) onCancel(); }
   activeAiImportClose = onCancel;
 
-  function onOk() {
+  async function onOk() {
     let parsed;
     try {
       parsed = parseAiResponse(textarea.value);
@@ -8915,12 +9063,23 @@ aiImportBtn.addEventListener('click', () => {
         missing: result.missing.length,
         categories: result.unknownCategories.length,
       }), 'error');
-      // Details go to the console — the status bar only has room for the summary.
+      const lines = [];
       if (result.unknownCategories.length) {
-        console.warn('[BEEP Plus] Unknown AI categories:', result.unknownCategories);
+        lines.push(t('aiImport.unknownCategoriesLine', {
+          list: result.unknownCategories.slice(0, 10).join(', '),
+        }));
       }
       if (result.missing.length) {
-        console.warn('[BEEP Plus] Filenames not found:', result.missing.slice(0, 25));
+        lines.push(t('aiImport.missingFilesLine', {
+          list: result.missing.slice(0, 10).join(', '),
+        }));
+      }
+      if (lines.length > 0) {
+        await showConfirmModal(
+          t('aiImport.partialReportTitle', { matched: result.matched, details: lines.join('\n') }),
+          false,
+          { confirmLabel: t('modal.ok'), cancelLabel: t('health.close') },
+        );
       }
     }
   }
@@ -9076,12 +9235,11 @@ function applyAiAssignments(parsed) {
     }
     const valid = [];
     for (const filename of filenames) {
-      if (!knownFilenames.has(filename)) continue;
+      if (!knownFilenames.has(filename) || ignoredMods.has(filename)) continue;
       valid.push(filename);
       for (const m of mods) {
         if (m.filename === filename) m.category = catId;
       }
-      setModActive(filename, true);
       if (catId !== UNCATEGORIZED) modCategories[filename] = catId;
       else delete modCategories[filename];
       for (const key of Object.keys(modOrders)) {
@@ -9234,7 +9392,10 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
     activeOnlyFilter = false;
     updateActiveOnlyBtn();
   }
-  if (boardFilter !== 'all' && !window.BeepSelection.modMatchesFacet(targetMod, boardFilter, getBoardFilterContext())) {
+  if (boardFilter !== 'ignored' && ignoredMods.has(targetMod.filename)) {
+    boardFilter = 'ignored';
+    updateBoardFilterUI();
+  } else if (boardFilter !== 'all' && !window.BeepSelection.modMatchesFacet(targetMod, boardFilter, getBoardFilterContext())) {
     boardFilter = 'all';
     updateBoardFilterUI();
   }
@@ -9345,10 +9506,9 @@ function renderCollapsibleDepList(container, items, renderItem, limit = 6) {
       const toggle = document.createElement('button');
       toggle.type = 'button';
       toggle.className = 'dep-toggle-btn';
-      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
       toggle.textContent = expanded
-        ? (isZh ? '收起 ▴' : 'Show less ▴')
-        : (isZh ? `展开全部 (共 ${items.length} 项) ▾` : `Show all (${items.length}) ▾`);
+        ? t('detail.depCollapse')
+        : t('detail.depExpandAll', { count: items.length });
       toggle.addEventListener('click', (e) => {
         e.stopPropagation();
         expanded = !expanded;
@@ -9939,7 +10099,7 @@ function renderConflictsTab() {
   const modConflicts = conflictData.modConflicts[selectedMod.filename];
 
   if (!modConflicts || modConflicts.length === 0) {
-    title.textContent = `${selectedMod.displayName} — Conflicts`;
+    title.textContent = t('conflicts.modConflicts', { mod: selectedMod.displayName });
     const noConf = document.createElement('div');
     noConf.className = 'no-conflicts';
     noConf.textContent = t('conflicts.noConflicts');
@@ -9961,7 +10121,10 @@ function renderConflictsTab() {
   }
 
   const modNames = Object.keys(byMod);
-  title.textContent = `${selectedMod.displayName} — conflicts with ${modNames.length} mods`;
+  title.textContent = t('conflicts.modConflictsWith', {
+    mod: selectedMod.displayName,
+    count: modNames.length,
+  });
 
   // Sort by load order
   modNames.sort((a, b) => byMod[a].loadOrder - byMod[b].loadOrder);
@@ -10188,7 +10351,11 @@ function renderPropertyList(container, conflicts) {
     grouped.get(key).entries.push(c);
   }
 
-  for (const group of grouped.values()) {
+  const allGroups = [...grouped.values()];
+  const PAGE_SIZE = 40;
+  let renderedCount = 0;
+
+  const renderGroupItem = (group) => {
     const entries = group.entries;
     const item = document.createElement('div');
     item.className = 'conflict-prop-group';
@@ -10295,7 +10462,7 @@ function renderPropertyList(container, conflicts) {
         const keySpan = document.createElement('span');
         keySpan.className = 'conflict-prop-zone';
         keySpan.textContent = c.key;
-        keySpan.title = 'Click to view on map';
+        keySpan.title = t('zoneMap.clickToView');
         keySpan.addEventListener('click', () => showZoneOnMap(c.key));
         prop.appendChild(keySpan);
       } else {
@@ -10306,7 +10473,28 @@ function renderPropertyList(container, conflicts) {
     }
 
     container.appendChild(item);
-  }
+  };
+
+  const appendMoreSlice = () => {
+    const nextEnd = Math.min(allGroups.length, renderedCount + PAGE_SIZE);
+    for (let i = renderedCount; i < nextEnd; i++) {
+      renderGroupItem(allGroups[i]);
+    }
+    renderedCount = nextEnd;
+    if (renderedCount < allGroups.length) {
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'btn btn-small conflict-show-more-btn';
+      moreBtn.textContent = t('conflicts.showMoreProps', { count: allGroups.length - renderedCount });
+      moreBtn.addEventListener('click', () => {
+        moreBtn.remove();
+        appendMoreSlice();
+      });
+      container.appendChild(moreBtn);
+    }
+  };
+
+  appendMoreSlice();
 }
 
 // ===== Default Categories =====
@@ -10375,6 +10563,8 @@ async function changeLanguage(locale) {
   updateBoardFilterUI();
   updateUncatWarningBar();
   updateCollapseAllBtn();
+  updateConflictsTabBadge();
+  updateExtensionsButtonState();
   if (typeof updateProfileLabel === 'function') updateProfileLabel();
   renderColumns();
   updateDetailPanel();
@@ -10406,6 +10596,7 @@ async function init() {
     modCategories = config.modCategories || {};
     modOrders = config.modOrders || {};
     modNotes = config.modNotes || {};
+    ignoredMods = new Set(Array.isArray(config.ignoredMods) ? config.ignoredMods : []);
     duplicatePrimary = config.duplicatePrimary || {};
     duplicateAcknowledged = config.duplicateAcknowledged || {};
     if (typeof config.mapZoomSpeed === 'number') mapZoomSpeed = config.mapZoomSpeed;

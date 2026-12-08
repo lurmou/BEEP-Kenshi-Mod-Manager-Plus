@@ -1341,8 +1341,94 @@ async function run() {
       mobile: false,
     });
 
+    // 13. Batch 4 Ignore/Restore, Conflicts Tab Badge & i18n, Extensions Background Progress
+    await runCase('Batch 4 Ignore/Restore, Conflicts badge/i18n & Extensions background indicator', `
+      const targetCard = [...document.querySelectorAll('.mod-card')].find((c) => c.dataset.filename === 'Nude Mod HD.mod');
+      if (!targetCard) throw new Error('Nude Mod HD.mod card not found');
+      const rect = targetCard.getBoundingClientRect();
+      targetCard.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + 12,
+        clientY: rect.top + 8,
+      }));
+      const ignoreMenuItem = document.getElementById('mod-context-ignore');
+      if (!ignoreMenuItem || ignoreMenuItem.classList.contains('hidden')) {
+        throw new Error('#mod-context-ignore should be visible for managed mod');
+      }
+      ignoreMenuItem.click();
+
+      // Ignored mod is removed from active order & columns, and appears in Filter -> Ignored
+      if (computeLoadOrder().includes('Nude Mod HD.mod')) {
+        throw new Error('Ignored mod must never stay in computeLoadOrder()');
+      }
+      if ([...document.querySelectorAll('.mod-card')].some((c) => c.dataset.filename === 'Nude Mod HD.mod')) {
+        throw new Error('Ignored mod must disappear from managed columns');
+      }
+      const filterBtn = document.getElementById('board-filter-btn');
+      const filterPop = document.getElementById('board-filter-popover');
+      filterBtn.click();
+      const ignoredFacet = filterPop.querySelector('.filter-facet-item[data-facet="ignored"]');
+      if (!ignoredFacet || !ignoredFacet.textContent.includes('1')) {
+        throw new Error('Filter popover should list Ignored facet with count 1');
+      }
+      ignoredFacet.click();
+      filterBtn.click(); // close popover
+    `);
+
+    await snap('e2e-kenshi-ignored-view.png');
+
+    await runCase('Batch 4 Restore inline, Ctrl+Z undo ignore, Conflicts badge & Extensions progress', `
+      const ignoredCard = [...document.querySelectorAll('.mod-card.mod-ignored')].find((c) => c.dataset.filename === 'Nude Mod HD.mod');
+      if (!ignoredCard) throw new Error('Expected .mod-ignored card in Ignored filter view');
+      const restoreBtn = ignoredCard.querySelector('.btn-restore-inline');
+      if (!restoreBtn) throw new Error('Expected .btn-restore-inline button on ignored card');
+      restoreBtn.click();
+
+      if (boardFilter !== 'all') {
+        throw new Error('Restoring last ignored mod should auto-return boardFilter to all');
+      }
+      if (ignoredMods.has('Nude Mod HD.mod')) {
+        throw new Error('Nude Mod HD.mod should no longer be ignored after clicking Restore');
+      }
+
+      // Ctrl+Z undoes Restore back into ignored state, then redo/restore leaves clean state
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+      if (!ignoredMods.has('Nude Mod HD.mod')) {
+        throw new Error('Ctrl+Z should undo Restore back to ignored state');
+      }
+      setModsIgnoredBulk([mods.find((m) => m.filename === 'Nude Mod HD.mod')], false);
+      setModActive('Nude Mod HD.mod', true);
+
+      // Conflicts check -> badge visible + localized Chinese title when viewing mod conflicts
+      await runConflictCheck();
+      const confBadge = document.getElementById('conflicts-tab-badge');
+      if (!confBadge || confBadge.classList.contains('hidden') || parseInt(confBadge.textContent, 10) < 1) {
+        throw new Error('#conflicts-tab-badge should be visible with >= 1 after scan');
+      }
+      selectedMod = mods.find((m) => m.filename === '256 Squad Limit.mod');
+      document.getElementById('tab-conflicts').click();
+      const confTitle = document.getElementById('conflicts-title').textContent;
+      if (confTitle.includes('conflicts with') || confTitle.includes('— Conflicts')) {
+        throw new Error('Conflicts title leaked raw English: ' + confTitle);
+      }
+
+      // Extensions background indicator updates on progress events and clears when cancelled
+      ensureTranslateListener();
+      window.__e2eMock.emitTranslateProgress({ state: 'running', done: 4, total: 10 });
+      const extBtn = document.getElementById('extensions-btn');
+      if (!extBtn.classList.contains('is-busy') || !extBtn.textContent.includes('40%')) {
+        throw new Error('#extensions-btn should show 40% and .is-busy during background translation, got: ' + extBtn.textContent);
+      }
+      window.__e2eMock.emitTranslateProgress({ state: 'cancelled', done: 4, total: 10 });
+      if (extBtn.classList.contains('is-busy') || extBtn.textContent.includes('40%')) {
+        throw new Error('#extensions-btn should clear busy state after translation ends');
+      }
+      document.getElementById('tab-details').click();
+    `);
+
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (13/13 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (14/14 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

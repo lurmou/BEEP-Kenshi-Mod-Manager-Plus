@@ -5602,3 +5602,77 @@ body.kenshi-theme .toast.error {
     scroll-behavior: auto !important;
   }
 }
+
+/* ===== Batch 4: Ignored Mods, Conflicts Tab Badge, Extensions Progress ===== */
+
+.mod-card.mod-ignored {
+  border-style: dashed;
+  border-color: rgba(180, 150, 95, 0.45);
+  background: rgba(180, 150, 95, 0.08);
+  opacity: 0.85;
+}
+
+body.kenshi-theme .mod-card.mod-ignored {
+  border-color: rgba(212, 168, 98, 0.55);
+  background: rgba(160, 118, 56, 0.14);
+}
+
+.btn-restore-inline {
+  background: rgba(138, 180, 248, 0.16);
+  border: 1px solid rgba(138, 180, 248, 0.45);
+  color: #cfe2ff;
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.btn-restore-inline:hover {
+  background: rgba(138, 180, 248, 0.28);
+  color: #fff;
+}
+
+body.kenshi-theme .btn-restore-inline {
+  background: rgba(143, 66, 43, 0.28);
+  border-color: #c27858;
+  color: #fcf0d8;
+}
+
+body.kenshi-theme .btn-restore-inline:hover {
+  background: #8f422b;
+  color: #fff8ea;
+}
+
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  padding: 0 5px;
+  margin-left: 5px;
+  border-radius: 9px;
+  background: rgba(212, 168, 98, 0.24);
+  color: #f4d288;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+#extensions-btn.is-busy {
+  border-color: #d4a03a;
+  color: #f5c96a;
+  font-variant-numeric: tabular-nums;
+}
+
+body.kenshi-theme #extensions-btn.is-busy {
+  background: rgba(184, 104, 42, 0.25);
+  border-color: #e6b450;
+  color: #ffe29e;
+}
+
+.conflict-show-more-btn {
+  margin-top: 6px;
+}
