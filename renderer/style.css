@@ -834,17 +834,99 @@ body.kenshi-theme .health-dep-badge-required {
   flex-shrink: 0;
 }
 
+.search-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 140px;
+  display: flex;
+  align-items: center;
+}
+
 .global-search-input {
-  padding: 5px 10px;
+  padding: 5px 26px 5px 10px;
   background: #1a1a1e;
   color: #e0e0e0;
   border: 1px solid #444;
   border-radius: 4px;
   font-size: 12px;
-  flex: 1;
-  min-width: 120px;
+  width: 100%;
   box-sizing: border-box;
   outline: none;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #cfd4e0;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.search-clear-btn.hidden {
+  display: none;
+}
+
+.board-filter-select,
+.category-jump-select {
+  max-width: 136px;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.board-filter-select.filter-active {
+  border-color: #60a5fa;
+  background: rgba(96, 165, 250, 0.2);
+  color: #e6f2ff;
+}
+
+.detail-note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.detail-note-status {
+  font-size: 11px;
+  color: #86efac;
+  min-height: 14px;
+}
+
+.setup-path-warning {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.setup-path-warning.hidden {
+  display: none;
 }
 
 .search-bar-controls {
@@ -3701,16 +3783,19 @@ body.kenshi-theme .category-column {
 }
 
 body.kenshi-theme .column-header {
-  background: #3e3428;
-  border-bottom-color: #6a5a45;
+  background: #271e16;
+  border-top-width: 5px;
+  border-bottom: 2px solid #9c7e56;
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.12);
 }
 
 body.kenshi-theme .column-header-name {
-  color: #e8dcc8;
+  color: #fbf0da;
+  font-weight: 700;
 }
 
 body.kenshi-theme .column-header-count {
-  color: #baa888;
+  color: #d8c3a0;
 }
 
 body.kenshi-theme .column-mods {
@@ -5013,9 +5098,41 @@ body.kenshi-theme .collection-tag-chip {
 }
 
 body.kenshi-theme .uncat-warning-pill {
-  background: rgba(212, 168, 98, 0.18);
-  border-color: rgba(212, 168, 98, 0.48);
+  background: linear-gradient(135deg, #b85d19, #8f3d14);
+  border-color: #f6c453;
+  color: #fff8e7;
+  box-shadow: 0 0 8px rgba(246, 196, 83, 0.28);
+}
+
+body.kenshi-theme .uncat-warning-pill:hover {
+  background: linear-gradient(135deg, #cc6b20, #a34819);
+}
+
+body.kenshi-theme .board-filter-select.filter-active {
+  border-color: #f6c453;
+  background: rgba(184, 93, 25, 0.35);
+  color: #fff8e7;
+}
+
+body.kenshi-theme .quick-sort-row {
+  border-bottom-color: #504535;
+}
+
+body.kenshi-theme .quick-sort-name {
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .quick-sort-cat {
+  background: rgba(212, 168, 98, 0.22);
   color: #f4dca6;
+}
+
+body.kenshi-theme .quick-sort-reason {
+  color: #c8b698;
+}
+
+body.kenshi-theme .detail-note-status {
+  color: #a9dc76;
 }
 
 body.kenshi-theme .uncat-warning-popover {

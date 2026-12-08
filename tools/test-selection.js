@@ -17,6 +17,8 @@ const {
   orderFilenamesByGlobalOrder,
   computeSendToInsertion,
   computeImportedDiffActiveRemovals,
+  modMatchesQuery,
+  modMatchesFacet,
 } = require('../renderer/selection-helpers.js');
 const {
   classifyModsForQuickSort,
@@ -362,6 +364,53 @@ test('computeImportedDiffActiveRemovals detects disabled active mods only in rep
   );
 });
 
+test('modMatchesQuery searches displayName, filename, author, and modNotes case-insensitively', () => {
+  const mod = {
+    filename: 'Dark_UI_v2.mod',
+    displayName: 'Dark Sleek Interface',
+    author: 'Eldryn',
+    source: 'steam',
+    active: true,
+  };
+  const notes = { 'Dark_UI_v2.mod': 'Load at top before ReShade' };
+  assert.strictEqual(modMatchesQuery(mod, '', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'dark_ui_v2.mod', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'eldryn', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'reshade', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'nonexistent', notes), false);
+});
+
+test('modMatchesFacet evaluates all 7 board filter facets cleanly', () => {
+  const steamMod = {
+    filename: 'Dark UI.mod',
+    source: 'steam',
+    active: true,
+    url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=1691422256',
+  };
+  const localMod = {
+    filename: 'CustomPatch.mod',
+    source: 'local',
+    active: false,
+  };
+  const ctx = {
+    depIssueFilenames: new Set(['CustomPatch.mod']),
+    conflictFilenames: new Set(['Dark UI.mod']),
+    updatedWorkshopIds: new Set(['1691422256']),
+    getWorkshopId: (m) => (m.url ? '1691422256' : null),
+  };
+  assert.strictEqual(modMatchesFacet(localMod, 'all', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'inactive', ctx), true);
+  assert.strictEqual(modMatchesFacet(steamMod, 'inactive', ctx), false);
+  assert.strictEqual(modMatchesFacet(steamMod, 'steam', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'steam', ctx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'local', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'dep-issues', ctx), true);
+  assert.strictEqual(modMatchesFacet(steamMod, 'conflicts', ctx), true);
+  assert.strictEqual(modMatchesFacet(steamMod, 'updated', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'updated', ctx), false);
+});
+
 test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.json', () => {
   const root = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
@@ -389,6 +438,12 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'uncat-warning-pill',
     'uncat-warning-popover',
     'set-show-uncat-warning',
+    'board-filter-select',
+    'category-jump-select',
+    'collapse-all-btn',
+    'global-search-clear',
+    'detail-note-status',
+    'game-path-warning',
   ];
   for (const id of requiredIds) {
     assert(html.includes(`id="${id}"`), `Missing #${id} in renderer/index.html`);
@@ -460,6 +515,27 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'quickSort.title',
     'quickSort.apply',
     'status.quickSorted',
+    'search.clear',
+    'search.hiddenInactive',
+    'filter.tooltip',
+    'filter.all',
+    'filter.inactive',
+    'filter.steam',
+    'filter.local',
+    'filter.depIssues',
+    'filter.conflicts',
+    'filter.updated',
+    'toolbar.jumpCategory',
+    'toolbar.collapseAll',
+    'toolbar.expandAll',
+    'detail.noteSaving',
+    'detail.noteSaved',
+    'health.moveAfterDep',
+    'setup.invalidGamePath',
+    'setup.modsSubfolderWarn',
+    'setup.useParentFolder',
+    'status.located',
+    'status.locatedInCol',
   ];
   for (const k of requiredKeys) {
     assert(typeof en[k] === 'string' && en[k].length > 0, `Missing en.json key: ${k}`);

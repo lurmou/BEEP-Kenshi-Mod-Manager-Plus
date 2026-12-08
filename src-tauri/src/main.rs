@@ -59,6 +59,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::platform,
+            commands::validate_game_path,
             commands::set_unsaved_changes,
             commands::confirm_close,
             commands::get_config,

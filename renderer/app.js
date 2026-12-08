@@ -20,6 +20,9 @@ let selectedMods = new Set(); // multi-select filenames
 let lastClickedMod = null; // for shift-click range select
 let uncategorizedPinned = false;
 let activeOnlyFilter = false;
+let boardFilter = 'all';
+let detailPanelWidth = null;
+let pinnedPanelWidth = null;
 let tutorialDismissed = false;
 let hideUncatWarning = false;
 let uncatWarningDismissedSession = false;
@@ -233,13 +236,59 @@ document.getElementById('steam-path-clear-btn').addEventListener('click', () => 
   steamPathInput.value = '';
 });
 
+const gamePathWarning = document.getElementById('game-path-warning');
+
+async function validateSetupGamePath() {
+  if (!gamePathWarning) return;
+  const val = (gamePathInput?.value || '').trim();
+  if (!val || !window.api?.validateGamePath) {
+    gamePathWarning.classList.add('hidden');
+    gamePathWarning.innerHTML = '';
+    return;
+  }
+  try {
+    const res = await window.api.validateGamePath(val);
+    if (gamePathInput.value.trim() !== val) return;
+    if (res && res.valid) {
+      gamePathWarning.classList.add('hidden');
+      gamePathWarning.innerHTML = '';
+      return;
+    }
+    gamePathWarning.innerHTML = '';
+    const msg = document.createElement('span');
+    msg.textContent = res?.isModsSubfolder ? t('setup.modsSubfolderWarn') : t('setup.invalidGamePath');
+    gamePathWarning.appendChild(msg);
+    if (res?.isModsSubfolder && res?.suggestedParent) {
+      const fixBtn = document.createElement('button');
+      fixBtn.type = 'button';
+      fixBtn.className = 'btn btn-small';
+      fixBtn.textContent = t('setup.useParentFolder');
+      fixBtn.addEventListener('click', () => {
+        gamePathInput.value = res.suggestedParent;
+        updateContinueBtn();
+      });
+      gamePathWarning.appendChild(fixBtn);
+    }
+    gamePathWarning.classList.remove('hidden');
+  } catch {
+    gamePathWarning.classList.add('hidden');
+  }
+}
+
 function updateContinueBtn() {
   continueBtn.disabled = !gamePathInput.value;
+  validateSetupGamePath();
 }
 
 continueBtn.addEventListener('click', async () => {
   config.gamePath = gamePathInput.value;
   config.steamModsPath = steamPathInput.value || '';
+  if (!config.pinDefaultApplied) {
+    uncategorizedPinned = true;
+    config.pinDefaultApplied = true;
+    pinUncatBtn.classList.add('btn-pinned-active');
+    pinUncatBtn.textContent = t('toolbar.unpinUncat');
+  }
   await persistConfig();
   await initProfiles();
   showMainScreen();
@@ -466,37 +515,154 @@ function setModActive(filename, active) {
 
 refreshBtn.addEventListener('click', loadMods);
 
-// Global search — filters mod cards across all categories (skips pinned panel)
+// Global search & multi-facet filter across categories (with pinned fallback)
 const globalSearchInput = document.getElementById('global-search-input');
+const globalSearchClearBtn = document.getElementById('global-search-clear');
 const searchHiddenHintBtn = document.getElementById('search-hidden-hint');
+const boardFilterSelect = document.getElementById('board-filter-select');
+const categoryJumpSelect = document.getElementById('category-jump-select');
+const collapseAllBtn = document.getElementById('collapse-all-btn');
+
+function getBoardFilterContext() {
+  const report = dependencyReport();
+  const depIssueFilenames = new Set(
+    (report.problems || [])
+      .flatMap((row) => [row.mod?.filename, row.depMod?.filename])
+      .filter(Boolean),
+  );
+  const conflictFilenames = new Set(Object.keys(conflictData?.modConflicts || {}));
+  const updatedWorkshopIds = new Set(
+    (pendingWorkshopUpdates || []).map((u) => u.id).filter(Boolean),
+  );
+  return { depIssueFilenames, conflictFilenames, updatedWorkshopIds, getWorkshopId };
+}
+
+function updateCollapseAllBtn() {
+  if (!collapseAllBtn) return;
+  const anyExpanded = categories.some((c) => !minimizedCategories.has(c.id))
+    || (!uncategorizedPinned && !minimizedCategories.has(UNCATEGORIZED));
+  collapseAllBtn.textContent = anyExpanded ? '\u25BE' : '\u25B8';
+  const label = anyExpanded ? t('toolbar.collapseAll') : t('toolbar.expandAll');
+  collapseAllBtn.title = label;
+  collapseAllBtn.setAttribute('aria-label', label);
+}
+
+function populateCategoryJumpSelect() {
+  if (!categoryJumpSelect) return;
+  const prevTitle = t('toolbar.jumpCategory');
+  categoryJumpSelect.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = prevTitle;
+  categoryJumpSelect.appendChild(placeholder);
+
+  const sorted = [...categories].sort((a, b) => a.order - b.order);
+  sorted.push({ id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' });
+  for (const cat of sorted) {
+    if (cat.id === UNCATEGORIZED && uncategorizedPinned) continue;
+    const catMods = getModsForCategory(cat.id);
+    const activeCount = catMods.filter(isActiveSlot).length;
+    const totalSlots = new Set(catMods.map((m) => m.filename)).size;
+    const opt = document.createElement('option');
+    opt.value = cat.id;
+    opt.textContent = `${categoryLabel(cat)} (${activeCount}/${totalSlots})`;
+    categoryJumpSelect.appendChild(opt);
+  }
+  categoryJumpSelect.value = '';
+}
+
+function jumpToCategoryColumn(catId) {
+  if (!catId) return;
+  if (minimizedCategories.has(catId)) {
+    minimizedCategories.delete(catId);
+    persistConfig();
+    renderColumns({ skipScrollRestore: true });
+  }
+  const col = columnsContainer?.querySelector(`.category-column[data-category="${CSS.escape(catId)}"]`);
+  if (!col) return;
+  const cRect = columnsContainer.getBoundingClientRect();
+  const colRect = col.getBoundingClientRect();
+  if (verticalLayout) {
+    const deltaTop = colRect.top - cRect.top - (cRect.height - colRect.height) / 2;
+    const maxTop = Math.max(0, columnsContainer.scrollHeight - columnsContainer.clientHeight);
+    columnsContainer.scrollTop = Math.min(maxTop, Math.max(0, columnsContainer.scrollTop + deltaTop));
+  } else {
+    const deltaLeft = colRect.left - cRect.left - (cRect.width - colRect.width) / 2;
+    const maxLeft = Math.max(0, columnsContainer.scrollWidth - columnsContainer.clientWidth);
+    columnsContainer.scrollLeft = Math.min(maxLeft, Math.max(0, columnsContainer.scrollLeft + deltaLeft));
+  }
+  col.classList.remove('jump-col-highlight');
+  void col.offsetWidth;
+  col.classList.add('jump-col-highlight');
+  setTimeout(() => col.classList.remove('jump-col-highlight'), 2000);
+}
+
+categoryJumpSelect?.addEventListener('change', () => {
+  const catId = categoryJumpSelect.value;
+  categoryJumpSelect.value = '';
+  if (catId) jumpToCategoryColumn(catId);
+});
+
+collapseAllBtn?.addEventListener('click', () => {
+  const anyExpanded = categories.some((c) => !minimizedCategories.has(c.id))
+    || (!uncategorizedPinned && !minimizedCategories.has(UNCATEGORIZED));
+  if (anyExpanded) {
+    for (const c of categories) minimizedCategories.add(c.id);
+    if (!uncategorizedPinned) minimizedCategories.add(UNCATEGORIZED);
+  } else {
+    minimizedCategories.clear();
+  }
+  updateCollapseAllBtn();
+  persistConfig();
+  renderColumns();
+});
+
+boardFilterSelect?.addEventListener('change', () => {
+  boardFilter = boardFilterSelect.value || 'all';
+  boardFilterSelect.classList.toggle('filter-active', boardFilter !== 'all');
+  renderColumns();
+});
 
 function applyGlobalSearchFilter() {
-  const query = (globalSearchInput?.value || '').toLowerCase();
+  const rawQuery = globalSearchInput?.value || '';
+  const query = rawQuery.trim().toLowerCase();
+  if (globalSearchClearBtn) {
+    globalSearchClearBtn.classList.toggle('hidden', rawQuery.length === 0);
+  }
+
+  const modByFilename = new Map();
+  for (const m of mods) {
+    if (!modByFilename.has(m.filename) || !m.shadowed) modByFilename.set(m.filename, m);
+  }
+
   const pinnedEl = document.getElementById('pinned-uncat-panel');
-  // Filter mod cards
+  const pinnedQuery = (pinnedEl?.querySelector('.pinned-search-input')?.value || '').trim();
+
+  // Filter mod cards across board (and pinned panel if its local search box is empty)
   document.querySelectorAll('.mod-card').forEach((card) => {
-    if (pinnedEl && pinnedEl.contains(card)) return;
-    const name = card.querySelector('.card-name');
-    const text = name ? name.textContent.toLowerCase() : '';
-    card.style.display = text.includes(query) ? '' : 'none';
+    const inPinned = pinnedEl && pinnedEl.contains(card);
+    if (inPinned && pinnedQuery) return;
+    const mod = modByFilename.get(card.dataset.filename);
+    const matched = mod
+      ? window.BeepSelection.modMatchesQuery(mod, query, modNotes)
+      : (card.querySelector('.card-name')?.textContent || '').toLowerCase().includes(query);
+    card.style.display = matched ? '' : 'none';
   });
-  // Hide categories with no visible mods
+
+  // Hide categories with no visible mods while a search query is active
   document.querySelectorAll('#category-columns .category-column').forEach((col) => {
     const visibleCards = col.querySelectorAll('.mod-card:not([style*="display: none"])');
     col.style.display = (query && visibleCards.length === 0) ? 'none' : '';
   });
+
   // Surface hidden inactive matches when Active Only filter is enabled
   if (searchHiddenHintBtn) {
     if (activeOnlyFilter && query) {
       const hiddenMatches = mods.filter(
-        (m) => !m.shadowed && !m.active
-          && ((m.displayName || '').toLowerCase().includes(query) || (m.filename || '').toLowerCase().includes(query)),
+        (m) => !m.shadowed && !m.active && window.BeepSelection.modMatchesQuery(m, query, modNotes),
       ).length;
       if (hiddenMatches > 0) {
-        const isZh = typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh');
-        searchHiddenHintBtn.textContent = isZh
-          ? `另有 ${hiddenMatches} 个未启用匹配 · 显示全部`
-          : `+${hiddenMatches} inactive match · Show all`;
+        searchHiddenHintBtn.textContent = t('search.hiddenInactive', { count: hiddenMatches });
         searchHiddenHintBtn.classList.remove('hidden');
       } else {
         searchHiddenHintBtn.classList.add('hidden');
@@ -508,6 +674,33 @@ function applyGlobalSearchFilter() {
 }
 
 globalSearchInput.addEventListener('input', applyGlobalSearchFilter);
+globalSearchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (globalSearchInput.value) {
+      globalSearchInput.value = '';
+      applyGlobalSearchFilter();
+    } else {
+      globalSearchInput.blur();
+    }
+  }
+});
+globalSearchClearBtn?.addEventListener('click', () => {
+  globalSearchInput.value = '';
+  applyGlobalSearchFilter();
+  globalSearchInput.focus();
+});
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    if (mainScreen?.classList.contains('hidden')) return;
+    if (document.querySelector('.modal-overlay:not(.hidden)')) return;
+    e.preventDefault();
+    globalSearchInput?.focus();
+    globalSearchInput?.select();
+  }
+});
+
 searchHiddenHintBtn?.addEventListener('click', () => {
   activeOnlyFilter = false;
   updateActiveOnlyBtn();
@@ -532,6 +725,7 @@ layoutToggleBtn.addEventListener('click', () => {
   verticalLayout = !verticalLayout;
   columnsContainer.classList.toggle('vertical', verticalLayout);
   layoutToggleBtn.title = verticalLayout ? t('layout.switchHorizontal') : t('layout.switchVertical');
+  persistConfig();
   renderColumns();
 });
 
@@ -769,6 +963,11 @@ document.addEventListener('mouseup', () => {
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
     document.querySelectorAll('webview').forEach((wv) => wv.style.pointerEvents = '');
+    const parsedW = parseInt(detailPanel.style.width, 10);
+    if (Number.isFinite(parsedW) && parsedW >= 100) {
+      detailPanelWidth = parsedW;
+      persistConfig();
+    }
   }
 });
 
@@ -803,6 +1002,11 @@ document.addEventListener('mouseup', () => {
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
     document.querySelectorAll('webview').forEach((wv) => wv.style.pointerEvents = '');
+    const parsedW = parseInt(pinnedPanel.style.width, 10);
+    if (Number.isFinite(parsedW) && parsedW >= 150) {
+      pinnedPanelWidth = parsedW;
+      persistConfig();
+    }
   }
 });
 
@@ -2721,6 +2925,10 @@ async function persistConfig() {
   config.kenshiTheme = document.body.classList.contains('kenshi-theme');
   config.tutorialDismissed = tutorialDismissed;
   config.hideUncatWarning = hideUncatWarning;
+  config.verticalLayout = verticalLayout;
+  config.minimizedCategories = [...minimizedCategories];
+  config.detailPanelWidth = detailPanelWidth;
+  config.pinnedPanelWidth = pinnedPanelWidth;
   // Keep the active profile in sync with the working copy.
   if (config.profiles && config.activeProfileId && config.profiles[config.activeProfileId]) {
     const existing = config.profiles[config.activeProfileId];
@@ -2858,11 +3066,16 @@ function getVisibleModsInCategory(catId) {
   if (activeOnlyFilter) {
     list = list.filter((m) => m.active);
   }
-  const query = (uncategorizedPinned && catId === UNCATEGORIZED)
+  if (boardFilter !== 'all') {
+    const ctx = getBoardFilterContext();
+    list = list.filter((m) => window.BeepSelection.modMatchesFacet(m, boardFilter, ctx));
+  }
+  const pinnedQuery = (uncategorizedPinned && catId === UNCATEGORIZED)
     ? (document.querySelector('#pinned-uncat-panel .pinned-search-input')?.value || '').trim().toLowerCase()
-    : (globalSearchInput?.value || '').trim().toLowerCase();
+    : '';
+  const query = pinnedQuery || (globalSearchInput?.value || '').trim().toLowerCase();
   if (query) {
-    list = list.filter((m) => (m.displayName || m.filename || '').toLowerCase().includes(query));
+    list = list.filter((m) => window.BeepSelection.modMatchesQuery(m, query, modNotes));
   }
   return list;
 }
@@ -3186,6 +3399,8 @@ function renderColumns(opts = {}) {
   updateMultiSelectBar();
   updateSaveStateUI();
   updateUndoRedoButtons();
+  updateCollapseAllBtn();
+  populateCategoryJumpSelect();
   if (globalSearchInput?.value) applyGlobalSearchFilter();
 }
 
@@ -3226,7 +3441,11 @@ function createColumn(catId, name, color, globalOrder) {
 
   const catMods = getModsForCategory(catId);
   const activeInCat = catMods.filter(isActiveSlot);
-  const visibleCatMods = activeOnlyFilter ? catMods.filter((m) => m.active) : catMods;
+  const facetCtx = boardFilter !== 'all' ? getBoardFilterContext() : null;
+  let visibleCatMods = activeOnlyFilter ? catMods.filter((m) => m.active) : catMods;
+  if (facetCtx) {
+    visibleCatMods = visibleCatMods.filter((m) => window.BeepSelection.modMatchesFacet(m, boardFilter, facetCtx));
+  }
 
   const headerName = document.createElement('span');
   headerName.className = 'column-header-name';
@@ -3275,6 +3494,8 @@ function createColumn(catId, name, color, globalOrder) {
     } else {
       minimizedCategories.add(catId);
     }
+    updateCollapseAllBtn();
+    persistConfig();
     renderColumns();
   });
 
@@ -4220,7 +4441,9 @@ function updateHealthBadge() {
   const duplicateCopies = health.duplicates
     .filter((group) => !group.acknowledged)
     .reduce((sum, group) => sum + group.shadowed.length, 0);
-  const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
+  const dependencyIssues = health.dependency.missing.length
+    + health.dependency.inactive.length
+    + health.dependency.orderIssues.length;
   const count = duplicateCopies + dependencyIssues
     + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
@@ -4476,17 +4699,28 @@ function appendDependencySection(health) {
   section.appendChild(actions);
 
   for (const entry of report.problems.slice(0, 12)) {
+    let actionLabel = null;
+    let onAction = null;
+    if (entry.status === 'inactive') {
+      actionLabel = t('health.enableDep');
+      onAction = () => {
+        enableDependenciesForDep(entry.dep);
+        updateHealthBadge();
+        renderHealthModal();
+      };
+    } else if (entry.status === 'order' && entry.depMod) {
+      actionLabel = t('health.moveAfterDep');
+      onAction = () => {
+        moveModRelativeTo(entry.mod, entry.depMod.filename, true);
+        updateHealthBadge();
+        renderHealthModal();
+      };
+    }
     section.appendChild(healthRow({
       label: `${entry.mod.displayName} → ${entry.dep}`,
       detail: t(`deps.status.${entry.status}`),
-      actionLabel: entry.status === 'inactive' ? t('health.enableDep') : null,
-      onAction: entry.status === 'inactive'
-        ? () => {
-          enableDependenciesForDep(entry.dep);
-          updateHealthBadge();
-          renderHealthModal();
-        }
-        : null,
+      actionLabel,
+      onAction,
       onLocate: () => locateFromHealth((entry.depMod || entry.mod).filename),
     }));
   }
@@ -5381,7 +5615,9 @@ function renderHealthModal() {
   const health = computeHealth();
   const pendingDuplicates = health.duplicates.filter((group) => !group.acknowledged);
   const duplicateCopies = pendingDuplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
-  const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
+  const dependencyIssues = health.dependency.missing.length
+    + health.dependency.inactive.length
+    + health.dependency.orderIssues.length;
   const autoCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
   const count = duplicateCopies + dependencyIssues
     + (health.reKenshiJunctions.length > 0 ? 1 : 0)
@@ -8584,13 +8820,30 @@ function applyAiAssignments(parsed) {
 // so switching mods mid-edit cannot lose text.
 
 const detailNoteInput = document.getElementById('detail-note');
+const detailNoteStatus = document.getElementById('detail-note-status');
 let notePersistTimer = null;
+let noteSavedFadeTimer = null;
+
+async function persistNotesNow() {
+  if (notePersistTimer) {
+    clearTimeout(notePersistTimer);
+    notePersistTimer = null;
+  }
+  await persistConfig();
+  if (detailNoteStatus) {
+    detailNoteStatus.textContent = t('detail.noteSaved');
+    if (noteSavedFadeTimer) clearTimeout(noteSavedFadeTimer);
+    noteSavedFadeTimer = setTimeout(() => {
+      if (detailNoteStatus) detailNoteStatus.textContent = '';
+    }, 1800);
+  }
+}
 
 function schedulePersistNotes() {
+  if (detailNoteStatus) detailNoteStatus.textContent = t('detail.noteSaving');
   if (notePersistTimer) clearTimeout(notePersistTimer);
   notePersistTimer = setTimeout(() => {
-    notePersistTimer = null;
-    persistConfig();
+    persistNotesNow();
   }, 400);
 }
 
@@ -8603,10 +8856,12 @@ if (detailNoteInput) {
     schedulePersistNotes();
   });
 
-  // Re-render only when the "has a note" marker actually changes, so typing
-  // does not rebuild the columns underneath the cursor.
+  // Flush pending note edits immediately on blur, and re-render only if note badge state flipped.
   detailNoteInput.addEventListener('blur', () => {
     if (!selectedMod) return;
+    if (notePersistTimer) {
+      persistNotesNow();
+    }
     const hasNote = Boolean((modNotes[selectedMod.filename] || '').trim());
     if (hasNote !== Boolean(selectedMod.__noteShown)) {
       selectedMod.__noteShown = hasNote;
@@ -8675,6 +8930,19 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
   const catId = targetMod.category || UNCATEGORIZED;
   if (minimizedCategories.has(catId)) {
     minimizedCategories.delete(catId);
+  }
+
+  // Clear blocking visibility filters if they would hide the target mod.
+  if (activeOnlyFilter && !targetMod.active) {
+    activeOnlyFilter = false;
+    updateActiveOnlyBtn();
+  }
+  if (boardFilter !== 'all' && !window.BeepSelection.modMatchesFacet(targetMod, boardFilter, getBoardFilterContext())) {
+    boardFilter = 'all';
+    if (boardFilterSelect) {
+      boardFilterSelect.value = 'all';
+      boardFilterSelect.classList.remove('filter-active');
+    }
   }
 
   // Clear blocking search filters (global search bar + pinned uncategorized search)
@@ -8750,13 +9018,12 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
         setTimeout(() => col.classList.remove('jump-col-highlight'), 2000);
       }
 
-      const colTitle = col?.querySelector('.column-title')?.textContent?.trim() || '';
+      const colTitle = col?.querySelector('.column-header-name')?.textContent?.trim() || '';
       const label = targetMod.displayName || targetMod.filename;
-      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
       setStatus(
         colTitle
-          ? (isZh ? `已定位：${label}（${colTitle}）` : `Located: ${label} (${colTitle})`)
-          : (isZh ? `已定位：${label}` : `Located: ${label}`),
+          ? t('status.locatedInCol', { name: label, col: colTitle })
+          : t('status.located', { name: label }),
         'info',
       );
     }
@@ -9864,6 +10131,22 @@ async function init() {
     }
     tutorialDismissed = config.tutorialDismissed || false;
     hideUncatWarning = Boolean(config.hideUncatWarning);
+    verticalLayout = Boolean(config.verticalLayout);
+    if (verticalLayout) {
+      columnsContainer.classList.add('vertical');
+      layoutToggleBtn.title = t('layout.switchHorizontal');
+    }
+    if (Array.isArray(config.minimizedCategories)) {
+      minimizedCategories = new Set(config.minimizedCategories);
+    }
+    if (typeof config.detailPanelWidth === 'number' && config.detailPanelWidth >= 100) {
+      detailPanelWidth = config.detailPanelWidth;
+      detailPanel.style.width = `${detailPanelWidth}px`;
+    }
+    if (typeof config.pinnedPanelWidth === 'number' && config.pinnedPanelWidth >= 150) {
+      pinnedPanelWidth = config.pinnedPanelWidth;
+      pinnedPanel.style.width = `${pinnedPanelWidth}px`;
+    }
     if (!tutorialDismissed) {
       tutorialModal.classList.remove('hidden');
     }

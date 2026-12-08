@@ -38,6 +38,7 @@
     // --- migrated -----------------------------------------------------------
     getConfig: () => invoke('get_config'),
     saveConfig: (config) => invoke('save_config', { config }),
+    validateGamePath: (gamePath) => invoke('validate_game_path', { gamePath }),
     setUnsavedChanges: (dirty) => invoke('set_unsaved_changes', { dirty: Boolean(dirty) }),
     confirmClose: () => invoke('confirm_close'),
     onCloseRequested: (callback) => {

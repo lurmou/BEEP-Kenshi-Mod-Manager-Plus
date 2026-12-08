@@ -934,8 +934,148 @@ async function run() {
       }
     `);
 
+    // 8. Kenshi contrast styling, Ctrl+F focus, author/note search, clear button & pinned fallback search
+    await runCase('Kenshi header/pill contrast, Ctrl+F, multi-field search, clear X, and pinned fallback', `
+      // Switch to Kenshi theme and verify distinct header & burnt-amber warning pill styling
+      const themeCb = document.getElementById('theme-toggle-cb');
+      themeCb.checked = true;
+      themeCb.dispatchEvent(new Event('change', { bubbles: true }));
+      const hdrBg = getComputedStyle(document.querySelector('.column-header')).backgroundColor;
+      const bodyBg = getComputedStyle(document.querySelector('.column-mods')).backgroundColor;
+      if (hdrBg === bodyBg) {
+        throw new Error('Kenshi theme column header background should differ distinctly from body: ' + hdrBg);
+      }
+
+      // Ctrl+F focuses global search input
+      const searchInput = document.getElementById('global-search-input');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
+      if (document.activeElement !== searchInput) {
+        throw new Error('Ctrl+F should focus #global-search-input');
+      }
+
+      // Place Dark UI.mod into the first named category & search by mod note
+      moveMod(mods.find((m) => m.filename === 'Dark UI.mod'), categories[0].id, null);
+      modNotes['Dark UI.mod'] = 'Keep near top';
+      searchInput.value = 'Keep near top';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      const clearBtn = document.getElementById('global-search-clear');
+      if (clearBtn.classList.contains('hidden')) throw new Error('Clear search button should become visible');
+      const visibleCards = [...document.querySelectorAll('#category-columns .mod-card')].filter((c) => c.style.display !== 'none');
+      if (!visibleCards.some((c) => c.dataset.filename === 'Dark UI.mod')) {
+        throw new Error('Multi-field search by modNote failed to find Dark UI.mod');
+      }
+
+      // Clear button empties search and hides itself
+      clearBtn.click();
+      if (searchInput.value !== '' || !clearBtn.classList.contains('hidden')) {
+        throw new Error('Clear search button did not clear search');
+      }
+
+      // When pinned Uncategorized search is empty, global search also filters pinned Uncategorized cards
+      const pinInput = document.querySelector('#pinned-uncat-panel .pinned-search-input');
+      if (pinInput) pinInput.value = '';
+      searchInput.value = 'Nude Mod HD';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      const pinnedVisible = [...document.querySelectorAll('#pinned-uncat-panel .mod-card')].filter((c) => c.style.display !== 'none');
+      if (pinnedVisible.length === 0 || !pinnedVisible.every((c) => c.dataset.filename.includes('Nude Mod HD'))) {
+        throw new Error('Global search should filter pinned uncategorized cards when pinned search is empty');
+      }
+      clearBtn.click();
+    `);
+
+    // 9. Multi-facet filter, Category Jump, Collapse/Expand All & verticalLayout/width persistence
+    await runCase('Multi-facet filter, Category Jump, Collapse/Expand All & layout persistence', `
+      const filterSelect = document.getElementById('board-filter-select');
+      filterSelect.value = 'local';
+      filterSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      if (!filterSelect.classList.contains('filter-active')) throw new Error('Filter select should highlight when active');
+      const visibleAfterFacet = [...document.querySelectorAll('.mod-card')].map((c) => c.dataset.filename);
+      if (visibleAfterFacet.includes('Dark UI.mod') || !visibleAfterFacet.includes('Nude Mod HD.mod')) {
+        throw new Error('Local facet filter failed: ' + JSON.stringify(visibleAfterFacet.slice(0, 5)));
+      }
+      filterSelect.value = 'all';
+      filterSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Collapse All then Jump to category auto-expands target column
+      const overCatId = categories.find((c) => c.name.includes('Overhauls'))?.id || categories[categories.length - 1].id;
+      document.getElementById('collapse-all-btn').click();
+      if (!minimizedCategories.has(overCatId)) throw new Error('Collapse All did not minimize target category');
+      const jumpSelect = document.getElementById('category-jump-select');
+      jumpSelect.value = overCatId;
+      jumpSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      if (minimizedCategories.has(overCatId)) throw new Error('Category Jump should auto-expand minimized target');
+
+      // Expand All clears minimized set; Layout toggle persists verticalLayout
+      document.getElementById('collapse-all-btn').click();
+      document.getElementById('collapse-all-btn').click();
+      if (minimizedCategories.size !== 0) throw new Error('Second Collapse/Expand click should expand all');
+      const prevVert = verticalLayout;
+      document.getElementById('layout-toggle-btn').click();
+      await new Promise((r) => setTimeout(r, 30));
+      if (window.__e2eMock.getPersistedConfig().verticalLayout !== !prevVert) {
+        throw new Error('verticalLayout was not persisted in config');
+      }
+      document.getElementById('layout-toggle-btn').click();
+    `);
+
+    // 10. locateAndSelectMod auto-clears activeOnlyFilter + Mod Notes blur flush + Health cross-cat dep fix
+    await runCase('locateAndSelectMod clears Active Only, Note blur flushes immediately & Health moves cross-cat dep', `
+      // Active Only hides Dark UI.mod? Test inactive mod Unilang_ZH_Patch.mod
+      const targetInactive = mods.find((m) => m.filename === 'Unilang_ZH_Patch.mod');
+      setModActive(targetInactive.filename, false);
+      activeOnlyFilter = true;
+      updateActiveOnlyBtn();
+      renderColumns();
+      locateAndSelectMod(targetInactive, false);
+      await new Promise((r) => setTimeout(r, 40));
+      if (activeOnlyFilter !== false) throw new Error('locateAndSelectMod must clear activeOnlyFilter when locating an inactive mod');
+
+      // Mod note input -> blur flushes immediately without waiting 400ms and updates #detail-note-status
+      selectedMod = mods.find((m) => m.filename === 'Dark UI.mod');
+      updateDetailPanel();
+      const noteEl = document.getElementById('detail-note');
+      noteEl.value = 'Flush test note';
+      noteEl.dispatchEvent(new Event('input', { bubbles: true }));
+      noteEl.dispatchEvent(new Event('blur', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+      if (window.__e2eMock.getPersistedConfig().modNotes['Dark UI.mod'] !== 'Flush test note') {
+        throw new Error('Note blur did not flush modNotes to config immediately');
+      }
+      if (!document.getElementById('detail-note-status').textContent) {
+        throw new Error('#detail-note-status should show saved feedback');
+      }
+
+      // Cross-category dependency order issue counted in health badge & fixed in one click
+      const uiCatId = categories[0].id;
+      const overCatId = categories.find((c) => c.name.includes('Overhauls'))?.id || categories[categories.length - 1].id;
+      const mod256 = mods.find((m) => m.filename === '256 Squad Limit.mod');
+      const baseMod = mods.find((m) => m.filename === 'Overhaul Base.mod');
+      setModActive(mod256.filename, true);
+      setModActive(baseMod.filename, true);
+      moveMod(mod256, uiCatId, null, true); // first category is BEFORE Overhauls -> dependency order issue!
+      moveMod(baseMod, overCatId, null, true);
+      syncModCategories();
+      renderColumns();
+
+      const badgeCount = parseInt(document.getElementById('health-badge').textContent || '0', 10);
+      if (badgeCount < 1) throw new Error('Health badge should count cross-category orderIssues');
+
+      document.getElementById('health-btn').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const moveAfterBtn = [...document.querySelectorAll('#health-body .health-action')]
+        .find((btn) => btn.textContent.includes('移到前置之后') || btn.textContent.includes('Move after dep'));
+      if (!moveAfterBtn) throw new Error('Expected one-click Move after dep button in Health modal');
+      moveAfterBtn.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const orderNow = computeLoadOrder();
+      if (orderNow.indexOf('256 Squad Limit.mod') <= orderNow.indexOf('Overhaul Base.mod')) {
+        throw new Error('Move after dep did not reorder 256 Squad Limit after Overhaul Base');
+      }
+      document.getElementById('health-close-btn').click();
+    `);
+
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (7/7 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (10/10 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

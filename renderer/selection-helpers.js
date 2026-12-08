@@ -211,6 +211,36 @@
       .map((m) => m.filename);
   }
 
+  function modMatchesQuery(mod, rawQuery, modNotesMap) {
+    const query = String(rawQuery || '').trim().toLowerCase();
+    if (!query) return true;
+    if (!mod) return false;
+    const note = modNotesMap && mod.filename ? (modNotesMap[mod.filename] || '') : '';
+    const haystack = `${mod.displayName || ''} ${mod.filename || ''} ${mod.author || ''} ${note}`.toLowerCase();
+    return haystack.includes(query);
+  }
+
+  function modMatchesFacet(mod, facet, ctx) {
+    if (!mod) return false;
+    const mode = facet || 'all';
+    if (mode === 'all') return true;
+    if (mode === 'inactive') return !mod.active;
+    if (mode === 'steam') return mod.source === 'steam';
+    if (mode === 'local') return mod.source !== 'steam';
+    if (mode === 'dep-issues') {
+      return Boolean(ctx?.depIssueFilenames && ctx.depIssueFilenames.has(mod.filename));
+    }
+    if (mode === 'conflicts') {
+      return Boolean(ctx?.conflictFilenames && ctx.conflictFilenames.has(mod.filename));
+    }
+    if (mode === 'updated') {
+      if (mod.source !== 'steam' || !ctx?.updatedWorkshopIds || !ctx?.getWorkshopId) return false;
+      const wid = ctx.getWorkshopId(mod);
+      return Boolean(wid && ctx.updatedWorkshopIds.has(wid));
+    }
+    return true;
+  }
+
   return {
     computeShiftRange,
     toggleCtrlSelection,
@@ -223,5 +253,7 @@
     orderFilenamesByGlobalOrder,
     computeSendToInsertion,
     computeImportedDiffActiveRemovals,
+    modMatchesQuery,
+    modMatchesFacet,
   };
 }));

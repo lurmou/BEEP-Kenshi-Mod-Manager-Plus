@@ -59,6 +59,7 @@
           <button id="game-path-btn" class="btn" data-i18n="setup.browse">Browse</button>
         </div>
         <small data-i18n="setup.gamePathHelp">The folder containing kenshi_x64.exe or kenshi.exe — NOT the Mods subfolder</small>
+        <div id="game-path-warning" class="setup-path-warning hidden"></div>
       </div>
 
       <div class="setup-field">
@@ -223,7 +224,10 @@
             <p id="detail-desc"></p>
           </div>
           <div class="detail-note-section">
-            <span class="detail-label" data-i18n="detail.note">My note:</span>
+            <div class="detail-note-header">
+              <span class="detail-label" data-i18n="detail.note">My note:</span>
+              <span id="detail-note-status" class="detail-note-status"></span>
+            </div>
             <textarea id="detail-note" class="detail-note-input" rows="3"
               data-i18n-placeholder="detail.notePlaceholder"
               placeholder="e.g. load above X, below Y. Remember why this mod is here."></textarea>
@@ -385,11 +389,27 @@ Test.mod</pre>
             <button id="reset-categories-btn" class="btn btn-subbar btn-danger-subtle" data-i18n="toolbar.resetCategories">Reset Categories</button>
             <button id="pin-uncat-btn" class="btn btn-subbar" data-i18n="toolbar.pinUncat" data-i18n-title="toolbar.pinUncat">Pin Uncategorized</button>
             <button id="active-only-btn" class="btn btn-subbar" data-i18n="toolbar.activeOnly" data-i18n-title="toolbar.activeOnlyTooltip">Active Only</button>
+            <select id="board-filter-select" class="btn btn-subbar board-filter-select" data-i18n-title="filter.tooltip" title="Filter mods by status">
+              <option value="all" data-i18n="filter.all">Filter: All</option>
+              <option value="inactive" data-i18n="filter.inactive">Inactive</option>
+              <option value="steam" data-i18n="filter.steam">Workshop</option>
+              <option value="local" data-i18n="filter.local">Local</option>
+              <option value="dep-issues" data-i18n="filter.depIssues">Dep Issues</option>
+              <option value="conflicts" data-i18n="filter.conflicts">Conflicts</option>
+              <option value="updated" data-i18n="filter.updated">Updated</option>
+            </select>
+            <select id="category-jump-select" class="btn btn-subbar category-jump-select" data-i18n-title="toolbar.jumpCategoryTooltip" title="Jump to category column">
+              <option value="" data-i18n="toolbar.jumpCategory">Jump to category...</option>
+            </select>
+            <button id="collapse-all-btn" class="btn btn-subbar btn-icon" type="button" data-i18n-title="toolbar.collapseAll" title="Collapse / Expand all categories">&#9662;</button>
             <button id="undo-btn" class="btn btn-subbar btn-icon" type="button" disabled data-i18n-title="toolbar.undo" title="Undo (Ctrl+Z)" aria-label="Undo">&#8630;</button>
             <button id="redo-btn" class="btn btn-subbar btn-icon" type="button" disabled data-i18n-title="toolbar.redo" title="Redo (Ctrl+Shift+Z / Ctrl+Y)" aria-label="Redo">&#8631;</button>
             <button id="layout-toggle-btn" class="btn btn-subbar btn-icon" data-i18n-title="toolbar.layoutTooltip" title="Toggle horizontal/vertical layout">&#8646;</button>
           </div>
-          <input type="text" id="global-search-input" class="global-search-input" data-i18n-placeholder="search.placeholder" placeholder="Search mods...">
+          <div class="search-input-wrap">
+            <input type="text" id="global-search-input" class="global-search-input" data-i18n-placeholder="search.placeholder" placeholder="Search mods (Ctrl+F)...">
+            <button id="global-search-clear" class="search-clear-btn hidden" type="button" data-i18n-title="search.clear" title="Clear search" aria-label="Clear search">&times;</button>
+          </div>
           <button id="search-hidden-hint" class="btn btn-subbar search-hidden-hint hidden" type="button"></button>
           <div id="uncat-warning-wrap" class="uncat-warning-wrap hidden">
             <button id="uncat-warning-pill" class="btn btn-subbar uncat-warning-pill" type="button"></button>
