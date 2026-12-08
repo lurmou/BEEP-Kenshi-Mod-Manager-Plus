@@ -584,6 +584,15 @@ async function run() {
       console.log(`ok - E2E: ${name}`);
     };
 
+    const screenshotArg = process.argv.find((a) => a.startsWith('--screenshots='));
+    const screenshotDir = screenshotArg ? screenshotArg.slice('--screenshots='.length) : '';
+    const snap = async (filename) => {
+      if (!screenshotDir) return;
+      fs.mkdirSync(screenshotDir, { recursive: true });
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(screenshotDir, filename), Buffer.from(data, 'base64'));
+    };
+
     // 1. Zero-CLS layout & Uncategorized pill/popover + hide/re-enable
     await runCase('Zero-CLS multi-select floating dock & uncat pill popover + hide/restore', `
       const cols = document.getElementById('category-columns');
@@ -934,16 +943,30 @@ async function run() {
       }
     `);
 
-    // 8. Kenshi contrast styling, Ctrl+F focus, author/note search, clear button & pinned fallback search
-    await runCase('Kenshi header/pill contrast, Ctrl+F, multi-field search, clear X, and pinned fallback', `
-      // Switch to Kenshi theme and verify distinct header & burnt-amber warning pill styling
-      const themeCb = document.getElementById('theme-toggle-cb');
-      themeCb.checked = true;
-      themeCb.dispatchEvent(new Event('change', { bubbles: true }));
-      const hdrBg = getComputedStyle(document.querySelector('.column-header')).backgroundColor;
-      const bodyBg = getComputedStyle(document.querySelector('.column-mods')).backgroundColor;
-      if (hdrBg === bodyBg) {
-        throw new Error('Kenshi theme column header background should differ distinctly from body: ' + hdrBg);
+    // 8. Custom Filter & Search Scope popover, global dark contrast, Ctrl+F & pinned fallback search
+    await runCase('Custom filter popover contrast, Kenshi headers/pill contrast, Ctrl+F & search scopes', `
+      if (document.getElementById('category-jump-select')) {
+        throw new Error('category-jump-select should be removed');
+      }
+
+      // Place Dark UI.mod into first named category and add a note for scope testing
+      moveMod(mods.find((m) => m.filename === 'Dark UI.mod'), categories[0].id, null);
+      modNotes['Dark UI.mod'] = 'Keep near top';
+      setModActive('Dark UI.mod', true);
+      setModActive('Nude Mod HD.mod', true);
+      setModActive('Nude Mod HD Races - JRPG Vanilla.mod', true);
+      setModActive('Universal Animation Patcher.mod', true);
+      setModActive('BEEP Kenshi Mod Manager Plus.mod', true);
+      renderColumns();
+
+      // Open Filter popover in Dark theme & verify dark readable contrast (no white background!)
+      const filterBtn = document.getElementById('board-filter-btn');
+      const filterPop = document.getElementById('board-filter-popover');
+      filterBtn.click();
+      if (filterPop.classList.contains('hidden')) throw new Error('Filter popover should open on click');
+      const popBg = getComputedStyle(filterPop).backgroundColor;
+      if (popBg === 'rgb(255, 255, 255)' || popBg === 'rgba(0, 0, 0, 0)') {
+        throw new Error('Filter popover background must be solid dark, got ' + popBg);
       }
 
       // Ctrl+F focuses global search input
@@ -953,23 +976,41 @@ async function run() {
         throw new Error('Ctrl+F should focus #global-search-input');
       }
 
-      // Place Dark UI.mod into the first named category & search by mod note
-      moveMod(mods.find((m) => m.filename === 'Dark UI.mod'), categories[0].id, null);
-      modNotes['Dark UI.mod'] = 'Keep near top';
-      searchInput.value = 'Keep near top';
+      // Search Scope: Author ('Eldryn' matches Dark UI.mod; 'Dark' does NOT match author)
+      filterBtn.click();
+      filterPop.querySelector('.filter-chip[data-scope="author"]').click();
+      searchInput.value = 'Dark';
       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-      const clearBtn = document.getElementById('global-search-clear');
-      if (clearBtn.classList.contains('hidden')) throw new Error('Clear search button should become visible');
-      const visibleCards = [...document.querySelectorAll('#category-columns .mod-card')].filter((c) => c.style.display !== 'none');
-      if (!visibleCards.some((c) => c.dataset.filename === 'Dark UI.mod')) {
-        throw new Error('Multi-field search by modNote failed to find Dark UI.mod');
+      if ([...document.querySelectorAll('.mod-card')].some((c) => c.dataset.filename === 'Dark UI.mod' && c.style.display !== 'none')) {
+        throw new Error('Author scope should NOT match displayName Dark');
+      }
+      searchInput.value = 'Eldryn';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      if (![...document.querySelectorAll('.mod-card')].some((c) => c.dataset.filename === 'Dark UI.mod' && c.style.display !== 'none')) {
+        throw new Error('Author scope MUST match Eldryn on Dark UI.mod');
       }
 
-      // Clear button empties search and hides itself
+      // Search Scope: Note ('Keep near top' matches Dark UI.mod; 'Eldryn' does NOT)
+      filterPop.querySelector('.filter-chip[data-scope="note"]').click();
+      searchInput.value = 'Eldryn';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      if ([...document.querySelectorAll('.mod-card')].some((c) => c.dataset.filename === 'Dark UI.mod' && c.style.display !== 'none')) {
+        throw new Error('Note scope should NOT match author Eldryn');
+      }
+      searchInput.value = 'Keep near top';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      if (![...document.querySelectorAll('#category-columns .mod-card')].some((c) => c.dataset.filename === 'Dark UI.mod' && c.style.display !== 'none')) {
+        throw new Error('Note scope MUST match modNote on Dark UI.mod');
+      }
+
+      // Clear button empties search and Reset restores all-fields scope
+      const clearBtn = document.getElementById('global-search-clear');
       clearBtn.click();
       if (searchInput.value !== '' || !clearBtn.classList.contains('hidden')) {
         throw new Error('Clear search button did not clear search');
       }
+      filterPop.querySelector('.filter-reset-btn')?.click();
+      filterBtn.click(); // close for clean test state
 
       // When pinned Uncategorized search is empty, global search also filters pinned Uncategorized cards
       const pinInput = document.querySelector('#pinned-uncat-panel .pinned-search-input');
@@ -983,32 +1024,63 @@ async function run() {
       clearBtn.click();
     `);
 
-    // 9. Multi-facet filter, Category Jump, Collapse/Expand All & verticalLayout/width persistence
-    await runCase('Multi-facet filter, Category Jump, Collapse/Expand All & layout persistence', `
-      const filterSelect = document.getElementById('board-filter-select');
-      filterSelect.value = 'local';
-      filterSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      if (!filterSelect.classList.contains('filter-active')) throw new Error('Filter select should highlight when active');
-      const visibleAfterFacet = [...document.querySelectorAll('.mod-card')].map((c) => c.dataset.filename);
-      if (visibleAfterFacet.includes('Dark UI.mod') || !visibleAfterFacet.includes('Nude Mod HD.mod')) {
-        throw new Error('Local facet filter failed: ' + JSON.stringify(visibleAfterFacet.slice(0, 5)));
-      }
-      filterSelect.value = 'all';
-      filterSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    // Capture Dark theme open Filter popover screenshot
+    await evalAsync(`(() => { document.getElementById('board-filter-btn').click(); })()`);
+    await snap('e2e-dark-filter-popover.png');
 
-      // Collapse All then Jump to category auto-expands target column
+    // Switch to Kenshi theme & capture open Filter popover + headers + burnt-amber uncat pill
+    await runCase('Kenshi theme header/pill/popover contrast check', `
+      const themeCb = document.getElementById('theme-toggle-cb');
+      themeCb.checked = true;
+      themeCb.dispatchEvent(new Event('change', { bubbles: true }));
+      const hdrBg = getComputedStyle(document.querySelector('.column-header')).backgroundColor;
+      const bodyBg = getComputedStyle(document.querySelector('.column-mods')).backgroundColor;
+      if (hdrBg === bodyBg) {
+        throw new Error('Kenshi theme column header background should differ distinctly from body: ' + hdrBg);
+      }
+      if (document.getElementById('board-filter-popover').classList.contains('hidden')) {
+        document.getElementById('board-filter-btn').click();
+      }
+    `);
+    await snap('e2e-kenshi-filter-popover.png');
+
+    // Close filter popover, select 4 mods & capture floating dock in Kenshi theme
+    await evalAsync(`(() => {
+      document.getElementById('board-filter-btn').click();
+      const cards = [...document.querySelectorAll('#pinned-uncat-panel .mod-card')].slice(0, 4);
+      for (const c of cards) c.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    })()`);
+    await snap('e2e-kenshi-floating-dock.png');
+    await evalAsync(`(() => { clearMultiSelection(); })()`);
+
+    // 9. Multi-facet filter (has-note / local), Collapse/Expand All & verticalLayout/width persistence
+    await runCase('Multi-facet filter (has-note / local), Collapse/Expand All & layout persistence', `
+      const filterBtn = document.getElementById('board-filter-btn');
+      const filterPop = document.getElementById('board-filter-popover');
+      filterBtn.click();
+      filterPop.querySelector('.filter-facet-item[data-facet="has-note"]').click();
+      if (!filterBtn.classList.contains('filter-active')) throw new Error('Filter button should highlight when active');
+      const notedCards = [...document.querySelectorAll('.mod-card')].map((c) => c.dataset.filename);
+      if (!notedCards.includes('Dark UI.mod') || notedCards.includes('Nude Mod HD.mod')) {
+        throw new Error('has-note facet filter failed: ' + JSON.stringify(notedCards));
+      }
+
+      filterPop.querySelector('.filter-facet-item[data-facet="local"]').click();
+      const localCards = [...document.querySelectorAll('.mod-card')].map((c) => c.dataset.filename);
+      if (localCards.includes('Dark UI.mod') || !localCards.includes('Nude Mod HD.mod')) {
+        throw new Error('local facet filter failed: ' + JSON.stringify(localCards.slice(0, 5)));
+      }
+
+      filterPop.querySelector('.filter-reset-btn').click();
+      filterBtn.click(); // close popover
+
+      // Collapse All then Expand All clears minimized set; Layout toggle persists verticalLayout
       const overCatId = categories.find((c) => c.name.includes('Overhauls'))?.id || categories[categories.length - 1].id;
       document.getElementById('collapse-all-btn').click();
       if (!minimizedCategories.has(overCatId)) throw new Error('Collapse All did not minimize target category');
-      const jumpSelect = document.getElementById('category-jump-select');
-      jumpSelect.value = overCatId;
-      jumpSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      if (minimizedCategories.has(overCatId)) throw new Error('Category Jump should auto-expand minimized target');
-
-      // Expand All clears minimized set; Layout toggle persists verticalLayout
-      document.getElementById('collapse-all-btn').click();
       document.getElementById('collapse-all-btn').click();
       if (minimizedCategories.size !== 0) throw new Error('Second Collapse/Expand click should expand all');
+
       const prevVert = verticalLayout;
       document.getElementById('layout-toggle-btn').click();
       await new Promise((r) => setTimeout(r, 30));
@@ -1075,7 +1147,7 @@ async function run() {
     `);
 
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (10/10 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (11/11 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

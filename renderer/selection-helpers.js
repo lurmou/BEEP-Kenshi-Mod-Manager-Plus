@@ -211,11 +211,24 @@
       .map((m) => m.filename);
   }
 
-  function modMatchesQuery(mod, rawQuery, modNotesMap) {
+  function modMatchesQuery(mod, rawQuery, modNotesMap, scope = 'all') {
     const query = String(rawQuery || '').trim().toLowerCase();
     if (!query) return true;
     if (!mod) return false;
     const note = modNotesMap && mod.filename ? (modNotesMap[mod.filename] || '') : '';
+    const mode = scope || 'all';
+    if (mode === 'name') {
+      return String(mod.displayName || '').toLowerCase().includes(query);
+    }
+    if (mode === 'filename') {
+      return String(mod.filename || '').toLowerCase().includes(query);
+    }
+    if (mode === 'author') {
+      return String(mod.author || '').toLowerCase().includes(query);
+    }
+    if (mode === 'note') {
+      return String(note).toLowerCase().includes(query);
+    }
     const haystack = `${mod.displayName || ''} ${mod.filename || ''} ${mod.author || ''} ${note}`.toLowerCase();
     return haystack.includes(query);
   }
@@ -224,6 +237,9 @@
     if (!mod) return false;
     const mode = facet || 'all';
     if (mode === 'all') return true;
+    if (mode === 'has-note') {
+      return Boolean(ctx?.modNotes && String(ctx.modNotes[mod.filename] || '').trim());
+    }
     if (mode === 'inactive') return !mod.active;
     if (mode === 'steam') return mod.source === 'steam';
     if (mode === 'local') return mod.source !== 'steam';

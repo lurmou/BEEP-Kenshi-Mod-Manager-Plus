@@ -1,3 +1,17 @@
+:root {
+  color-scheme: dark;
+}
+
+select option {
+  background-color: #1e1e24;
+  color: #e8e8f0;
+}
+
+body.kenshi-theme select option {
+  background-color: #3a3026;
+  color: #f4e4c4;
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -827,8 +841,9 @@ body.kenshi-theme .health-dep-badge-required {
 .global-search-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 8px;
   background: #141418;
   border-bottom: 1px solid #252528;
   flex-shrink: 0;
@@ -836,8 +851,8 @@ body.kenshi-theme .health-dep-badge-required {
 
 .search-input-wrap {
   position: relative;
-  flex: 1;
-  min-width: 140px;
+  flex: 1 1 200px;
+  min-width: 180px;
   display: flex;
   align-items: center;
 }
@@ -883,17 +898,151 @@ body.kenshi-theme .health-dep-badge-required {
   display: none;
 }
 
-.board-filter-select,
-.category-jump-select {
-  max-width: 136px;
-  padding: 4px 6px;
-  font-size: 11px;
+.board-filter-wrap {
+  position: relative;
+  flex-shrink: 0;
 }
 
-.board-filter-select.filter-active {
+.board-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.board-filter-btn.filter-active {
   border-color: #60a5fa;
-  background: rgba(96, 165, 250, 0.2);
+  background: rgba(96, 165, 250, 0.22);
   color: #e6f2ff;
+}
+
+.filter-caret {
+  font-size: 9px;
+  opacity: 0.75;
+}
+
+.board-filter-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 272px;
+  max-width: 90vw;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #1e2029;
+  border: 1px solid #3f4456;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58);
+  color: #e4e7f0;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.board-filter-popover.hidden {
+  display: none;
+}
+
+.filter-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #9ca3b5;
+  margin-bottom: 2px;
+}
+
+.filter-scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.filter-chip {
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 999px;
+  border: 1px solid #3b4052;
+  background: #272a36;
+  color: #d6dae6;
+  cursor: pointer;
+}
+
+.filter-chip:hover {
+  background: #33384a;
+  color: #fff;
+}
+
+.filter-chip.active {
+  border-color: #60a5fa;
+  background: #2a4a78;
+  color: #f0f7ff;
+  font-weight: 600;
+}
+
+.filter-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.filter-facet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.filter-facet-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #e4e7f0;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-facet-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.filter-facet-item.active {
+  background: rgba(96, 165, 250, 0.22);
+  color: #dbeafe;
+  font-weight: 600;
+}
+
+.filter-facet-count {
+  font-size: 11px;
+  color: #9ca3b5;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-facet-item.active .filter-facet-count {
+  color: #bfdbfe;
+}
+
+.filter-popover-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.filter-reset-btn {
+  background: none;
+  border: none;
+  color: #93c5fd;
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.filter-reset-btn:hover {
+  text-decoration: underline;
 }
 
 .detail-note-header {
@@ -1099,7 +1248,7 @@ body.kenshi-theme .column-empty {
 
 .toast-container {
   position: fixed;
-  bottom: 46px;
+  bottom: 92px;
   right: 14px;
   display: flex;
   flex-direction: column-reverse;
@@ -4809,7 +4958,7 @@ body.kenshi-theme .mod-note-badge {
   text-decoration: underline;
 }
 
-/* Zero-CLS bottom-center floating multi-select dock */
+/* Zero-CLS bottom-center floating multi-select dock (sits cleanly below toasts) */
 .multi-select-bar {
   position: absolute;
   bottom: 14px;
@@ -4820,7 +4969,7 @@ body.kenshi-theme .mod-note-badge {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px 12px;
   padding: 8px 14px;
   max-width: calc(100% - 28px);
   border-radius: 10px;
@@ -5108,10 +5257,55 @@ body.kenshi-theme .uncat-warning-pill:hover {
   background: linear-gradient(135deg, #cc6b20, #a34819);
 }
 
-body.kenshi-theme .board-filter-select.filter-active {
+body.kenshi-theme .board-filter-btn.filter-active {
   border-color: #f6c453;
   background: rgba(184, 93, 25, 0.35);
   color: #fff8e7;
+}
+
+body.kenshi-theme .board-filter-popover {
+  background: #2f251c;
+  border-color: #9c7e56;
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .filter-section-title,
+body.kenshi-theme .filter-facet-count {
+  color: #c8b698;
+}
+
+body.kenshi-theme .filter-chip {
+  background: #3e3226;
+  border-color: #6b5a45;
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .filter-chip:hover {
+  background: #4e4031;
+}
+
+body.kenshi-theme .filter-chip.active {
+  background: #9a471f;
+  border-color: #f6c453;
+  color: #fff8e7;
+}
+
+body.kenshi-theme .filter-facet-item {
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .filter-facet-item:hover {
+  background: rgba(246, 196, 83, 0.1);
+}
+
+body.kenshi-theme .filter-facet-item.active {
+  background: rgba(184, 93, 25, 0.35);
+  color: #fff8e7;
+}
+
+body.kenshi-theme .filter-facet-item.active .filter-facet-count,
+body.kenshi-theme .filter-reset-btn {
+  color: #f6c453;
 }
 
 body.kenshi-theme .quick-sort-row {

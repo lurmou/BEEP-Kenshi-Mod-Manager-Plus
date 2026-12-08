@@ -364,7 +364,7 @@ test('computeImportedDiffActiveRemovals detects disabled active mods only in rep
   );
 });
 
-test('modMatchesQuery searches displayName, filename, author, and modNotes case-insensitively', () => {
+test('modMatchesQuery searches displayName, filename, author, and modNotes case-insensitively and honors search scopes', () => {
   const mod = {
     filename: 'Dark_UI_v2.mod',
     displayName: 'Dark Sleek Interface',
@@ -379,9 +379,19 @@ test('modMatchesQuery searches displayName, filename, author, and modNotes case-
   assert.strictEqual(modMatchesQuery(mod, 'eldryn', notes), true);
   assert.strictEqual(modMatchesQuery(mod, 'reshade', notes), true);
   assert.strictEqual(modMatchesQuery(mod, 'nonexistent', notes), false);
+
+  // Explicit single-field search scopes
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'name'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'eldryn', notes, 'name'), false);
+  assert.strictEqual(modMatchesQuery(mod, 'dark_ui_v2.mod', notes, 'filename'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'filename'), false);
+  assert.strictEqual(modMatchesQuery(mod, 'eldryn', notes, 'author'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'author'), false);
+  assert.strictEqual(modMatchesQuery(mod, 'reshade', notes, 'note'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'note'), false);
 });
 
-test('modMatchesFacet evaluates all 7 board filter facets cleanly', () => {
+test('modMatchesFacet evaluates all board filter facets including has-note cleanly', () => {
   const steamMod = {
     filename: 'Dark UI.mod',
     source: 'steam',
@@ -398,8 +408,11 @@ test('modMatchesFacet evaluates all 7 board filter facets cleanly', () => {
     conflictFilenames: new Set(['Dark UI.mod']),
     updatedWorkshopIds: new Set(['1691422256']),
     getWorkshopId: (m) => (m.url ? '1691422256' : null),
+    modNotes: { 'CustomPatch.mod': 'Apply after core patch' },
   };
   assert.strictEqual(modMatchesFacet(localMod, 'all', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'has-note', ctx), true);
+  assert.strictEqual(modMatchesFacet(steamMod, 'has-note', ctx), false);
   assert.strictEqual(modMatchesFacet(localMod, 'inactive', ctx), true);
   assert.strictEqual(modMatchesFacet(steamMod, 'inactive', ctx), false);
   assert.strictEqual(modMatchesFacet(steamMod, 'steam', ctx), true);
@@ -438,8 +451,10 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'uncat-warning-pill',
     'uncat-warning-popover',
     'set-show-uncat-warning',
-    'board-filter-select',
-    'category-jump-select',
+    'board-filter-wrap',
+    'board-filter-btn',
+    'board-filter-label',
+    'board-filter-popover',
     'collapse-all-btn',
     'global-search-clear',
     'detail-note-status',
@@ -449,6 +464,9 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     assert(html.includes(`id="${id}"`), `Missing #${id} in renderer/index.html`);
     assert(appJs.includes(id), `Missing reference to #${id} in renderer/app.js`);
   }
+  assert(!html.includes('id="category-jump-select"'), 'Removed category-jump-select should not exist');
+  const styleCss = fs.readFileSync(path.join(root, 'renderer', 'style.css'), 'utf8');
+  assert(styleCss.includes('color-scheme: dark'), 'Dark color-scheme rule required for Windows selects');
 
   assert(html.includes('data-action="select-all"'), 'Missing select-all item in #context-menu');
   assert(html.includes('data-action="quick-sort"'), 'Missing quick-sort item in #context-menu');
@@ -466,6 +484,7 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   assert(appJs.includes('payload.patchPath || payload.outputPath'), 'Partial translation patchPath key missing');
   assert(adapterJs.includes('.dropdown:not(.hidden)'), 'overlaysOpen must include dropdown menus');
   assert(adapterJs.includes('.uncat-warning-popover:not(.hidden)'), 'overlaysOpen must include uncat warning popover');
+  assert(adapterJs.includes('.board-filter-popover:not(.hidden)'), 'overlaysOpen must include board filter popover');
   assert(adapterJs.includes('.panel-resize-handle.dragging'), 'overlaysOpen must include resize drags');
 
   const requiredKeys = [
@@ -525,7 +544,16 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'filter.depIssues',
     'filter.conflicts',
     'filter.updated',
-    'toolbar.jumpCategory',
+    'filter.button',
+    'filter.scopeTitle',
+    'filter.statusTitle',
+    'filter.scopeAll',
+    'filter.scopeName',
+    'filter.scopeAuthor',
+    'filter.scopeNote',
+    'filter.scopeFilename',
+    'filter.hasNote',
+    'filter.reset',
     'toolbar.collapseAll',
     'toolbar.expandAll',
     'detail.noteSaving',

@@ -731,5 +731,19 @@
   "setup.modsSubfolderWarn": "你选成了 Mods 子目录，应选择上一层的 Kenshi 游戏根目录。",
   "setup.useParentFolder": "改用上一级目录",
   "status.located": "已定位：{name}",
-  "status.locatedInCol": "已定位：{name}（{col}）"
+  "status.locatedInCol": "已定位：{name}（{col}）",
+  "filter.button": "筛选",
+  "filter.scopeTitle": "搜索范围",
+  "filter.statusTitle": "按状态 / 来源筛选",
+  "filter.scopeAll": "全部字段",
+  "filter.scopeName": "仅模组名",
+  "filter.scopeAuthor": "仅作者",
+  "filter.scopeNote": "仅笔记",
+  "filter.scopeFilename": "仅文件名",
+  "filter.hasNote": "有笔记",
+  "filter.reset": "重置全部筛选",
+  "search.placeholderName": "仅按模组名搜索 (Ctrl+F)...",
+  "search.placeholderAuthor": "仅按作者名搜索 (Ctrl+F)...",
+  "search.placeholderNote": "仅搜索我的笔记内容 (Ctrl+F)...",
+  "search.placeholderFilename": "仅按 .mod 文件名搜索 (Ctrl+F)..."
 }

@@ -21,6 +21,7 @@ let lastClickedMod = null; // for shift-click range select
 let uncategorizedPinned = false;
 let activeOnlyFilter = false;
 let boardFilter = 'all';
+let searchScope = 'all';
 let detailPanelWidth = null;
 let pinnedPanelWidth = null;
 let tutorialDismissed = false;
@@ -519,9 +520,30 @@ refreshBtn.addEventListener('click', loadMods);
 const globalSearchInput = document.getElementById('global-search-input');
 const globalSearchClearBtn = document.getElementById('global-search-clear');
 const searchHiddenHintBtn = document.getElementById('search-hidden-hint');
-const boardFilterSelect = document.getElementById('board-filter-select');
-const categoryJumpSelect = document.getElementById('category-jump-select');
+const boardFilterWrap = document.getElementById('board-filter-wrap');
+const boardFilterBtn = document.getElementById('board-filter-btn');
+const boardFilterLabel = document.getElementById('board-filter-label');
+const boardFilterPopover = document.getElementById('board-filter-popover');
 const collapseAllBtn = document.getElementById('collapse-all-btn');
+
+const SEARCH_SCOPE_OPTIONS = [
+  { id: 'all', key: 'filter.scopeAll', placeholderKey: 'search.placeholder' },
+  { id: 'name', key: 'filter.scopeName', placeholderKey: 'search.placeholderName' },
+  { id: 'author', key: 'filter.scopeAuthor', placeholderKey: 'search.placeholderAuthor' },
+  { id: 'note', key: 'filter.scopeNote', placeholderKey: 'search.placeholderNote' },
+  { id: 'filename', key: 'filter.scopeFilename', placeholderKey: 'search.placeholderFilename' },
+];
+
+const BOARD_FACET_OPTIONS = [
+  { id: 'all', key: 'filter.all' },
+  { id: 'has-note', key: 'filter.hasNote' },
+  { id: 'inactive', key: 'filter.inactive' },
+  { id: 'steam', key: 'filter.steam' },
+  { id: 'local', key: 'filter.local' },
+  { id: 'dep-issues', key: 'filter.depIssues' },
+  { id: 'conflicts', key: 'filter.conflicts' },
+  { id: 'updated', key: 'filter.updated' },
+];
 
 function getBoardFilterContext() {
   const report = dependencyReport();
@@ -534,7 +556,7 @@ function getBoardFilterContext() {
   const updatedWorkshopIds = new Set(
     (pendingWorkshopUpdates || []).map((u) => u.id).filter(Boolean),
   );
-  return { depIssueFilenames, conflictFilenames, updatedWorkshopIds, getWorkshopId };
+  return { depIssueFilenames, conflictFilenames, updatedWorkshopIds, getWorkshopId, modNotes };
 }
 
 function updateCollapseAllBtn() {
@@ -546,62 +568,6 @@ function updateCollapseAllBtn() {
   collapseAllBtn.title = label;
   collapseAllBtn.setAttribute('aria-label', label);
 }
-
-function populateCategoryJumpSelect() {
-  if (!categoryJumpSelect) return;
-  const prevTitle = t('toolbar.jumpCategory');
-  categoryJumpSelect.innerHTML = '';
-  const placeholder = document.createElement('option');
-  placeholder.value = '';
-  placeholder.textContent = prevTitle;
-  categoryJumpSelect.appendChild(placeholder);
-
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-  sorted.push({ id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' });
-  for (const cat of sorted) {
-    if (cat.id === UNCATEGORIZED && uncategorizedPinned) continue;
-    const catMods = getModsForCategory(cat.id);
-    const activeCount = catMods.filter(isActiveSlot).length;
-    const totalSlots = new Set(catMods.map((m) => m.filename)).size;
-    const opt = document.createElement('option');
-    opt.value = cat.id;
-    opt.textContent = `${categoryLabel(cat)} (${activeCount}/${totalSlots})`;
-    categoryJumpSelect.appendChild(opt);
-  }
-  categoryJumpSelect.value = '';
-}
-
-function jumpToCategoryColumn(catId) {
-  if (!catId) return;
-  if (minimizedCategories.has(catId)) {
-    minimizedCategories.delete(catId);
-    persistConfig();
-    renderColumns({ skipScrollRestore: true });
-  }
-  const col = columnsContainer?.querySelector(`.category-column[data-category="${CSS.escape(catId)}"]`);
-  if (!col) return;
-  const cRect = columnsContainer.getBoundingClientRect();
-  const colRect = col.getBoundingClientRect();
-  if (verticalLayout) {
-    const deltaTop = colRect.top - cRect.top - (cRect.height - colRect.height) / 2;
-    const maxTop = Math.max(0, columnsContainer.scrollHeight - columnsContainer.clientHeight);
-    columnsContainer.scrollTop = Math.min(maxTop, Math.max(0, columnsContainer.scrollTop + deltaTop));
-  } else {
-    const deltaLeft = colRect.left - cRect.left - (cRect.width - colRect.width) / 2;
-    const maxLeft = Math.max(0, columnsContainer.scrollWidth - columnsContainer.clientWidth);
-    columnsContainer.scrollLeft = Math.min(maxLeft, Math.max(0, columnsContainer.scrollLeft + deltaLeft));
-  }
-  col.classList.remove('jump-col-highlight');
-  void col.offsetWidth;
-  col.classList.add('jump-col-highlight');
-  setTimeout(() => col.classList.remove('jump-col-highlight'), 2000);
-}
-
-categoryJumpSelect?.addEventListener('change', () => {
-  const catId = categoryJumpSelect.value;
-  categoryJumpSelect.value = '';
-  if (catId) jumpToCategoryColumn(catId);
-});
 
 collapseAllBtn?.addEventListener('click', () => {
   const anyExpanded = categories.some((c) => !minimizedCategories.has(c.id))
@@ -617,10 +583,147 @@ collapseAllBtn?.addEventListener('click', () => {
   renderColumns();
 });
 
-boardFilterSelect?.addEventListener('change', () => {
-  boardFilter = boardFilterSelect.value || 'all';
-  boardFilterSelect.classList.toggle('filter-active', boardFilter !== 'all');
-  renderColumns();
+function closeBoardFilterPopover() {
+  boardFilterPopover?.classList.add('hidden');
+}
+
+function updateBoardFilterUI() {
+  const scopeMeta = SEARCH_SCOPE_OPTIONS.find((s) => s.id === searchScope) || SEARCH_SCOPE_OPTIONS[0];
+  const facetMeta = BOARD_FACET_OPTIONS.find((f) => f.id === boardFilter) || BOARD_FACET_OPTIONS[0];
+
+  if (globalSearchInput) {
+    globalSearchInput.placeholder = t(scopeMeta.placeholderKey);
+  }
+
+  const activeParts = [];
+  if (searchScope !== 'all') activeParts.push(t(scopeMeta.key));
+  if (boardFilter !== 'all') activeParts.push(t(facetMeta.key));
+
+  const isFiltered = activeParts.length > 0;
+  boardFilterBtn?.classList.toggle('filter-active', isFiltered);
+  if (boardFilterLabel) {
+    boardFilterLabel.textContent = isFiltered
+      ? `${t('filter.button')} · ${activeParts.join(' / ')}`
+      : t('filter.button');
+  }
+}
+
+function renderBoardFilterPopover() {
+  if (!boardFilterPopover) return;
+  boardFilterPopover.innerHTML = '';
+
+  const scopeTitle = document.createElement('div');
+  scopeTitle.className = 'filter-section-title';
+  scopeTitle.textContent = t('filter.scopeTitle');
+  boardFilterPopover.appendChild(scopeTitle);
+
+  const chipsWrap = document.createElement('div');
+  chipsWrap.className = 'filter-scope-chips';
+  for (const opt of SEARCH_SCOPE_OPTIONS) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'filter-chip' + (searchScope === opt.id ? ' active' : '');
+    chip.dataset.scope = opt.id;
+    chip.textContent = t(opt.key);
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      searchScope = opt.id;
+      updateBoardFilterUI();
+      renderBoardFilterPopover();
+      applyGlobalSearchFilter();
+    });
+    chipsWrap.appendChild(chip);
+  }
+  boardFilterPopover.appendChild(chipsWrap);
+
+  const div1 = document.createElement('div');
+  div1.className = 'filter-divider';
+  boardFilterPopover.appendChild(div1);
+
+  const statusTitle = document.createElement('div');
+  statusTitle.className = 'filter-section-title';
+  statusTitle.textContent = t('filter.statusTitle');
+  boardFilterPopover.appendChild(statusTitle);
+
+  const ctx = getBoardFilterContext();
+  const primaryMods = window.BeepSelection.dedupePrimaryMods(mods);
+  const facetList = document.createElement('div');
+  facetList.className = 'filter-facet-list';
+
+  for (const opt of BOARD_FACET_OPTIONS) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'filter-facet-item' + (boardFilter === opt.id ? ' active' : '');
+    item.dataset.facet = opt.id;
+
+    const lbl = document.createElement('span');
+    lbl.textContent = t(opt.key);
+
+    const cnt = document.createElement('span');
+    cnt.className = 'filter-facet-count';
+    const matches = opt.id === 'all'
+      ? primaryMods.length
+      : primaryMods.filter((m) => window.BeepSelection.modMatchesFacet(m, opt.id, ctx)).length;
+    cnt.textContent = String(matches);
+
+    item.append(lbl, cnt);
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      boardFilter = opt.id;
+      updateBoardFilterUI();
+      renderBoardFilterPopover();
+      renderColumns();
+    });
+    facetList.appendChild(item);
+  }
+  boardFilterPopover.appendChild(facetList);
+
+  if (searchScope !== 'all' || boardFilter !== 'all') {
+    const footer = document.createElement('div');
+    footer.className = 'filter-popover-footer';
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'filter-reset-btn';
+    resetBtn.textContent = t('filter.reset');
+    resetBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      searchScope = 'all';
+      boardFilter = 'all';
+      updateBoardFilterUI();
+      renderBoardFilterPopover();
+      renderColumns();
+    });
+    footer.appendChild(resetBtn);
+    boardFilterPopover.appendChild(footer);
+  }
+}
+
+boardFilterBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeUncatPopover();
+  closeDropdowns();
+  if (!boardFilterPopover) return;
+  const opening = boardFilterPopover.classList.contains('hidden');
+  if (opening) {
+    renderBoardFilterPopover();
+    boardFilterPopover.classList.remove('hidden');
+  } else {
+    closeBoardFilterPopover();
+  }
+});
+
+document.addEventListener('click', (e) => {
+  if (!boardFilterPopover || boardFilterPopover.classList.contains('hidden')) return;
+  if (boardFilterWrap && !boardFilterWrap.contains(e.target)) {
+    closeBoardFilterPopover();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && boardFilterPopover && !boardFilterPopover.classList.contains('hidden')) {
+    e.preventDefault();
+    closeBoardFilterPopover();
+  }
 });
 
 function applyGlobalSearchFilter() {
@@ -644,7 +747,7 @@ function applyGlobalSearchFilter() {
     if (inPinned && pinnedQuery) return;
     const mod = modByFilename.get(card.dataset.filename);
     const matched = mod
-      ? window.BeepSelection.modMatchesQuery(mod, query, modNotes)
+      ? window.BeepSelection.modMatchesQuery(mod, query, modNotes, searchScope)
       : (card.querySelector('.card-name')?.textContent || '').toLowerCase().includes(query);
     card.style.display = matched ? '' : 'none';
   });
@@ -659,7 +762,7 @@ function applyGlobalSearchFilter() {
   if (searchHiddenHintBtn) {
     if (activeOnlyFilter && query) {
       const hiddenMatches = mods.filter(
-        (m) => !m.shadowed && !m.active && window.BeepSelection.modMatchesQuery(m, query, modNotes),
+        (m) => !m.shadowed && !m.active && window.BeepSelection.modMatchesQuery(m, query, modNotes, searchScope),
       ).length;
       if (hiddenMatches > 0) {
         searchHiddenHintBtn.textContent = t('search.hiddenInactive', { count: hiddenMatches });
@@ -2765,6 +2868,9 @@ const toastContainer = document.getElementById('toast-container');
 // The status bar still holds the persistent "what is happening" line.
 function showToast(message, type) {
   if (!toastContainer || !message) return;
+  while (toastContainer.children.length >= 3) {
+    toastContainer.firstElementChild?.remove();
+  }
   const el = document.createElement('div');
   el.className = `toast${type ? ` ${type}` : ''}`;
   el.textContent = message;
@@ -3075,7 +3181,7 @@ function getVisibleModsInCategory(catId) {
     : '';
   const query = pinnedQuery || (globalSearchInput?.value || '').trim().toLowerCase();
   if (query) {
-    list = list.filter((m) => window.BeepSelection.modMatchesQuery(m, query, modNotes));
+    list = list.filter((m) => window.BeepSelection.modMatchesQuery(m, query, modNotes, pinnedQuery ? 'all' : searchScope));
   }
   return list;
 }
@@ -3344,12 +3450,19 @@ function renderColumns(opts = {}) {
       searchBox.appendChild(searchInput);
 
       searchInput.addEventListener('input', () => {
-        const query = searchInput.value.toLowerCase();
+        const query = searchInput.value.trim().toLowerCase();
+        if (!query && globalSearchInput?.value) {
+          applyGlobalSearchFilter();
+          return;
+        }
         const cards = pinnedPanel.querySelectorAll('.mod-card');
         cards.forEach((card) => {
-          const name = card.querySelector('.card-name');
-          const text = name ? name.textContent.toLowerCase() : '';
-          card.style.display = text.includes(query) ? '' : 'none';
+          const mod = mods.find((m) => m.filename === card.dataset.filename && !m.shadowed)
+            || mods.find((m) => m.filename === card.dataset.filename);
+          const matched = mod
+            ? window.BeepSelection.modMatchesQuery(mod, query, modNotes, 'all')
+            : (card.querySelector('.card-name')?.textContent || '').toLowerCase().includes(query);
+          card.style.display = matched ? '' : 'none';
         });
       });
 
@@ -3400,7 +3513,7 @@ function renderColumns(opts = {}) {
   updateSaveStateUI();
   updateUndoRedoButtons();
   updateCollapseAllBtn();
-  populateCategoryJumpSelect();
+  updateBoardFilterUI();
   if (globalSearchInput?.value) applyGlobalSearchFilter();
 }
 
@@ -8939,23 +9052,22 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
   }
   if (boardFilter !== 'all' && !window.BeepSelection.modMatchesFacet(targetMod, boardFilter, getBoardFilterContext())) {
     boardFilter = 'all';
-    if (boardFilterSelect) {
-      boardFilterSelect.value = 'all';
-      boardFilterSelect.classList.remove('filter-active');
-    }
+    updateBoardFilterUI();
   }
 
   // Clear blocking search filters (global search bar + pinned uncategorized search)
   // if they would hide the target mod or its category column.
-  const qTarget = `${targetMod.displayName || ''} ${targetMod.filename || ''}`.toLowerCase();
-  for (const input of [
-    document.getElementById('global-search-input'),
-    document.querySelector('#pinned-uncat-panel .pinned-search-input'),
-  ]) {
-    if (input && input.value.trim() && !qTarget.includes(input.value.trim().toLowerCase())) {
-      input.value = '';
-      input.dispatchEvent(new Event('input'));
-    }
+  const globalInputEl = document.getElementById('global-search-input');
+  if (globalInputEl && globalInputEl.value.trim() && !window.BeepSelection.modMatchesQuery(targetMod, globalInputEl.value, modNotes, searchScope)) {
+    searchScope = 'all';
+    updateBoardFilterUI();
+    globalInputEl.value = '';
+    globalInputEl.dispatchEvent(new Event('input'));
+  }
+  const pinnedInputEl = document.querySelector('#pinned-uncat-panel .pinned-search-input');
+  if (pinnedInputEl && pinnedInputEl.value.trim() && !window.BeepSelection.modMatchesQuery(targetMod, pinnedInputEl.value, modNotes, 'all')) {
+    pinnedInputEl.value = '';
+    pinnedInputEl.dispatchEvent(new Event('input'));
   }
 
   selectedMod = targetMod;

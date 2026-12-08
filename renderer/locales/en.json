@@ -731,5 +731,19 @@
   "setup.modsSubfolderWarn": "You picked the Mods subfolder — choose the parent Kenshi folder instead.",
   "setup.useParentFolder": "Use parent folder",
   "status.located": "Located: {name}",
-  "status.locatedInCol": "Located: {name} ({col})"
+  "status.locatedInCol": "Located: {name} ({col})",
+  "filter.button": "Filter",
+  "filter.scopeTitle": "Search scope",
+  "filter.statusTitle": "Filter by status / source",
+  "filter.scopeAll": "All fields",
+  "filter.scopeName": "Name",
+  "filter.scopeAuthor": "Author",
+  "filter.scopeNote": "Notes",
+  "filter.scopeFilename": "Filename",
+  "filter.hasNote": "Has note",
+  "filter.reset": "Reset filters",
+  "search.placeholderName": "Search mod name (Ctrl+F)...",
+  "search.placeholderAuthor": "Search author name (Ctrl+F)...",
+  "search.placeholderNote": "Search my notes (Ctrl+F)...",
+  "search.placeholderFilename": "Search .mod filename (Ctrl+F)..."
 }

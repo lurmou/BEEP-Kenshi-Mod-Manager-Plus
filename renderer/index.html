@@ -389,18 +389,13 @@ Test.mod</pre>
             <button id="reset-categories-btn" class="btn btn-subbar btn-danger-subtle" data-i18n="toolbar.resetCategories">Reset Categories</button>
             <button id="pin-uncat-btn" class="btn btn-subbar" data-i18n="toolbar.pinUncat" data-i18n-title="toolbar.pinUncat">Pin Uncategorized</button>
             <button id="active-only-btn" class="btn btn-subbar" data-i18n="toolbar.activeOnly" data-i18n-title="toolbar.activeOnlyTooltip">Active Only</button>
-            <select id="board-filter-select" class="btn btn-subbar board-filter-select" data-i18n-title="filter.tooltip" title="Filter mods by status">
-              <option value="all" data-i18n="filter.all">Filter: All</option>
-              <option value="inactive" data-i18n="filter.inactive">Inactive</option>
-              <option value="steam" data-i18n="filter.steam">Workshop</option>
-              <option value="local" data-i18n="filter.local">Local</option>
-              <option value="dep-issues" data-i18n="filter.depIssues">Dep Issues</option>
-              <option value="conflicts" data-i18n="filter.conflicts">Conflicts</option>
-              <option value="updated" data-i18n="filter.updated">Updated</option>
-            </select>
-            <select id="category-jump-select" class="btn btn-subbar category-jump-select" data-i18n-title="toolbar.jumpCategoryTooltip" title="Jump to category column">
-              <option value="" data-i18n="toolbar.jumpCategory">Jump to category...</option>
-            </select>
+            <div id="board-filter-wrap" class="board-filter-wrap">
+              <button id="board-filter-btn" class="btn btn-subbar board-filter-btn" type="button" data-i18n-title="filter.tooltip" title="Filter mods & search scope">
+                <span id="board-filter-label" data-i18n="filter.button">Filter</span>
+                <span class="filter-caret" aria-hidden="true">&#9662;</span>
+              </button>
+              <div id="board-filter-popover" class="board-filter-popover hidden" role="menu"></div>
+            </div>
             <button id="collapse-all-btn" class="btn btn-subbar btn-icon" type="button" data-i18n-title="toolbar.collapseAll" title="Collapse / Expand all categories">&#9662;</button>
             <button id="undo-btn" class="btn btn-subbar btn-icon" type="button" disabled data-i18n-title="toolbar.undo" title="Undo (Ctrl+Z)" aria-label="Undo">&#8630;</button>
             <button id="redo-btn" class="btn btn-subbar btn-icon" type="button" disabled data-i18n-title="toolbar.redo" title="Redo (Ctrl+Shift+Z / Ctrl+Y)" aria-label="Redo">&#8631;</button>
