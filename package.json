@@ -1,6 +1,6 @@
 {
   "name": "beep-kenshi-mod-manager-plus",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "BEEP Kenshi Mod Manager Plus — Tauri 2 + Rust load order manager for Kenshi with categories, health checks, load-order backups, profiles, dependency graph, Workshop update detection and conflict review. Based on BEEP Kenshi Mod Manager by Derthi (MIT).",
   "main": "main.js",
   "license": "MIT",

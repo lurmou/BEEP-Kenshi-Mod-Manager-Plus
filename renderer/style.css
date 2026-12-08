@@ -1,3 +1,24 @@
+:root {
+  color-scheme: dark;
+  --z-dropdown: 900;
+  --z-context: 1000;
+  --z-modal: 2000;
+  --z-confirm: 3000;
+  --z-toast: 3500;
+  --z-progress: 4000;
+  --z-grain: 9999;
+}
+
+select option {
+  background-color: #1e1e24;
+  color: #e8e8f0;
+}
+
+body.kenshi-theme select option {
+  background-color: #3a3026;
+  color: #f4e4c4;
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -19,7 +40,7 @@ body::after {
   content: '';
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  z-index: var(--z-grain);
   pointer-events: none;
   opacity: 0.03;
   mix-blend-mode: overlay;
@@ -42,7 +63,7 @@ body::after {
   color: #e0e0e0;
   border-radius: 4px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .btn:hover {
@@ -50,17 +71,43 @@ body::after {
 }
 
 .btn-primary {
-  background: #4a6fa5;
+  background: #3a5f96;
   border-color: #4a6fa5;
+  color: #ffffff;
 }
 
 .btn-primary:hover {
-  background: #5a80b8;
+  background: #4870ad;
 }
 
 .btn-primary:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Unsaved mods.cfg indicator on Save Load Order button */
+#save-btn {
+  position: relative;
+}
+
+#save-btn.is-dirty {
+  box-shadow: 0 0 0 1px #f0b44c, 0 0 10px rgba(240, 180, 76, 0.35);
+}
+
+#save-btn.is-dirty::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #f5c542;
+  vertical-align: middle;
 }
 
 /* The conflict scan takes several seconds; show progress on the button itself,
@@ -135,13 +182,14 @@ body::after {
 }
 
 .btn-play {
-  background: #2d6a2d;
-  border-color: #2d6a2d;
+  background: #2d6a37;
+  border-color: #3d8b49;
+  color: #f3fff3;
   font-weight: 600;
 }
 
 .btn-play:hover {
-  background: #3a8a3a;
+  background: #367d42;
 }
 
 .btn-icon {
@@ -298,7 +346,8 @@ body::after {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
   padding: 8px 14px;
   background: #141418;
   border-bottom: 1px solid #252528;
@@ -408,10 +457,11 @@ body.kenshi-theme .profile-item.active {
   border-radius: 9px;
   background: #6b4a1e;
   color: #f0c070;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   text-align: center;
   line-height: 15px;
+  font-variant-numeric: tabular-nums;
 }
 
 .health-badge.hidden {
@@ -500,8 +550,7 @@ body.kenshi-theme .profile-item.active {
 .health-row-clickable:hover,
 .health-row-clickable:focus-visible {
   background: rgba(255, 255, 255, 0.04);
-  border-color: #33333c;
-  outline: none;
+  border-color: #4a6fa5;
 }
 
 .health-row-main {
@@ -791,6 +840,7 @@ body.kenshi-theme .health-dep-badge-required {
 }
 
 .columns-wrapper {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -801,31 +851,250 @@ body.kenshi-theme .health-dep-badge-required {
 .global-search-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 8px;
   background: #141418;
   border-bottom: 1px solid #252528;
   flex-shrink: 0;
 }
 
+.search-input-wrap {
+  position: relative;
+  flex: 1 1 200px;
+  min-width: min(180px, 100%);
+  display: flex;
+  align-items: center;
+}
+
 .global-search-input {
-  padding: 5px 10px;
+  padding: 5px 26px 5px 10px;
   background: #1a1a1e;
   color: #e0e0e0;
   border: 1px solid #444;
   border-radius: 4px;
   font-size: 12px;
-  flex: 1;
-  min-width: 120px;
+  width: 100%;
   box-sizing: border-box;
   outline: none;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #cfd4e0;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.search-clear-btn.hidden {
+  display: none;
+}
+
+.board-filter-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.board-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.board-filter-btn.filter-active {
+  border-color: #60a5fa;
+  background: rgba(96, 165, 250, 0.22);
+  color: #e6f2ff;
+}
+
+.filter-caret {
+  font-size: 9px;
+  opacity: 0.75;
+}
+
+.board-filter-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 272px;
+  max-width: 90vw;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #1e2029;
+  border: 1px solid #3f4456;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58);
+  color: #e4e7f0;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.board-filter-popover.hidden {
+  display: none;
+}
+
+.filter-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #9ca3b5;
+  margin-bottom: 2px;
+}
+
+.filter-scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.filter-chip {
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 999px;
+  border: 1px solid #3b4052;
+  background: #272a36;
+  color: #d6dae6;
+  cursor: pointer;
+}
+
+.filter-chip:hover {
+  background: #33384a;
+  color: #fff;
+}
+
+.filter-chip.active {
+  border-color: #60a5fa;
+  background: #2a4a78;
+  color: #f0f7ff;
+  font-weight: 600;
+}
+
+.filter-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.filter-facet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.filter-facet-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #e4e7f0;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-facet-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.filter-facet-item.active {
+  background: rgba(96, 165, 250, 0.22);
+  color: #dbeafe;
+  font-weight: 600;
+}
+
+.filter-facet-count {
+  font-size: 11px;
+  color: #9ca3b5;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-facet-item.active .filter-facet-count {
+  color: #bfdbfe;
+}
+
+.filter-popover-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.filter-reset-btn {
+  background: none;
+  border: none;
+  color: #93c5fd;
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.filter-reset-btn:hover {
+  text-decoration: underline;
+}
+
+.detail-note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.detail-note-status {
+  font-size: 11px;
+  color: #86efac;
+  min-height: 14px;
+}
+
+.setup-path-warning {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.setup-path-warning.hidden {
+  display: none;
 }
 
 .search-bar-controls {
   display: flex;
   gap: 4px;
   align-items: center;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .btn.btn-subbar {
@@ -948,36 +1217,14 @@ body.kenshi-theme :focus-visible {
   outline-color: #e0b070;
 }
 
-/* Buttons must not rely on colour alone to look primary: Play is the single filled
-   accent on screen, everything else is secondary or ghost. */
-.btn-play {
-  background: transparent;
-  border-color: #3a8a3a;
-  color: #7cc47c;
-}
-
-.btn-play:hover {
-  background: rgba(58, 138, 58, 0.18);
-  color: #9ada9a;
-}
-
-body.kenshi-theme .btn-play {
-  border-color: #8a7a45;
-  color: #d8c078;
-}
-
-body.kenshi-theme .btn-play:hover {
-  background: rgba(138, 122, 69, 0.2);
-  color: #efd79a;
-}
-
 /* Empty column: say what to do next, not just nothing. */
 .column-empty {
   padding: 20px 12px;
   font-size: 11px;
   line-height: 1.6;
-  color: #6f6f7a;
+  color: #9696a4;
   text-align: center;
+  pointer-events: none;
 }
 
 body.kenshi-theme .column-empty {
@@ -990,12 +1237,12 @@ body.kenshi-theme .column-empty {
 
 .toast-container {
   position: fixed;
-  bottom: 46px;
+  bottom: 92px;
   right: 14px;
   display: flex;
   flex-direction: column-reverse;
   gap: 8px;
-  z-index: 2000;
+  z-index: var(--z-toast);
   pointer-events: none;
 }
 
@@ -1099,7 +1346,7 @@ body.kenshi-theme .setting-select {
   border-radius: 6px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   padding: 4px;
-  z-index: 900;
+  z-index: var(--z-dropdown);
   display: flex;
   flex-direction: column;
 }
@@ -1349,9 +1596,10 @@ body.kenshi-theme .pinned-search-input::placeholder {
 
 .column-header-count {
   font-size: 11px;
-  color: #666;
+  color: #9c9ca8;
   flex-shrink: 0;
   margin-left: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 
@@ -1442,10 +1690,11 @@ body.kenshi-theme .column-header-name-editable:hover {
 
 .mod-card.selected {
   background: #2a2a50;
+  box-shadow: inset 0 0 0 1px rgba(138, 180, 248, 0.55);
 }
 
 .mod-card.inactive {
-  opacity: 0.45;
+  opacity: 0.65;
 }
 
 .mod-card.drag-over-card {
@@ -1495,7 +1744,22 @@ body.kenshi-theme .mod-card.drop-below {
 }
 
 .mod-card.dragging {
-  opacity: 0.3;
+  opacity: 0.35;
+  outline: 1px dashed rgba(138, 180, 248, 0.75);
+}
+
+.drag-ghost-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93c5fd;
+  padding-bottom: 3px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid #383842;
+}
+
+body.kenshi-theme .drag-ghost-badge {
+  color: #f4dca6;
+  border-bottom-color: #6b5b49;
 }
 
 /* Placed/moved flash animation */
@@ -1565,8 +1829,8 @@ body.kenshi-theme .drag-ghost-more {
 
 .mod-card .card-handle {
   cursor: grab;
-  color: #666;
-  font-size: 10px;
+  color: #9696a4;
+  font-size: 11px;
   flex-shrink: 0;
   user-select: none;
   text-align: right;
@@ -1600,7 +1864,7 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .source-badge {
-  font-size: 9px;
+  font-size: 10px;
   padding: 1px 5px;
   border-radius: 3px;
   text-transform: uppercase;
@@ -1625,7 +1889,7 @@ body.kenshi-theme .drag-ghost-more {
   border-radius: 4px;
   padding: 4px 0;
   min-width: 160px;
-  z-index: 1000;
+  z-index: var(--z-context);
   box-shadow: 0 4px 12px rgba(0,0,0,0.4);
 }
 
@@ -1640,13 +1904,13 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .context-danger {
-  color: #e74c3c;
+  color: #f07b72;
 }
 
 .context-label {
   padding: 4px 16px 2px;
-  font-size: 10px;
-  color: #666;
+  font-size: 11px;
+  color: #9a9aa8;
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -1826,9 +2090,9 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .detail-path {
-  font-size: 10px;
+  font-size: 11px;
   word-break: break-all;
-  color: #777;
+  color: #9c9ca8;
 }
 
 .detail-desc-section {
@@ -1837,13 +2101,11 @@ body.kenshi-theme .drag-ghost-more {
 
 .detail-desc-section p {
   margin-top: 3px;
-  color: #bbb;
+  color: #ccc;
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 200px;
-  overflow-y: auto;
 }
 
 /* ===== Mod Packs ===== */
@@ -1895,8 +2157,8 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .pack-meta {
-  font-size: 10px;
-  color: #666;
+  font-size: 11px;
+  color: #9c9ca8;
   margin-top: 2px;
 }
 
@@ -1949,7 +2211,8 @@ body.kenshi-theme .drag-ghost-more {
 .ai-sort-status.error { color: #e74c3c; }
 
 .modal-wide {
-  min-width: 500px;
+  min-width: min(500px, 92vw);
+  max-width: min(640px, 92vw);
 }
 
 .ai-guide-body {
@@ -2007,6 +2270,9 @@ body.kenshi-theme .drag-ghost-more {
   flex-direction: column;
   gap: 10px;
   margin-bottom: 12px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 4px;
 }
 
 .ai-export-option {
@@ -2018,7 +2284,8 @@ body.kenshi-theme .drag-ghost-more {
   transition: border-color 0.15s;
 }
 
-.ai-export-option:hover {
+.ai-export-option:hover,
+.ai-export-option:focus-visible {
   border-color: #4a6fa5;
 }
 
@@ -2045,6 +2312,12 @@ body.kenshi-theme .drag-ghost-more {
 .export-not-recommended {
   border-color: #553030 !important;
   opacity: 0.7;
+}
+
+.ai-export-option.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .export-not-recommended .ai-export-option-title {
@@ -2169,20 +2442,22 @@ body.kenshi-theme .drag-ghost-more {
 }
 
 .conflict-order-num {
-  color: #666;
-  font-size: 10px;
+  color: #9696a4;
+  font-size: 11px;
   margin-right: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .conflict-count-badge {
   background: #33333c;
-  color: #a9b4c4;
-  font-size: 9px;
-  padding: 1px 4px;
+  color: #c2cce0;
+  font-size: 10px;
+  padding: 1px 5px;
   border-radius: 3px;
   margin-left: 4px;
   font-weight: 600;
   cursor: pointer;
+  font-variant-numeric: tabular-nums;
 }
 
 .conflict-count-badge.conflict-dead {
@@ -2628,7 +2903,7 @@ body.kenshi-theme .conflict-value-divider {
   background: #141418;
   border-top: 1px solid #252528;
   font-size: 12px;
-  color: #666;
+  color: #9a9aa8;
   height: 28px;
   line-height: 20px;
 }
@@ -2668,12 +2943,12 @@ body.kenshi-theme .conflict-value-divider {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 2000;
+  z-index: var(--z-modal);
 }
 
-/* Shared prompt/confirm overlay opens above secondary modals (restore, health, extensions) and toasts */
+/* Shared prompt/confirm overlay opens above secondary modals (restore, health, extensions) */
 #input-modal {
-  z-index: 3500;
+  z-index: var(--z-confirm);
 }
 
 .modal-box {
@@ -2681,7 +2956,11 @@ body.kenshi-theme .conflict-value-divider {
   border: 1px solid #444;
   border-radius: 6px;
   padding: 20px;
-  min-width: 320px;
+  min-width: min(320px, 92vw);
+  max-width: 92vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
   box-shadow: 0 8px 24px rgba(0,0,0,0.5);
 }
 
@@ -2717,8 +2996,9 @@ body.kenshi-theme .conflict-value-divider {
 .tutorial-modal {
   display: flex;
   flex-direction: row;
-  min-width: 600px;
-  max-width: 650px;
+  min-width: min(600px, 92vw);
+  max-width: min(650px, 92vw);
+  max-height: 88vh;
   padding: 0;
   overflow: hidden;
 }
@@ -2732,6 +3012,8 @@ body.kenshi-theme .conflict-value-divider {
 
 .tutorial-content {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding: 24px;
   display: flex;
   flex-direction: column;
@@ -3458,6 +3740,15 @@ body.kenshi-theme .conflict-prop-zone:hover {
   height: 0;
 }
 
+.toggle-switch input:focus-visible + .toggle-slider {
+  outline: 2px solid #8ab4f8;
+  outline-offset: 2px;
+}
+
+body.kenshi-theme .toggle-switch input:focus-visible + .toggle-slider {
+  outline-color: #e0b070;
+}
+
 .toggle-slider {
   position: absolute;
   cursor: pointer;
@@ -3550,23 +3841,23 @@ body.kenshi-theme .btn:hover {
 }
 
 body.kenshi-theme .btn-primary {
-  background: #ab5a42;
-  border-color: #ab5a42;
-  color: #f4e4c4;
+  background: #8f422b;
+  border-color: #ab563c;
+  color: #fcf4e3;
 }
 
 body.kenshi-theme .btn-primary:hover {
-  background: #c06548;
+  background: #a14d33;
 }
 
 body.kenshi-theme .btn-play {
-  background: #6a8b45;
-  border-color: #6a8b45;
-  color: #e8dcc8;
+  background: #426326;
+  border-color: #6b8e45;
+  color: #f8f3e6;
 }
 
 body.kenshi-theme .btn-play:hover {
-  background: #7a9b55;
+  background: #4f752f;
 }
 
 body.kenshi-theme .btn-danger-subtle {
@@ -3652,16 +3943,19 @@ body.kenshi-theme .category-column {
 }
 
 body.kenshi-theme .column-header {
-  background: #3e3428;
-  border-bottom-color: #6a5a45;
+  background: #271e16;
+  border-top-width: 5px;
+  border-bottom: 2px solid #9c7e56;
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.12);
 }
 
 body.kenshi-theme .column-header-name {
-  color: #e8dcc8;
+  color: #fbf0da;
+  font-weight: 700;
 }
 
 body.kenshi-theme .column-header-count {
-  color: #baa888;
+  color: #d8c3a0;
 }
 
 body.kenshi-theme .column-mods {
@@ -3681,6 +3975,7 @@ body.kenshi-theme .mod-card:hover {
 body.kenshi-theme .mod-card.selected {
   background: #504535;
   border-color: #ab5a42;
+  box-shadow: inset 0 0 0 1px rgba(224, 179, 106, 0.55);
 }
 
 body.kenshi-theme .card-name {
@@ -4155,7 +4450,6 @@ body.kenshi-theme .mod-note-badge {
   border-radius: 4px;
   padding: 3px 6px;
   font-size: 12px;
-  outline: none;
 }
 
 .profile-inline-btn {
@@ -4599,27 +4893,191 @@ body.kenshi-theme .mod-note-badge {
   font-weight: 600;
 }
 
-.uncat-warning-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 14px;
-  background: rgba(251, 191, 36, 0.1);
-  border-bottom: 1px solid rgba(251, 191, 36, 0.28);
-  color: #fde68a;
-  font-size: 12.5px;
+.uncat-warning-wrap {
+  position: relative;
+  flex-shrink: 0;
 }
 
-.uncat-warning-bar.hidden {
+.uncat-warning-wrap.hidden {
   display: none;
 }
 
-.uncat-warning-actions {
+.uncat-warning-pill {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.42);
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.uncat-warning-pill:hover {
+  background: rgba(251, 191, 36, 0.24);
+}
+
+.uncat-warning-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 330px;
+  max-width: min(330px, 90vw);
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #20222b;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+  color: #f3e8c8;
+  font-size: 12px;
+  line-height: 1.5;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.uncat-warning-popover.hidden {
+  display: none;
+}
+
+.uncat-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.uncat-popover-dismiss {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+}
+
+.uncat-popover-link {
+  background: none;
+  border: none;
+  color: #9ca3af;
+  cursor: pointer;
+  padding: 2px 4px;
+  font-size: 11px;
+}
+
+.uncat-popover-link:hover {
+  color: #e5e7eb;
+  text-decoration: underline;
+}
+
+/* Zero-CLS bottom-center floating multi-select dock (sits cleanly below toasts) */
+.multi-select-bar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 8px 14px;
+  max-width: calc(100% - 28px);
+  border-radius: 10px;
+  background: rgba(24, 28, 40, 0.94);
+  border: 1px solid rgba(96, 165, 250, 0.48);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(8px);
+  color: #dbeafe;
+  font-size: 12.5px;
+}
+
+.multi-select-bar.hidden {
+  display: none;
+}
+
+.quick-sort-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-bottom: 1px solid #2a2a32;
+}
+
+.quick-sort-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.quick-sort-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: #e4e4ec;
+}
+
+.quick-sort-arrow {
+  color: #7e8596;
+  font-size: 11px;
+}
+
+.quick-sort-cat {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(96, 165, 250, 0.16);
+  color: #93c5fd;
+  white-space: nowrap;
+}
+
+.quick-sort-reason {
+  font-size: 11px;
+  color: #9ca3af;
+  white-space: nowrap;
+}
+
+.quick-sort-unmatched-title {
+  margin-top: 12px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fbbf24;
+}
+
+.multi-select-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.multi-select-count {
+  font-weight: 600;
+  color: #93c5fd;
+}
+
+.multi-select-breakdown {
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+.multi-select-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.multi-select-move {
+  background: #22222a;
+  color: #e2e8f0;
+  border: 1px solid #3f3f4e;
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-size: 12px;
+  cursor: pointer;
 }
 
 .search-hidden-hint {
@@ -4798,13 +5256,423 @@ body.kenshi-theme .collection-tag-chip {
   color: #d4c3a8;
 }
 
-body.kenshi-theme .uncat-warning-bar {
-  background: rgba(212, 168, 98, 0.14);
-  border-bottom-color: rgba(212, 168, 98, 0.38);
+body.kenshi-theme .uncat-warning-pill {
+  background: linear-gradient(135deg, #b85d19, #8f3d14);
+  border-color: #f6c453;
+  color: #fff8e7;
+  box-shadow: 0 0 8px rgba(246, 196, 83, 0.28);
+}
+
+body.kenshi-theme .uncat-warning-pill:hover {
+  background: linear-gradient(135deg, #cc6b20, #a34819);
+}
+
+body.kenshi-theme .board-filter-btn.filter-active {
+  border-color: #f6c453;
+  background: rgba(184, 93, 25, 0.35);
+  color: #fff8e7;
+}
+
+body.kenshi-theme .board-filter-popover {
+  background: #2f251c;
+  border-color: #9c7e56;
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .filter-section-title,
+body.kenshi-theme .filter-facet-count {
+  color: #c8b698;
+}
+
+body.kenshi-theme .filter-chip {
+  background: #3e3226;
+  border-color: #6b5a45;
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .filter-chip:hover {
+  background: #4e4031;
+}
+
+body.kenshi-theme .filter-chip.active {
+  background: #9a471f;
+  border-color: #f6c453;
+  color: #fff8e7;
+}
+
+body.kenshi-theme .filter-facet-item {
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .filter-facet-item:hover {
+  background: rgba(246, 196, 83, 0.1);
+}
+
+body.kenshi-theme .filter-facet-item.active {
+  background: rgba(184, 93, 25, 0.35);
+  color: #fff8e7;
+}
+
+body.kenshi-theme .filter-facet-item.active .filter-facet-count,
+body.kenshi-theme .filter-reset-btn {
+  color: #f6c453;
+}
+
+body.kenshi-theme .quick-sort-row {
+  border-bottom-color: #504535;
+}
+
+body.kenshi-theme .quick-sort-name {
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .quick-sort-cat {
+  background: rgba(212, 168, 98, 0.22);
   color: #f4dca6;
+}
+
+body.kenshi-theme .quick-sort-reason {
+  color: #c8b698;
+}
+
+body.kenshi-theme .detail-note-status {
+  color: #a9dc76;
+}
+
+body.kenshi-theme .uncat-warning-popover {
+  background: #362d25;
+  border-color: #b48a4e;
+  color: #f4e4c4;
 }
 
 body.kenshi-theme .search-hidden-hint {
   color: #e0b36a;
   border-color: rgba(212, 168, 98, 0.45);
+}
+
+body.kenshi-theme .multi-select-bar {
+  background: rgba(54, 45, 37, 0.95);
+  border-color: rgba(212, 168, 98, 0.55);
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .multi-select-count {
+  color: #e0b36a;
+}
+
+body.kenshi-theme .multi-select-breakdown {
+  color: #c8b698;
+}
+
+body.kenshi-theme .multi-select-move {
+  background: #3a2f20;
+  color: #e8dcc8;
+  border-color: #7a6a55;
+}
+
+/* ===== Batch 3: Danger Menu Item, Inline Status, Contrast, Tabular-Nums & Responsive Polish ===== */
+
+.dropdown-item-danger {
+  color: #f28b82;
+}
+
+.dropdown-item-danger:hover {
+  background: rgba(217, 83, 79, 0.18);
+  color: #ffb4ad;
+}
+
+body.kenshi-theme .dropdown-item-danger {
+  color: #f4a48e;
+}
+
+body.kenshi-theme .dropdown-item-danger:hover {
+  background: rgba(171, 90, 66, 0.28);
+  color: #ffd5c9;
+}
+
+.setting-inline-status {
+  margin: -6px 0 12px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: rgba(255, 255, 255, 0.06);
+  color: #d8dce6;
+  border: 1px solid #3a3a44;
+}
+
+.setting-inline-status.ok {
+  background: rgba(74, 159, 74, 0.16);
+  border-color: #4a9f4a;
+  color: #a6eba6;
+}
+
+.setting-inline-status.error {
+  background: rgba(217, 83, 79, 0.16);
+  border-color: #c94a4a;
+  color: #ffb0aa;
+}
+
+body.kenshi-theme .setting-inline-status {
+  background: #362d25;
+  border-color: #7a6a55;
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .setting-inline-status.ok {
+  background: rgba(82, 134, 52, 0.28);
+  border-color: #7ca355;
+  color: #daf3b8;
+}
+
+body.kenshi-theme .setting-inline-status.error {
+  background: rgba(171, 70, 56, 0.3);
+  border-color: #c46858;
+  color: #ffd0c6;
+}
+
+.mod-count,
+.dep-mod,
+.zone-detail-mod,
+.collection-stat-val,
+.health-translate-progress-text {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Kenshi theme missing overrides & legible muted contrast (>= 4.5:1) */
+body.kenshi-theme #setup-screen {
+  background: #332a22;
+}
+
+body.kenshi-theme .setup-container h1 {
+  color: #f4dca6;
+}
+
+body.kenshi-theme .setup-steps {
+  background: #3e3428;
+  border-color: #6a5a45;
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .language-select,
+body.kenshi-theme .setting-select {
+  background: #3a2f20;
+  color: #f0e4cc;
+  border-color: #7a6a55;
+}
+
+body.kenshi-theme .path-picker input {
+  background: #2b221a;
+  color: #f0e4cc;
+  border-color: #7a6a55;
+}
+
+body.kenshi-theme .setup-field small {
+  color: #cbb89a;
+}
+
+body.kenshi-theme .mod-card .card-handle,
+body.kenshi-theme .detail-path,
+body.kenshi-theme .column-empty,
+body.kenshi-theme .pack-meta,
+body.kenshi-theme .context-label,
+body.kenshi-theme .context-send-range,
+body.kenshi-theme .health-empty,
+body.kenshi-theme .dep-state,
+body.kenshi-theme .health-section-title,
+body.kenshi-theme .health-row-sub,
+body.kenshi-theme .setting-hint,
+body.kenshi-theme .detail-placeholder,
+body.kenshi-theme .zone-no-conflicts {
+  color: #cbb89a;
+}
+
+body.kenshi-theme .profile-more-btn {
+  color: #cbb89a;
+}
+
+body.kenshi-theme .profile-more-btn:focus-visible,
+body.kenshi-theme .profile-more-btn.open {
+  background: rgba(244, 228, 196, 0.12);
+  color: #f4e4c4;
+}
+
+body.kenshi-theme .profile-row-action,
+body.kenshi-theme .profile-inline-btn {
+  background: #3a2f20;
+  border-color: #7a6a55;
+  color: #f0e4cc;
+}
+
+body.kenshi-theme .profile-row-action:hover,
+body.kenshi-theme .profile-inline-btn:hover {
+  border-color: #d4a862;
+  color: #fff6e0;
+}
+
+body.kenshi-theme .profile-rename-input {
+  background: #2b221a;
+  color: #f4e4c4;
+  border-color: #d4a862;
+}
+
+body.kenshi-theme .dep-link {
+  color: #f4cf88;
+}
+
+body.kenshi-theme .dep-link:hover {
+  color: #ffe3ab;
+}
+
+body.kenshi-theme .dep-toggle-btn,
+body.kenshi-theme .detail-back-btn {
+  background: rgba(212, 168, 98, 0.16);
+  border-color: rgba(212, 168, 98, 0.42);
+  color: #f4cf88;
+}
+
+body.kenshi-theme .dep-toggle-btn:hover,
+body.kenshi-theme .detail-back-btn:hover {
+  background: rgba(212, 168, 98, 0.28);
+  color: #fff3d6;
+}
+
+body.kenshi-theme .packs-header h4 {
+  color: #f4dca6;
+}
+
+body.kenshi-theme .conflict-overview-row:hover {
+  background: #4a4038;
+}
+
+body.kenshi-theme .toast {
+  background: #3e3428;
+  color: #f4e4c4;
+  border-left-color: #d4a862;
+}
+
+body.kenshi-theme .toast.error {
+  border-left-color: #e07a68;
+}
+
+/* Narrow viewport polish (700x500 to 1080px wide) */
+@media (max-width: 1080px) {
+  .toolbar {
+    padding: 6px 10px;
+    gap: 6px 8px;
+  }
+
+  .btn-group {
+    border-right: none;
+    padding-right: 0;
+    margin-right: 0;
+  }
+}
+
+@media (max-width: 820px) {
+  .toolbar-left h2,
+  .theme-toggle .theme-label {
+    display: none;
+  }
+
+  .tutorial-image {
+    display: none;
+  }
+
+  .collection-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .detail-panel {
+    max-width: min(280px, 40vw);
+  }
+
+  .pinned-uncat-panel {
+    max-width: min(230px, 36vw);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ===== Batch 4: Ignored Mods, Conflicts Tab Badge, Extensions Progress ===== */
+
+.mod-card.mod-ignored {
+  border-style: dashed;
+  border-color: rgba(180, 150, 95, 0.45);
+  background: rgba(180, 150, 95, 0.08);
+  opacity: 0.85;
+}
+
+body.kenshi-theme .mod-card.mod-ignored {
+  border-color: rgba(212, 168, 98, 0.55);
+  background: rgba(160, 118, 56, 0.14);
+}
+
+.btn-restore-inline {
+  background: rgba(138, 180, 248, 0.16);
+  border: 1px solid rgba(138, 180, 248, 0.45);
+  color: #cfe2ff;
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.btn-restore-inline:hover {
+  background: rgba(138, 180, 248, 0.28);
+  color: #fff;
+}
+
+body.kenshi-theme .btn-restore-inline {
+  background: rgba(143, 66, 43, 0.28);
+  border-color: #c27858;
+  color: #fcf0d8;
+}
+
+body.kenshi-theme .btn-restore-inline:hover {
+  background: #8f422b;
+  color: #fff8ea;
+}
+
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  padding: 0 5px;
+  margin-left: 5px;
+  border-radius: 9px;
+  background: rgba(212, 168, 98, 0.24);
+  color: #f4d288;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+#extensions-btn.is-busy {
+  border-color: #d4a03a;
+  color: #f5c96a;
+  font-variant-numeric: tabular-nums;
+}
+
+body.kenshi-theme #extensions-btn.is-busy {
+  background: rgba(184, 104, 42, 0.25);
+  border-color: #e6b450;
+  color: #ffe29e;
+}
+
+.conflict-show-more-btn {
+  margin-top: 6px;
 }

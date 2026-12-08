@@ -10,15 +10,25 @@ let categories = []; // { id, name, color, order }
 let modCategories = {}; // filename -> categoryId
 let modOrders = {}; // categoryId -> [filename, ...]
 let modNotes = {}; // filename -> free-text note ("load above X, below Y")
+let ignoredMods = new Set(); // filenames excluded from management & mods.cfg
+let autoIgnoredTools = new Set(); // lowercase filenames already auto-ignored once
 let contextTarget = null; // category id for context menu
 let verticalLayout = false;
+let lastSavedLoadOrder = null; // last mods.cfg active mod list known on disk
+let closePromptOpen = false;
 let conflictData = null; // { modConflicts, totalConflicts, parseErrors }
 let conflictsStale = false; // load order changed since the last conflict scan
 let selectedMods = new Set(); // multi-select filenames
 let lastClickedMod = null; // for shift-click range select
 let uncategorizedPinned = false;
 let activeOnlyFilter = false;
+let boardFilter = 'all';
+let searchScope = 'all';
+let detailPanelWidth = null;
+let pinnedPanelWidth = null;
 let tutorialDismissed = false;
+let hideUncatWarning = false;
+let uncatWarningDismissedSession = false;
 let minimizedCategories = new Set();
 const DEFAULT_MAP_ZOOM_SPEED = 0.1;       // half of the original 0.2 per wheel notch
 const DEFAULT_COLUMN_SCROLL_SPEED = 0.5;  // half of the original 1.0x deltaY
@@ -57,6 +67,24 @@ function findDepMod(dep) {
   return matches.find(isActiveSlot) || matches.find((m) => !m.shadowed) || matches[0];
 }
 
+// ===== Shared Async Re-entry Guard =====
+
+async function withBusyButton(btn, fn) {
+  if (btn && btn.dataset.busyLock === '1') return;
+  if (btn) {
+    btn.dataset.busyLock = '1';
+    btn.disabled = true;
+  }
+  try {
+    return await fn();
+  } finally {
+    if (btn) {
+      delete btn.dataset.busyLock;
+      btn.disabled = false;
+    }
+  }
+}
+
 // ===== Modal Prompt (replaces window.prompt) =====
 
 function showInputModal(title, defaultValue) {
@@ -66,6 +94,7 @@ function showInputModal(title, defaultValue) {
     const okBtn = document.getElementById('input-modal-ok');
     const cancelBtn = document.getElementById('input-modal-cancel');
     const titleEl = document.getElementById('input-modal-title');
+    const prevFocus = document.activeElement;
 
     titleEl.textContent = title;
     input.value = defaultValue || '';
@@ -77,7 +106,12 @@ function showInputModal(title, defaultValue) {
       overlay.classList.add('hidden');
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
-      input.removeEventListener('keydown', onKey);
+      input.removeEventListener('keydown', onInputKey);
+      overlay.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onDocKey);
+      if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
+        prevFocus.focus();
+      }
     }
 
     function onOk() {
@@ -90,44 +124,83 @@ function showInputModal(title, defaultValue) {
       resolve(null);
     }
 
-    function onKey(e) {
+    function onBackdrop(e) {
+      if (e.target === overlay) onCancel();
+    }
+
+    function onInputKey(e) {
       if (e.key === 'Enter') onOk();
-      if (e.key === 'Escape') onCancel();
+    }
+
+    function onDocKey(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
     }
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
-    input.addEventListener('keydown', onKey);
+    input.addEventListener('keydown', onInputKey);
+    overlay.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onDocKey);
   });
 }
 
-function showConfirmModal(title, danger = false) {
+function showConfirmModal(title, danger = false, opts = null) {
   return new Promise((resolve) => {
     const overlay = document.getElementById('input-modal');
     const input = document.getElementById('input-modal-input');
     const okBtn = document.getElementById('input-modal-ok');
     const cancelBtn = document.getElementById('input-modal-cancel');
+    const extraBtn = document.getElementById('input-modal-extra');
     const titleEl = document.getElementById('input-modal-title');
+    const prevFocus = document.activeElement;
+
+    const prevOkText = okBtn.textContent;
+    const prevCancelText = cancelBtn.textContent;
 
     titleEl.textContent = title;
     input.classList.add('hidden');
+    if (opts?.confirmLabel) okBtn.textContent = opts.confirmLabel;
+    if (opts?.cancelLabel) cancelBtn.textContent = opts.cancelLabel;
+
+    const hasExtra = Boolean(opts?.extraLabel && extraBtn);
+    if (extraBtn) {
+      extraBtn.classList.toggle('hidden', !hasExtra);
+      extraBtn.textContent = hasExtra ? opts.extraLabel : '';
+      extraBtn.classList.toggle('btn-danger', Boolean(opts?.extraDanger));
+    }
+
     overlay.classList.remove('hidden');
     // Destructive actions get a red confirm button: "Cancel" and "Delete" must not
     // look equally inviting.
-    okBtn.classList.toggle('btn-danger', danger);
-    okBtn.focus();
+    okBtn.classList.toggle('btn-danger', Boolean(danger));
+    (danger ? cancelBtn : okBtn).focus();
 
     function cleanup() {
       overlay.classList.add('hidden');
       input.classList.remove('hidden');
       okBtn.classList.remove('btn-danger');
+      okBtn.textContent = prevOkText;
+      cancelBtn.textContent = prevCancelText;
+      if (extraBtn) {
+        extraBtn.classList.add('hidden');
+        extraBtn.classList.remove('btn-danger');
+        extraBtn.textContent = '';
+        extraBtn.removeEventListener('click', onExtra);
+      }
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
       document.removeEventListener('keydown', onKey);
+      if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
+        prevFocus.focus();
+      }
     }
 
     function onOk() { cleanup(); resolve(true); }
     function onCancel() { cleanup(); resolve(false); }
+    function onExtra() { cleanup(); resolve('extra'); }
     function onKey(e) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -137,6 +210,7 @@ function showConfirmModal(title, danger = false) {
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
+    if (hasExtra) extraBtn.addEventListener('click', onExtra);
     document.addEventListener('keydown', onKey);
   });
 }
@@ -205,13 +279,59 @@ document.getElementById('steam-path-clear-btn').addEventListener('click', () => 
   steamPathInput.value = '';
 });
 
+const gamePathWarning = document.getElementById('game-path-warning');
+
+async function validateSetupGamePath() {
+  if (!gamePathWarning) return;
+  const val = (gamePathInput?.value || '').trim();
+  if (!val || !window.api?.validateGamePath) {
+    gamePathWarning.classList.add('hidden');
+    gamePathWarning.innerHTML = '';
+    return;
+  }
+  try {
+    const res = await window.api.validateGamePath(val);
+    if (gamePathInput.value.trim() !== val) return;
+    if (res && res.valid) {
+      gamePathWarning.classList.add('hidden');
+      gamePathWarning.innerHTML = '';
+      return;
+    }
+    gamePathWarning.innerHTML = '';
+    const msg = document.createElement('span');
+    msg.textContent = res?.isModsSubfolder ? t('setup.modsSubfolderWarn') : t('setup.invalidGamePath');
+    gamePathWarning.appendChild(msg);
+    if (res?.isModsSubfolder && res?.suggestedParent) {
+      const fixBtn = document.createElement('button');
+      fixBtn.type = 'button';
+      fixBtn.className = 'btn btn-small';
+      fixBtn.textContent = t('setup.useParentFolder');
+      fixBtn.addEventListener('click', () => {
+        gamePathInput.value = res.suggestedParent;
+        updateContinueBtn();
+      });
+      gamePathWarning.appendChild(fixBtn);
+    }
+    gamePathWarning.classList.remove('hidden');
+  } catch {
+    gamePathWarning.classList.add('hidden');
+  }
+}
+
 function updateContinueBtn() {
   continueBtn.disabled = !gamePathInput.value;
+  validateSetupGamePath();
 }
 
 continueBtn.addEventListener('click', async () => {
   config.gamePath = gamePathInput.value;
   config.steamModsPath = steamPathInput.value || '';
+  if (!config.pinDefaultApplied) {
+    uncategorizedPinned = true;
+    config.pinDefaultApplied = true;
+    pinUncatBtn.classList.add('btn-pinned-active');
+    pinUncatBtn.textContent = t('toolbar.unpinUncat');
+  }
   await persistConfig();
   await initProfiles();
   showMainScreen();
@@ -219,34 +339,11 @@ continueBtn.addEventListener('click', async () => {
 
 // ===== Main Screen =====
 
-// --- First-run hint ------------------------------------------------------
-// The main screen opens onto 20+ toolbar buttons and a grid of empty columns.
-// Without one sentence saying "drag mods into the columns, then Save", the first
-// thing a new user does is guess. Shown once, remembered in config.
-
-const firstRunHint = document.getElementById('first-run-hint');
-const firstRunHintClose = document.getElementById('first-run-hint-close');
-
-function maybeShowFirstRunHint() {
-  if (!firstRunHint) return;
-  if (config && config.hintDismissed) return;
-  firstRunHint.classList.remove('hidden');
-}
-
-if (firstRunHintClose) {
-  firstRunHintClose.addEventListener('click', () => {
-    firstRunHint.classList.add('hidden');
-    config.hintDismissed = true;
-    persistConfig();
-  });
-}
-
 async function showMainScreen() {
   setupScreen.classList.add('hidden');
   mainScreen.classList.remove('hidden');
   await loadMods();
   await finishPendingDuplicateSwitch();
-  maybeShowFirstRunHint();
 }
 
 // A duplicate switch that needed elevation is completed on the next start,
@@ -292,9 +389,36 @@ async function loadMods() {
   columnsContainer.classList.add('is-loading');
   try {
     mods = await window.api.discoverMods(config);
+    lastSavedLoadOrder = mods
+      .filter((m) => !m.shadowed && m.order >= 0)
+      .sort((a, b) => a.order - b.order)
+      .map((m) => m.filename);
     applyCategoriesToMods();
     sanitizeModOrders();
     applyActiveProfileAfterLoad();
+
+    // Soft-ignore non-game Workshop tool placeholders (e.g. manager's own .mod stub)
+    // once on first sight without silently rewriting mods.cfg. If the user later
+    // restores one via Filter -> Ignored, autoIgnoredTools prevents re-ignoring it.
+    let autoIgnoredAdded = false;
+    let autoIgnoredActiveCount = 0;
+    for (const mod of mods) {
+      if (!mod.isToolPlaceholder) continue;
+      const lower = mod.filename.toLowerCase();
+      if (autoIgnoredTools.has(lower)) continue;
+      autoIgnoredTools.add(lower);
+      autoIgnoredAdded = true;
+      if (!ignoredMods.has(mod.filename)) {
+        if (mod.active && !mod.shadowed) autoIgnoredActiveCount += 1;
+        ignoredMods.add(mod.filename);
+      }
+    }
+    for (const mod of mods) {
+      if (ignoredMods.has(mod.filename)) mod.active = false;
+    }
+    if (autoIgnoredAdded) {
+      persistConfig().catch(() => {});
+    }
 
     // The mod set may have changed on disk — drop cached conflict results so the
     // next scan reflects reality (asset files can change without the .mod changing).
@@ -343,10 +467,12 @@ async function loadMods() {
       : null;
     selectedMods = new Set(previousMulti.filter((fn) => mods.some((m) => m.filename === fn)));
     renderColumns();
-    const activeCount = activePrimaryMods().length;
-    modCount.textContent = t('modCount', { total: uniqueModCount(), active: activeCount });
+    updateSaveStateUI();
 
     updateDepStatus();
+    if (autoIgnoredActiveCount > 0) {
+      setStatus(t('status.autoIgnoredToolActive', { count: autoIgnoredActiveCount }), 'info');
+    }
   } catch (err) {
     setStatus(t('status.loadError', { error: err.message }), 'error');
   } finally {
@@ -410,10 +536,15 @@ function syncDuplicateCategories() {
   }
 }
 
+function isModIgnored(modOrFilename) {
+  const fn = typeof modOrFilename === 'string' ? modOrFilename : modOrFilename?.filename;
+  return Boolean(fn && ignoredMods.has(fn));
+}
+
 // Only the non-shadowed copy of a duplicated filename is actually loaded;
 // shadowed copies are listed for transparency but never count as enabled.
 function isActiveSlot(mod) {
-  return !!mod.active && !mod.shadowed;
+  return !!mod.active && !mod.shadowed && !ignoredMods.has(mod.filename);
 }
 
 function activePrimaryMods() {
@@ -422,50 +553,279 @@ function activePrimaryMods() {
 
 // Duplicate copies are separate cards but one mod slot.
 function uniqueModCount() {
-  return new Set(mods.map((m) => m.filename)).size;
+  return new Set(mods.filter((m) => !ignoredMods.has(m.filename)).map((m) => m.filename)).size;
 }
 
 // Enabled state belongs to the filename (mods.cfg), so every copy of a
 // duplicated mod flips together.
 function setModActive(filename, active) {
+  const targetActive = Boolean(active) && !ignoredMods.has(filename);
   for (const mod of mods) {
-    if (mod.filename === filename) mod.active = active;
+    if (mod.filename === filename) mod.active = targetActive;
   }
 }
 
-refreshBtn.addEventListener('click', loadMods);
+refreshBtn.addEventListener('click', () => withBusyButton(refreshBtn, loadMods));
 
-// Global search — filters mod cards across all categories (skips pinned panel)
+// Global search & multi-facet filter across categories (with pinned fallback)
 const globalSearchInput = document.getElementById('global-search-input');
+const globalSearchClearBtn = document.getElementById('global-search-clear');
 const searchHiddenHintBtn = document.getElementById('search-hidden-hint');
+const boardFilterWrap = document.getElementById('board-filter-wrap');
+const boardFilterBtn = document.getElementById('board-filter-btn');
+const boardFilterLabel = document.getElementById('board-filter-label');
+const boardFilterPopover = document.getElementById('board-filter-popover');
+const collapseAllBtn = document.getElementById('collapse-all-btn');
+
+const SEARCH_SCOPE_OPTIONS = [
+  { id: 'all', key: 'filter.scopeAll', placeholderKey: 'search.placeholder' },
+  { id: 'name', key: 'filter.scopeName', placeholderKey: 'search.placeholderName' },
+  { id: 'author', key: 'filter.scopeAuthor', placeholderKey: 'search.placeholderAuthor' },
+  { id: 'note', key: 'filter.scopeNote', placeholderKey: 'search.placeholderNote' },
+  { id: 'filename', key: 'filter.scopeFilename', placeholderKey: 'search.placeholderFilename' },
+];
+
+const BOARD_FACET_OPTIONS = [
+  { id: 'all', key: 'filter.all' },
+  { id: 'has-note', key: 'filter.hasNote' },
+  { id: 'inactive', key: 'filter.inactive' },
+  { id: 'steam', key: 'filter.steam' },
+  { id: 'local', key: 'filter.local' },
+  { id: 'dep-issues', key: 'filter.depIssues' },
+  { id: 'conflicts', key: 'filter.conflicts' },
+  { id: 'updated', key: 'filter.updated' },
+  { id: 'ignored', key: 'filter.ignored' },
+];
+
+function getBoardFilterContext() {
+  const report = dependencyReport();
+  const depIssueFilenames = new Set(
+    (report.problems || [])
+      .flatMap((row) => [row.mod?.filename, row.depMod?.filename])
+      .filter(Boolean),
+  );
+  const conflictFilenames = new Set(Object.keys(conflictData?.modConflicts || {}));
+  const updatedWorkshopIds = new Set(
+    (pendingWorkshopUpdates || []).map((u) => u.id).filter(Boolean),
+  );
+  return { depIssueFilenames, conflictFilenames, updatedWorkshopIds, getWorkshopId, modNotes, ignoredMods };
+}
+
+function updateCollapseAllBtn() {
+  if (!collapseAllBtn) return;
+  const anyExpanded = categories.some((c) => !minimizedCategories.has(c.id))
+    || (!uncategorizedPinned && !minimizedCategories.has(UNCATEGORIZED));
+  collapseAllBtn.textContent = anyExpanded ? '\u25BE' : '\u25B8';
+  const label = anyExpanded ? t('toolbar.collapseAll') : t('toolbar.expandAll');
+  collapseAllBtn.title = label;
+  collapseAllBtn.setAttribute('aria-label', label);
+}
+
+collapseAllBtn?.addEventListener('click', () => {
+  const anyExpanded = categories.some((c) => !minimizedCategories.has(c.id))
+    || (!uncategorizedPinned && !minimizedCategories.has(UNCATEGORIZED));
+  if (anyExpanded) {
+    for (const c of categories) minimizedCategories.add(c.id);
+    if (!uncategorizedPinned) minimizedCategories.add(UNCATEGORIZED);
+  } else {
+    minimizedCategories.clear();
+  }
+  updateCollapseAllBtn();
+  persistConfig();
+  renderColumns();
+});
+
+function closeBoardFilterPopover() {
+  boardFilterPopover?.classList.add('hidden');
+  boardFilterBtn?.setAttribute('aria-expanded', 'false');
+}
+
+function updateBoardFilterUI() {
+  const scopeMeta = SEARCH_SCOPE_OPTIONS.find((s) => s.id === searchScope) || SEARCH_SCOPE_OPTIONS[0];
+  const facetMeta = BOARD_FACET_OPTIONS.find((f) => f.id === boardFilter) || BOARD_FACET_OPTIONS[0];
+
+  if (globalSearchInput) {
+    globalSearchInput.placeholder = t(scopeMeta.placeholderKey);
+  }
+
+  const activeParts = [];
+  if (searchScope !== 'all') activeParts.push(t(scopeMeta.key));
+  if (boardFilter !== 'all') activeParts.push(t(facetMeta.key));
+
+  const isFiltered = activeParts.length > 0;
+  boardFilterBtn?.classList.toggle('filter-active', isFiltered);
+  if (boardFilterLabel) {
+    boardFilterLabel.textContent = isFiltered
+      ? `${t('filter.button')} · ${activeParts.join(' / ')}`
+      : t('filter.button');
+  }
+}
+
+function renderBoardFilterPopover() {
+  if (!boardFilterPopover) return;
+  boardFilterPopover.innerHTML = '';
+
+  const scopeTitle = document.createElement('div');
+  scopeTitle.className = 'filter-section-title';
+  scopeTitle.textContent = t('filter.scopeTitle');
+  boardFilterPopover.appendChild(scopeTitle);
+
+  const chipsWrap = document.createElement('div');
+  chipsWrap.className = 'filter-scope-chips';
+  for (const opt of SEARCH_SCOPE_OPTIONS) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'filter-chip' + (searchScope === opt.id ? ' active' : '');
+    chip.dataset.scope = opt.id;
+    chip.textContent = t(opt.key);
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      searchScope = opt.id;
+      updateBoardFilterUI();
+      renderBoardFilterPopover();
+      applyGlobalSearchFilter();
+    });
+    chipsWrap.appendChild(chip);
+  }
+  boardFilterPopover.appendChild(chipsWrap);
+
+  const div1 = document.createElement('div');
+  div1.className = 'filter-divider';
+  boardFilterPopover.appendChild(div1);
+
+  const statusTitle = document.createElement('div');
+  statusTitle.className = 'filter-section-title';
+  statusTitle.textContent = t('filter.statusTitle');
+  boardFilterPopover.appendChild(statusTitle);
+
+  const ctx = getBoardFilterContext();
+  const primaryMods = window.BeepSelection.dedupePrimaryMods(mods);
+  const facetList = document.createElement('div');
+  facetList.className = 'filter-facet-list';
+
+  const ignoredCount = primaryMods.filter((m) => ignoredMods.has(m.filename)).length;
+  const managedPrimaryCount = primaryMods.length - ignoredCount;
+
+  for (const opt of BOARD_FACET_OPTIONS) {
+    if (opt.id === 'ignored' && ignoredCount === 0 && boardFilter !== 'ignored') continue;
+
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'filter-facet-item' + (boardFilter === opt.id ? ' active' : '');
+    item.dataset.facet = opt.id;
+
+    const lbl = document.createElement('span');
+    lbl.textContent = t(opt.key);
+
+    const cnt = document.createElement('span');
+    cnt.className = 'filter-facet-count';
+    const matches = opt.id === 'all'
+      ? managedPrimaryCount
+      : primaryMods.filter((m) => window.BeepSelection.modMatchesFacet(m, opt.id, ctx)).length;
+    cnt.textContent = String(matches);
+
+    item.append(lbl, cnt);
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      boardFilter = opt.id;
+      if ((opt.id === 'inactive' || opt.id === 'ignored') && activeOnlyFilter) {
+        activeOnlyFilter = false;
+        updateActiveOnlyBtn();
+      }
+      updateBoardFilterUI();
+      renderBoardFilterPopover();
+      renderColumns();
+    });
+    facetList.appendChild(item);
+  }
+  boardFilterPopover.appendChild(facetList);
+
+  if (searchScope !== 'all' || boardFilter !== 'all' || activeOnlyFilter) {
+    const footer = document.createElement('div');
+    footer.className = 'filter-popover-footer';
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'filter-reset-btn';
+    resetBtn.textContent = t('filter.reset');
+    resetBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      searchScope = 'all';
+      boardFilter = 'all';
+      if (activeOnlyFilter) {
+        activeOnlyFilter = false;
+        updateActiveOnlyBtn();
+      }
+      updateBoardFilterUI();
+      renderBoardFilterPopover();
+      renderColumns();
+    });
+    footer.appendChild(resetBtn);
+    boardFilterPopover.appendChild(footer);
+  }
+}
+
+boardFilterBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeUncatPopover();
+  closeDropdowns();
+  if (!boardFilterPopover) return;
+  const opening = boardFilterPopover.classList.contains('hidden');
+  if (opening) {
+    renderBoardFilterPopover();
+    boardFilterPopover.classList.remove('hidden');
+    boardFilterBtn.setAttribute('aria-expanded', 'true');
+  } else {
+    closeBoardFilterPopover();
+  }
+});
+
+document.addEventListener('click', (e) => {
+  if (!boardFilterPopover || boardFilterPopover.classList.contains('hidden')) return;
+  if (boardFilterWrap && !boardFilterWrap.contains(e.target)) {
+    closeBoardFilterPopover();
+  }
+});
 
 function applyGlobalSearchFilter() {
-  const query = (globalSearchInput?.value || '').toLowerCase();
+  const rawQuery = globalSearchInput?.value || '';
+  const query = rawQuery.trim().toLowerCase();
+  if (globalSearchClearBtn) {
+    globalSearchClearBtn.classList.toggle('hidden', rawQuery.length === 0);
+  }
+
+  const modByFilename = new Map();
+  for (const m of mods) {
+    if (!modByFilename.has(m.filename) || !m.shadowed) modByFilename.set(m.filename, m);
+  }
+
   const pinnedEl = document.getElementById('pinned-uncat-panel');
-  // Filter mod cards
+  const pinnedQuery = (pinnedEl?.querySelector('.pinned-search-input')?.value || '').trim();
+
+  // Filter mod cards across board (and pinned panel if its local search box is empty)
   document.querySelectorAll('.mod-card').forEach((card) => {
-    if (pinnedEl && pinnedEl.contains(card)) return;
-    const name = card.querySelector('.card-name');
-    const text = name ? name.textContent.toLowerCase() : '';
-    card.style.display = text.includes(query) ? '' : 'none';
+    const inPinned = pinnedEl && pinnedEl.contains(card);
+    if (inPinned && pinnedQuery) return;
+    const mod = modByFilename.get(card.dataset.filename);
+    const matched = mod
+      ? window.BeepSelection.modMatchesQuery(mod, query, modNotes, searchScope)
+      : (card.querySelector('.card-name')?.textContent || '').toLowerCase().includes(query);
+    card.style.display = matched ? '' : 'none';
   });
-  // Hide categories with no visible mods
+
+  // Hide categories with no visible mods while a search query is active
   document.querySelectorAll('#category-columns .category-column').forEach((col) => {
     const visibleCards = col.querySelectorAll('.mod-card:not([style*="display: none"])');
     col.style.display = (query && visibleCards.length === 0) ? 'none' : '';
   });
+
   // Surface hidden inactive matches when Active Only filter is enabled
   if (searchHiddenHintBtn) {
     if (activeOnlyFilter && query) {
       const hiddenMatches = mods.filter(
-        (m) => !m.shadowed && !m.active
-          && ((m.displayName || '').toLowerCase().includes(query) || (m.filename || '').toLowerCase().includes(query)),
+        (m) => !m.shadowed && !m.active && window.BeepSelection.modMatchesQuery(m, query, modNotes, searchScope),
       ).length;
       if (hiddenMatches > 0) {
-        const isZh = typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh');
-        searchHiddenHintBtn.textContent = isZh
-          ? `另有 ${hiddenMatches} 个未启用匹配 · 显示全部`
-          : `+${hiddenMatches} inactive match · Show all`;
+        searchHiddenHintBtn.textContent = t('search.hiddenInactive', { count: hiddenMatches });
         searchHiddenHintBtn.classList.remove('hidden');
       } else {
         searchHiddenHintBtn.classList.add('hidden');
@@ -477,6 +837,33 @@ function applyGlobalSearchFilter() {
 }
 
 globalSearchInput.addEventListener('input', applyGlobalSearchFilter);
+globalSearchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (globalSearchInput.value) {
+      globalSearchInput.value = '';
+      applyGlobalSearchFilter();
+    } else {
+      globalSearchInput.blur();
+    }
+  }
+});
+globalSearchClearBtn?.addEventListener('click', () => {
+  globalSearchInput.value = '';
+  applyGlobalSearchFilter();
+  globalSearchInput.focus();
+});
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    if (mainScreen?.classList.contains('hidden')) return;
+    if (document.querySelector('.modal-overlay:not(.hidden)')) return;
+    e.preventDefault();
+    globalSearchInput?.focus();
+    globalSearchInput?.select();
+  }
+});
+
 searchHiddenHintBtn?.addEventListener('click', () => {
   activeOnlyFilter = false;
   updateActiveOnlyBtn();
@@ -501,6 +888,7 @@ layoutToggleBtn.addEventListener('click', () => {
   verticalLayout = !verticalLayout;
   columnsContainer.classList.toggle('vertical', verticalLayout);
   layoutToggleBtn.title = verticalLayout ? t('layout.switchHorizontal') : t('layout.switchVertical');
+  persistConfig();
   renderColumns();
 });
 
@@ -516,8 +904,12 @@ const tutorialModal = document.getElementById('tutorial-modal');
 const tutorialOkBtn = document.getElementById('tutorial-ok-btn');
 const tutorialDismissCb = document.getElementById('tutorial-dismiss-cb');
 
+function closeTutorialModal() {
+  tutorialModal?.classList.add('hidden');
+}
+
 tutorialOkBtn.addEventListener('click', () => {
-  tutorialModal.classList.add('hidden');
+  closeTutorialModal();
   if (tutorialDismissCb.checked) {
     tutorialDismissed = true;
     persistConfig();
@@ -526,7 +918,7 @@ tutorialOkBtn.addEventListener('click', () => {
 
 const tutorialShowBtn = document.getElementById('tutorial-show-btn');
 tutorialShowBtn.addEventListener('click', () => {
-  tutorialModal.classList.add('hidden');
+  closeTutorialModal();
   if (tutorialDismissCb.checked) {
     tutorialDismissed = true;
     persistConfig();
@@ -535,7 +927,7 @@ tutorialShowBtn.addEventListener('click', () => {
 });
 
 document.getElementById('tutorial-folder-setup-btn').addEventListener('click', () => {
-  tutorialModal.classList.add('hidden');
+  closeTutorialModal();
   settingsBtn.click();
 });
 
@@ -546,6 +938,9 @@ document.getElementById('tutorial-folder-setup-btn').addEventListener('click', (
 
 function closeDropdowns() {
   document.querySelectorAll('.dropdown').forEach((m) => m.classList.add('hidden'));
+  document.querySelectorAll('.dropdown-trigger[aria-expanded]').forEach((btn) => {
+    btn.setAttribute('aria-expanded', 'false');
+  });
 }
 
 function positionDropdown(menu, trigger) {
@@ -556,6 +951,7 @@ function positionDropdown(menu, trigger) {
   const left = tRect.left - tbRect.left;
   const maxLeft = tbRect.width - menu.offsetWidth - 10;
   menu.style.left = `${Math.max(8, Math.min(left, maxLeft))}px`;
+  menu.style.top = `${Math.round(tRect.bottom - tbRect.top + 4)}px`;
 }
 
 function setupDropdown(triggerId, menuId) {
@@ -569,6 +965,7 @@ function setupDropdown(triggerId, menuId) {
     closeDropdowns();
     if (!willOpen) return;
     menu.classList.remove('hidden');
+    trigger.setAttribute('aria-expanded', 'true');
     positionDropdown(menu, trigger);
   });
 
@@ -615,35 +1012,101 @@ function updateActiveOnlyBtn() {
 }
 activeOnlyBtn?.addEventListener('click', () => {
   activeOnlyFilter = !activeOnlyFilter;
+  if (activeOnlyFilter && (boardFilter === 'inactive' || boardFilter === 'ignored')) {
+    boardFilter = 'all';
+    updateBoardFilterUI();
+  }
   updateActiveOnlyBtn();
   renderColumns();
   applyGlobalSearchFilter();
 });
 
+const uncatWarnWrap = document.getElementById('uncat-warning-wrap');
+const uncatWarnPill = document.getElementById('uncat-warning-pill');
+const uncatWarnPopover = document.getElementById('uncat-warning-popover');
+
+function closeUncatPopover() {
+  uncatWarnPopover?.classList.add('hidden');
+}
+
+uncatWarnPill?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  uncatWarnPopover?.classList.toggle('hidden');
+});
+
+document.addEventListener('click', (e) => {
+  if (!uncatWarnPopover || uncatWarnPopover.classList.contains('hidden')) return;
+  if (uncatWarnWrap && !uncatWarnWrap.contains(e.target)) {
+    closeUncatPopover();
+  }
+});
+
 function updateUncatWarningBar() {
-  const bar = document.getElementById('uncat-warning-bar');
-  if (!bar) return;
+  if (!uncatWarnWrap || !uncatWarnPill || !uncatWarnPopover) return;
   const uncatActive = mods.filter((m) => isActiveSlot(m) && m.category === UNCATEGORIZED).length;
-  if (categories.length === 0 || uncatActive === 0) {
-    bar.classList.add('hidden');
-    bar.innerHTML = '';
+  if (categories.length === 0 || uncatActive === 0 || hideUncatWarning || uncatWarningDismissedSession) {
+    uncatWarnWrap.classList.add('hidden');
+    uncatWarnPopover.classList.add('hidden');
+    uncatWarnPopover.innerHTML = '';
     return;
   }
-  const isZh = typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh');
-  bar.innerHTML = '';
-  const msg = document.createElement('span');
-  msg.textContent = isZh
-    ? `提示：「未分类」中有 ${uncatActive} 个已启用模组，将在「汉化」与「补丁」之后加载，可能覆盖汉化或引发冲突。`
-    : `Notice: ${uncatActive} active mod(s) in Uncategorized will load after Translations and Patches, which may override translations or patches.`;
+
+  uncatWarnPill.textContent = `\u26A0 ${t('uncatWarn.pill', { count: uncatActive })}`;
+  uncatWarnPopover.innerHTML = '';
+
+  const msg = document.createElement('div');
+  msg.textContent = t('uncatWarn.message', { count: uncatActive });
+
   const actions = document.createElement('div');
-  actions.className = 'uncat-warning-actions';
+  actions.className = 'uncat-popover-actions';
+
+  const quickBtn = document.createElement('button');
+  quickBtn.type = 'button';
+  quickBtn.className = 'btn btn-small btn-primary';
+  quickBtn.textContent = t('uncatWarn.quickSort');
+  quickBtn.addEventListener('click', () => {
+    closeUncatPopover();
+    openQuickSortModal();
+  });
+
   const aiBtn = document.createElement('button');
-  aiBtn.className = 'btn btn-small btn-primary';
-  aiBtn.textContent = isZh ? '去 AI 排序' : 'AI Sort';
-  aiBtn.addEventListener('click', () => aiExportBtn?.click());
-  actions.appendChild(aiBtn);
-  bar.append(msg, actions);
-  bar.classList.remove('hidden');
+  aiBtn.type = 'button';
+  aiBtn.className = 'btn btn-small';
+  aiBtn.textContent = t('uncatWarn.aiSort');
+  aiBtn.addEventListener('click', () => {
+    closeUncatPopover();
+    aiExportBtn?.click();
+  });
+
+  actions.append(quickBtn, aiBtn);
+
+  const dismissRow = document.createElement('div');
+  dismissRow.className = 'uncat-popover-dismiss';
+
+  const dismissSession = document.createElement('button');
+  dismissSession.type = 'button';
+  dismissSession.className = 'uncat-popover-link';
+  dismissSession.textContent = t('uncatWarn.dismissNow');
+  dismissSession.addEventListener('click', () => {
+    uncatWarningDismissedSession = true;
+    closeUncatPopover();
+    updateUncatWarningBar();
+  });
+
+  const dontShow = document.createElement('button');
+  dontShow.type = 'button';
+  dontShow.className = 'uncat-popover-link';
+  dontShow.textContent = t('uncatWarn.dontShowAgain');
+  dontShow.addEventListener('click', () => {
+    hideUncatWarning = true;
+    closeUncatPopover();
+    persistConfig();
+    updateUncatWarningBar();
+  });
+
+  dismissRow.append(dismissSession, dontShow);
+  uncatWarnPopover.append(msg, actions, dismissRow);
+  uncatWarnWrap.classList.remove('hidden');
 }
 
 // ===== Panel Resize =====
@@ -676,6 +1139,11 @@ document.addEventListener('mouseup', () => {
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
     document.querySelectorAll('webview').forEach((wv) => wv.style.pointerEvents = '');
+    const parsedW = parseInt(detailPanel.style.width, 10);
+    if (Number.isFinite(parsedW) && parsedW >= 100) {
+      detailPanelWidth = parsedW;
+      persistConfig();
+    }
   }
 });
 
@@ -710,6 +1178,11 @@ document.addEventListener('mouseup', () => {
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
     document.querySelectorAll('webview').forEach((wv) => wv.style.pointerEvents = '');
+    const parsedW = parseInt(pinnedPanel.style.width, 10);
+    if (Number.isFinite(parsedW) && parsedW >= 150) {
+      pinnedPanelWidth = parsedW;
+      persistConfig();
+    }
   }
 });
 
@@ -775,13 +1248,47 @@ document.addEventListener('dragend', () => {
   dragMouseY = -1;
 });
 
-saveBtn.addEventListener('click', async () => {
+function isLoadOrderDirty() {
+  if (lastSavedLoadOrder === null || !Array.isArray(mods) || mods.length === 0) return false;
+  return !window.BeepSelection.arraysEqual(computeLoadOrder(), lastSavedLoadOrder);
+}
+
+function updateSaveStateUI() {
+  if (modCount) {
+    const activeCount = activePrimaryMods().length;
+    modCount.textContent = t('modCount', { total: uniqueModCount(), active: activeCount });
+  }
+  const dirty = isLoadOrderDirty();
+  if (saveBtn) {
+    saveBtn.classList.toggle('is-dirty', dirty);
+    saveBtn.classList.toggle('btn-primary', dirty);
+    saveBtn.title = dirty ? t('toolbar.unsavedTooltip') : t('toolbar.save');
+  }
+  const playLabel = document.querySelector('#play-btn [data-i18n]');
+  if (playLabel) {
+    playLabel.textContent = dirty ? t('toolbar.saveAndPlay') : t('toolbar.play');
+  }
+  if (window.api?.setUnsavedChanges) {
+    window.api.setUnsavedChanges(dirty).catch(() => {});
+  }
+}
+
+async function saveCurrentLoadOrder() {
   const ordered = computeLoadOrder();
-  setStatus(t('status.saving'));
   const result = await window.api.saveLoadOrder({
     gamePath: config.gamePath,
     activeModFilenames: ordered,
   });
+  if (result.success) {
+    lastSavedLoadOrder = [...ordered];
+    updateSaveStateUI();
+  }
+  return result;
+}
+
+saveBtn.addEventListener('click', () => withBusyButton(saveBtn, async () => {
+  setStatus(t('status.saving'));
+  const result = await saveCurrentLoadOrder();
   if (result.success) {
     if (result.backupError) {
       setStatus(t('status.backupFailed', { error: result.backupError }), 'error');
@@ -791,18 +1298,14 @@ saveBtn.addEventListener('click', async () => {
   } else {
     setStatus(t('status.saveError', { error: result.error }), 'error');
   }
-});
+}));
 
 // Play button — save load order then launch game
 const playBtn = document.getElementById('play-btn');
-playBtn.addEventListener('click', async () => {
+playBtn.addEventListener('click', () => withBusyButton(playBtn, async () => {
   // Save first
-  const ordered = computeLoadOrder();
   setStatus(t('status.launching'));
-  const saveResult = await window.api.saveLoadOrder({
-    gamePath: config.gamePath,
-    activeModFilenames: ordered,
-  });
+  const saveResult = await saveCurrentLoadOrder();
   if (!saveResult.success) {
     setStatus(t('status.saveError', { error: saveResult.error }), 'error');
     return;
@@ -817,10 +1320,25 @@ playBtn.addEventListener('click', async () => {
   } else {
     setStatus(t('status.launchError', { error: launchResult.error }), 'error');
   }
-});
+}));
 
-// FCS button — launch Forgotten Construction Set
-document.getElementById('fcs-btn').addEventListener('click', async () => {
+// FCS button — launch Forgotten Construction Set (warn if mods.cfg has unsaved edits)
+const fcsBtn = document.getElementById('fcs-btn');
+fcsBtn.addEventListener('click', () => withBusyButton(fcsBtn, async () => {
+  if (isLoadOrderDirty()) {
+    const choice = await showConfirmModal(t('fcsGuard.title'), false, {
+      confirmLabel: t('fcsGuard.saveAndLaunch'),
+      extraLabel: t('fcsGuard.launchWithoutSaving'),
+    });
+    if (choice === false) return;
+    if (choice === true) {
+      const saveResult = await saveCurrentLoadOrder();
+      if (!saveResult.success) {
+        setStatus(t('status.saveError', { error: saveResult.error }), 'error');
+        return;
+      }
+    }
+  }
   setStatus(t('status.launchingFcs'));
   const result = await window.api.launchFcs(config.gamePath);
   if (result.success) {
@@ -828,10 +1346,49 @@ document.getElementById('fcs-btn').addEventListener('click', async () => {
   } else {
     setStatus(t('status.fcsError', { error: result.error }), 'error');
   }
+}));
+
+// Unsaved mods.cfg close guard (native Tauri window close + standard beforeunload fallback)
+window.addEventListener('beforeunload', (e) => {
+  if (isLoadOrderDirty()) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
 });
 
+if (window.api?.onCloseRequested) {
+  window.api.onCloseRequested(async () => {
+    if (closePromptOpen) return;
+    if (!isLoadOrderDirty()) {
+      window.api.confirmClose?.();
+      return;
+    }
+    closePromptOpen = true;
+    try {
+      const choice = await showConfirmModal(t('closeGuard.title'), false, {
+        confirmLabel: t('closeGuard.saveAndExit'),
+        extraLabel: t('closeGuard.discardAndExit'),
+        extraDanger: true,
+      });
+      if (choice === true) {
+        const res = await saveCurrentLoadOrder();
+        if (!res.success) {
+          setStatus(t('status.saveError', { error: res.error }), 'error');
+          return;
+        }
+        window.api.confirmClose?.();
+      } else if (choice === 'extra') {
+        window.api.confirmClose?.();
+      }
+    } finally {
+      closePromptOpen = false;
+    }
+  });
+}
+
 // Mods Folder button — open game Mods directory
-document.getElementById('mods-folder-btn').addEventListener('click', async () => {
+const modsFolderBtn = document.getElementById('mods-folder-btn');
+modsFolderBtn.addEventListener('click', () => withBusyButton(modsFolderBtn, async () => {
   setStatus(t('status.openingModsFolder'));
   const result = await window.api.openModsFolder(config.gamePath);
   if (result.success) {
@@ -839,12 +1396,12 @@ document.getElementById('mods-folder-btn').addEventListener('click', async () =>
   } else {
     setStatus(t('status.modsFolderError', { error: result.error }), 'error');
   }
-});
+}));
 
-function applyCreateLinksResult(result) {
+async function applyCreateLinksResult(result) {
   if (result.needsAdmin) {
     setStatus(t('status.linksNeedAdmin'), 'error');
-    const restart = confirm(t('confirm.adminRelaunch'));
+    const restart = await showConfirmModal(t('confirm.adminRelaunch'), false);
     if (restart) window.api.relaunchAsAdmin();
     return;
   }
@@ -889,34 +1446,45 @@ async function removeConflictingReKenshiJunctions(targetMods) {
   }
 }
 
+const linkAllBtn = document.getElementById('link-all-btn');
+const unlinkAllBtn = document.getElementById('unlink-all-btn');
+
 // Link All — create symlinks for all Steam mods
 async function linkAllSteamMods() {
-  const steamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
-  if (steamMods.length === 0) {
-    setStatus(t('status.allLinked'), 'success');
-    return;
-  }
+  return withBusyButton(linkAllBtn, async () => {
+    const steamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
+    if (steamMods.length === 0) {
+      setStatus(t('status.allLinked'), 'success');
+      return;
+    }
 
-  setStatus(t('status.creatingLinks', { count: steamMods.length }));
-  try {
-    const result = await window.api.createModLinks({
-      gamePath: config.gamePath,
-      mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
-    });
-    applyCreateLinksResult(result);
-  } catch (err) {
-    setStatus(t('status.linkError', { error: err.message }), 'error');
-  }
+    setStatus(t('status.creatingLinks', { count: steamMods.length }));
+    try {
+      const result = await window.api.createModLinks({
+        gamePath: config.gamePath,
+        mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
+      });
+      await applyCreateLinksResult(result);
+    } catch (err) {
+      setStatus(t('status.linkError', { error: err.message }), 'error');
+    }
+  });
 }
-document.getElementById('link-all-btn').addEventListener('click', linkAllSteamMods);
+linkAllBtn.addEventListener('click', linkAllSteamMods);
 
 // Unlink All — remove all symlinks from game Mods folder
-document.getElementById('unlink-all-btn').addEventListener('click', async () => {
+unlinkAllBtn.addEventListener('click', () => withBusyButton(unlinkAllBtn, async () => {
   const linkedSteamMods = mods.filter(m => m.source === 'steam' && !m.shadowed && linkedMods.has(m.filename));
   if (linkedSteamMods.length === 0) {
     setStatus(t('status.noLinks'), 'success');
     return;
   }
+
+  const confirmed = await showConfirmModal(
+    t('confirm.unlinkAll', { count: linkedSteamMods.length }),
+    true,
+  );
+  if (!confirmed) return;
 
   setStatus(t('status.removingLinks', { count: linkedSteamMods.length }));
   try {
@@ -938,7 +1506,7 @@ document.getElementById('unlink-all-btn').addEventListener('click', async () => 
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
-});
+}));
 
 // ===== Conflict Detection =====
 
@@ -1036,6 +1604,7 @@ async function runConflictCheck() {
     const fullyOverridden = deadConflictMods().length;
     renderColumns(); // re-render conflict highlights
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
+    updateConflictsTabBadge();
     // renderColumns() updates the status bar, so set the summary afterwards.
     if (conflictData.totalConflicts > 0) {
       // Overlaps are informational: do not present them as errors.
@@ -1066,7 +1635,7 @@ generateConflictsBtn.addEventListener('click', runConflictCheck);
 const exportListBtn = document.getElementById('export-list-btn');
 const importListBtn = document.getElementById('import-list-btn');
 
-exportListBtn.addEventListener('click', async () => {
+exportListBtn.addEventListener('click', () => withBusyButton(exportListBtn, async () => {
   const filePath = await window.api.saveFileDialog('BEEP-mod-list.txt');
   if (!filePath) return;
 
@@ -1088,7 +1657,7 @@ exportListBtn.addEventListener('click', async () => {
 
   await window.api.writeFile(filePath, lines.join('\n'));
   setStatus(t('status.exported'), 'success');
-});
+}));
 
 const importDiffModal = document.getElementById('import-diff-modal');
 const importDiffBody = document.getElementById('import-diff-body');
@@ -1152,6 +1721,7 @@ function computeImportedListDiff(parsed) {
   const removedActive = [];
   const moved = [];
   const missingLocal = [];
+  const importedNames = new Set(parsed.flat.map((item) => item.filename));
 
   parsed.flat.forEach((item, newIdx) => {
     const local = localByName.get(item.filename);
@@ -1159,7 +1729,7 @@ function computeImportedListDiff(parsed) {
       missingLocal.push(item.filename);
       return;
     }
-    if (item.active === true && !local.active) {
+    if ((item.active === true || !parsed.isBeepFormat) && !local.active) {
       addedActive.push(item.filename);
     } else if (item.active === false && local.active) {
       removedActive.push(item.filename);
@@ -1177,20 +1747,48 @@ function computeImportedListDiff(parsed) {
     }
   });
 
+  if (parsed.isBeepFormat) {
+    for (const fn of window.BeepSelection.computeImportedDiffActiveRemovals(mods, importedNames, true)) {
+      if (!removedActive.includes(fn)) removedActive.push(fn);
+    }
+  }
+
   return { addedActive, removedActive, moved, missingLocal };
 }
 
-function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
+async function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
   if (asNewProfile) {
+    // Persist the current active profile before switching to a clean slate.
+    await persistConfig();
     const profileName = (defaultProfileName || 'Imported List').slice(0, 48).trim();
     const id = `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    config.profiles[id] = profileSnapshot(profileName, { id });
+
+    for (const mod of mods) {
+      mod.active = false;
+      mod.category = UNCATEGORIZED;
+    }
+    modCategories = {};
+    modOrders = {};
+    modNotes = {};
+    categories = parsed.isBeepFormat
+      ? []
+      : DEFAULT_CATEGORIES.map((def, i) => ({
+          id: generateId(),
+          name: def.name,
+          color: def.color,
+          order: i,
+        }));
+
+    config.profiles[id] = profileSnapshot(profileName, { id, activeMods: [] });
     config.activeProfileId = id;
-    loadProfileIntoWorking(config.profiles[id]);
     undoStack.length = 0;
+    redoStack.length = 0;
   } else {
     pushUndo();
   }
+
+  conflictData = null;
+  conflictsStale = false;
 
   if (parsed.isBeepFormat) {
     for (const [catName, catMods] of Object.entries(parsed.catMap)) {
@@ -1224,9 +1822,11 @@ function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
         modOrders[catId].push(mod.filename);
       }
     }
+    sanitizeModOrders();
     syncModCategories();
-    persistConfig();
+    await persistConfig();
     updateProfileLabel();
+    updateUndoRedoButtons();
     renderColumns();
     setStatus(
       asNewProfile
@@ -1242,6 +1842,7 @@ function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
         for (const m of mods) {
           if (m.filename === fn) m.category = UNCATEGORIZED;
         }
+        if (asNewProfile) setModActive(fn, true);
         delete modCategories[mod.filename];
         newOrder.push(fn);
       }
@@ -1252,9 +1853,11 @@ function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
       }
     }
     modOrders[UNCATEGORIZED] = newOrder;
+    sanitizeModOrders();
     syncModCategories();
-    persistConfig();
+    await persistConfig();
     updateProfileLabel();
+    updateUndoRedoButtons();
     renderColumns();
     setStatus(
       asNewProfile
@@ -1300,8 +1903,6 @@ function openImportDiffModal(parsed, fileName) {
   importDiffBody.appendChild(summary);
 
   const listWrap = document.createElement('div');
-  listWrap.style.maxHeight = '320px';
-  listWrap.style.overflowY = 'auto';
   listWrap.style.marginTop = '8px';
 
   const addGroup = (title, items, prefix, color) => {
@@ -1374,7 +1975,7 @@ importDiffModal?.addEventListener('click', (e) => {
   if (e.target === importDiffModal) closeImportDiffModal();
 });
 
-importListBtn.addEventListener('click', async () => {
+importListBtn.addEventListener('click', () => withBusyButton(importListBtn, async () => {
   const file = await window.api.openFileDialog([{ name: 'Text Files', extensions: ['txt'] }]);
   if (!file) return;
 
@@ -1385,7 +1986,7 @@ importListBtn.addEventListener('click', async () => {
   }
   const fileName = (file.path || file.name || 'Imported List').split(/[/\\]/).pop();
   openImportDiffModal(parsed, fileName);
-});
+}));
 
 // Build database from current categories (dev tool — Ctrl+Shift+B)
 document.addEventListener('keydown', async (e) => {
@@ -1483,7 +2084,13 @@ updateBtn.addEventListener('click', async () => {
 
 const updateModal = document.getElementById('update-modal');
 const updateDismissBtn = document.getElementById('update-dismiss-btn');
-updateDismissBtn.addEventListener('click', () => updateModal.classList.add('hidden'));
+function closeUpdateModal() {
+  updateModal?.classList.add('hidden');
+}
+updateDismissBtn.addEventListener('click', closeUpdateModal);
+updateModal?.addEventListener('click', (e) => {
+  if (e.target === updateModal) closeUpdateModal();
+});
 
 // Strip simple inline markdown so release notes render safely as plain text.
 function stripInlineMd(s) {
@@ -1553,6 +2160,7 @@ const appSettingsBtn = document.getElementById('app-settings-btn');
 const appSettingsModal = document.getElementById('app-settings-modal');
 const settingsCloseBtn = document.getElementById('settings-close-btn');
 const settingsResetBtn = document.getElementById('settings-reset-btn');
+const setLanguageSelect = document.getElementById('set-language');
 const setMapZoom = document.getElementById('set-map-zoom');
 const setMapZoomVal = document.getElementById('set-map-zoom-val');
 const setColScroll = document.getElementById('set-col-scroll');
@@ -1561,6 +2169,8 @@ const setUiScale = document.getElementById('set-ui-scale');
 const setColWidth = document.getElementById('set-col-width');
 const setProxyInput = document.getElementById('set-proxy');
 const setProxyTest = document.getElementById('set-proxy-test');
+const setProxyStatus = document.getElementById('set-proxy-status');
+const setShowUncatWarning = document.getElementById('set-show-uncat-warning');
 
 function applyUiScale() {
   if (window.api && typeof window.api.setZoomFactor === 'function') {
@@ -1572,7 +2182,23 @@ function applyColumnWidth() {
   document.documentElement.style.setProperty('--col-width', `${columnWidth}px`);
 }
 
+function closeSettingsModal() {
+  appSettingsModal?.classList.add('hidden');
+}
+
+function setProxyStatusUI(text, variant = '') {
+  if (!setProxyStatus) return;
+  if (!text) {
+    setProxyStatus.textContent = '';
+    setProxyStatus.className = 'setting-inline-status hidden';
+    return;
+  }
+  setProxyStatus.textContent = text;
+  setProxyStatus.className = `setting-inline-status${variant ? ` ${variant}` : ''}`;
+}
+
 function syncSettingsUI() {
+  if (setLanguageSelect) setLanguageSelect.value = currentLocale;
   setMapZoom.value = mapZoomSpeed;
   setColScroll.value = columnScrollSpeed;
   setMapZoomVal.textContent = Number(mapZoomSpeed).toFixed(2);
@@ -1580,16 +2206,19 @@ function syncSettingsUI() {
   setUiScale.value = String(uiScale);
   setColWidth.value = String(columnWidth);
   setProxyInput.value = config.proxyUrl || '';
+  if (setShowUncatWarning) setShowUncatWarning.checked = !hideUncatWarning;
+  setProxyStatusUI('');
 }
 
 appSettingsBtn.addEventListener('click', () => {
   syncSettingsUI();
   appSettingsModal.classList.remove('hidden');
 });
-settingsCloseBtn.addEventListener('click', () => appSettingsModal.classList.add('hidden'));
+settingsCloseBtn.addEventListener('click', closeSettingsModal);
 appSettingsModal.addEventListener('click', (e) => {
-  if (e.target === appSettingsModal) appSettingsModal.classList.add('hidden');
+  if (e.target === appSettingsModal) closeSettingsModal();
 });
+setLanguageSelect?.addEventListener('change', (e) => changeLanguage(e.target.value));
 
 // Live feedback on drag; persist only when the drag ends (avoids hammering the config file).
 setMapZoom.addEventListener('input', () => {
@@ -1634,34 +2263,57 @@ setProxyInput.addEventListener('change', () => {
 setProxyTest.addEventListener('click', async () => {
   const url = setProxyInput.value.trim();
   setProxyTest.disabled = true;
-  setStatus(t('settings.proxyTesting'));
+  const testingMsg = t('settings.proxyTesting');
+  setStatus(testingMsg);
+  setProxyStatusUI(testingMsg);
   try {
     const result = await window.api.testProxy(url);
     if (result.ok) {
-      setStatus(t('settings.proxyOk'), 'success');
+      const okMsg = t('settings.proxyOk');
+      setStatus(okMsg, 'success');
+      setProxyStatusUI(okMsg, 'ok');
     } else {
-      setStatus(t('settings.proxyFail', { error: result.error }), 'error');
+      const failMsg = t('settings.proxyFail', { error: result.error });
+      setStatus(failMsg, 'error');
+      setProxyStatusUI(failMsg, 'error');
     }
   } catch (err) {
-    setStatus(t('settings.proxyFail', { error: err.message }), 'error');
+    const failMsg = t('settings.proxyFail', { error: err.message });
+    setStatus(failMsg, 'error');
+    setProxyStatusUI(failMsg, 'error');
   } finally {
     setProxyTest.disabled = false;
   }
 });
 
-settingsResetBtn.addEventListener('click', () => {
+settingsResetBtn.addEventListener('click', async () => {
+  const confirmed = await showConfirmModal(t('confirm.resetSettings'), true);
+  if (!confirmed) return;
   mapZoomSpeed = DEFAULT_MAP_ZOOM_SPEED;
   columnScrollSpeed = DEFAULT_COLUMN_SCROLL_SPEED;
   uiScale = 1;
   columnWidth = 175;
+  hideUncatWarning = false;
+  uncatWarningDismissedSession = false;
   config.mapZoomSpeed = mapZoomSpeed;
   config.columnScrollSpeed = columnScrollSpeed;
   config.uiScale = uiScale;
   config.columnWidth = columnWidth;
+  config.hideUncatWarning = false;
   applyUiScale();
   applyColumnWidth();
   syncSettingsUI();
+  updateUncatWarningBar();
   persistConfig();
+  renderColumns();
+  setStatus(t('status.settingsReset'), 'success');
+});
+
+setShowUncatWarning?.addEventListener('change', () => {
+  hideUncatWarning = !setShowUncatWarning.checked;
+  if (!hideUncatWarning) uncatWarningDismissedSession = false;
+  persistConfig();
+  updateUncatWarningBar();
 });
 
 // ===== Zone Map Modal =====
@@ -1696,9 +2348,13 @@ let editZoneDiff = null; // lazy object-level diff result for the selected exter
 let conflictZoneDiff = null; // lazy per-mod object overlap for the selected conflict sector
 let allModEdits = {}; // conflictData.perModEdits: { modFile: { exterior:[], interior:[], extZoneCount, intZoneCount } }
 
-zoneMapClose.addEventListener('click', () => zoneMapModal.classList.add('hidden'));
+function closeZoneMapModal() {
+  zoneMapModal?.classList.add('hidden');
+}
+
+zoneMapClose.addEventListener('click', closeZoneMapModal);
 zoneMapModal.addEventListener('click', (e) => {
-  if (e.target === zoneMapModal) zoneMapModal.classList.add('hidden');
+  if (e.target === zoneMapModal) closeZoneMapModal();
 });
 
 // Map button handler
@@ -1849,7 +2505,7 @@ function renderZoneSidebar() {
   if (zoneConflicts.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'zone-no-conflicts';
-    empty.textContent = t('zoneMap.noConflicts', { layer: zoneLayer });
+    empty.textContent = t('zoneMap.noConflicts', { layer: t('zoneMap.' + zoneLayer) });
     zoneSidebarList.appendChild(empty);
     return;
   }
@@ -1879,7 +2535,7 @@ function renderZoneSidebar() {
 
     const countSpan = document.createElement('span');
     countSpan.className = 'zone-mod-count';
-    countSpan.textContent = `${group.zones.length} zones`;
+    countSpan.textContent = t('zoneMap.zones', { count: group.zones.length });
 
     modHeader.append(arrow, nameSpan, countSpan);
 
@@ -1895,11 +2551,11 @@ function renderZoneSidebar() {
 
       const name = document.createElement('span');
       name.className = 'zone-conflict-name';
-      name.textContent = `zone ${zc.zx}, ${zc.zy}`;
+      name.textContent = t('zoneMap.zone', { x: zc.zx, y: zc.zy });
 
       const count = document.createElement('span');
       count.className = 'zone-conflict-count';
-      count.textContent = Object.keys(zc.mods).length + ' mods';
+      count.textContent = t('zoneMap.mods', { count: Object.keys(zc.mods).length });
 
       item.append(name, count);
       item.addEventListener('click', () => selectZone(zcKey));
@@ -1917,7 +2573,7 @@ function renderZoneSidebar() {
           row.className = 'zone-detail-mod';
           if (m.filename === zc.winner) row.classList.add('winner');
           const mName = m.filename.replace(/\.mod$/i, '');
-          row.textContent = `#${m.loadOrder} ${mName}${m.filename === zc.winner ? ' (winner)' : ''}`;
+          row.textContent = `#${m.loadOrder} ${mName}${m.filename === zc.winner ? t('zoneMap.winnerTag') : ''}`;
           detail.appendChild(row);
         }
 
@@ -1927,20 +2583,20 @@ function renderZoneSidebar() {
           renderConflictOverlap(detail, zc);
         } else if (zc.details && zc.details.length > 0) {
           const detailHeader = document.createElement('div');
-          detailHeader.style.cssText = 'margin-top:6px;padding-top:4px;border-top:1px solid #333;font-size:9px;color:#888;';
-          detailHeader.textContent = `${zc.details.length} conflicting properties:`;
+          detailHeader.style.cssText = 'margin-top:6px;padding-top:4px;border-top:1px solid #333;font-size:11px;color:#9a9aa8;';
+          detailHeader.textContent = t('zoneMap.properties', { count: zc.details.length });
           detail.appendChild(detailHeader);
 
           for (const d of zc.details.slice(0, 10)) {
             const dRow = document.createElement('div');
-            dRow.style.cssText = 'font-size:9px;color:#999;padding:1px 0 1px 6px;';
+            dRow.style.cssText = 'font-size:11px;color:#b8b8c4;padding:1px 0 1px 6px;';
             dRow.textContent = `${d.name} → ${d.prop}`;
             detail.appendChild(dRow);
           }
           if (zc.details.length > 10) {
             const more = document.createElement('div');
-            more.style.cssText = 'font-size:9px;color:#666;padding:1px 0 1px 6px;';
-            more.textContent = `...and ${zc.details.length - 10} more`;
+            more.style.cssText = 'font-size:11px;color:#9a9aa8;padding:1px 0 1px 6px;';
+            more.textContent = t('zoneMap.andMore', { count: zc.details.length - 10 });
             detail.appendChild(more);
           }
         }
@@ -2017,7 +2673,7 @@ function renderEditModSidebar() {
   if (modFiles.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'zone-no-conflicts';
-    empty.textContent = t('zoneMap.noEdits', { layer: zoneLayer });
+    empty.textContent = t('zoneMap.noEdits', { layer: t('zoneMap.' + zoneLayer) });
     zoneSidebarList.appendChild(empty);
     return;
   }
@@ -2060,18 +2716,18 @@ function renderEditModSidebar() {
           renderSectorDiff(detail, zone);
         } else {
           const head = document.createElement('div');
-          head.style.cssText = 'font-size:9px;color:#888;padding-bottom:2px;';
+          head.style.cssText = 'font-size:11px;color:#9a9aa8;padding-bottom:2px;';
           head.textContent = t('zoneMap.editsInZone', { x: zone.zx, y: zone.zy, count: zone.itemCount });
           detail.appendChild(head);
           for (const it of zone.items) {
             const row = document.createElement('div');
-            row.style.cssText = 'font-size:9px;color:#999;padding:1px 0 1px 6px;';
+            row.style.cssText = 'font-size:11px;color:#b8b8c4;padding:1px 0 1px 6px;';
             row.textContent = `${it.name} → ${it.prop}`;
             detail.appendChild(row);
           }
           if (zone.itemCount > zone.items.length) {
             const more = document.createElement('div');
-            more.style.cssText = 'font-size:9px;color:#666;padding:1px 0 1px 6px;';
+            more.style.cssText = 'font-size:11px;color:#9a9aa8;padding:1px 0 1px 6px;';
             more.textContent = t('zoneMap.andMore', { count: zone.itemCount - zone.items.length });
             detail.appendChild(more);
           }
@@ -2340,14 +2996,42 @@ const toastContainer = document.getElementById('toast-container');
 // The status bar still holds the persistent "what is happening" line.
 function showToast(message, type) {
   if (!toastContainer || !message) return;
+  while (toastContainer.children.length >= 3) {
+    toastContainer.firstElementChild?.remove();
+  }
   const el = document.createElement('div');
   el.className = `toast${type ? ` ${type}` : ''}`;
+  if (type === 'error') el.setAttribute('role', 'alert');
   el.textContent = message;
+  el.style.cursor = 'pointer';
   toastContainer.appendChild(el);
-  setTimeout(() => {
+
+  const baseDuration = type === 'error' ? 5200 : 3200;
+  let dismissTimer = null;
+  let removeTimer = null;
+  const dismiss = () => {
+    clearTimeout(dismissTimer);
+    if (el.classList.contains('toast-out')) return;
     el.classList.add('toast-out');
-    setTimeout(() => el.remove(), 300);
-  }, type === 'error' ? 5200 : 3200);
+    removeTimer = setTimeout(() => el.remove(), 300);
+  };
+  const schedule = (ms) => {
+    clearTimeout(dismissTimer);
+    dismissTimer = setTimeout(dismiss, ms);
+  };
+
+  el.addEventListener('click', () => {
+    clearTimeout(dismissTimer);
+    clearTimeout(removeTimer);
+    el.remove();
+  });
+  el.addEventListener('mouseenter', () => {
+    clearTimeout(dismissTimer);
+  });
+  el.addEventListener('mouseleave', () => {
+    schedule(1600);
+  });
+  schedule(baseDuration);
 }
 
 function setStatus(msg, type) {
@@ -2456,8 +3140,8 @@ function categoryLabel(cat) {
   return label === key ? cat.name : label;
 }
 
-function getModsForCategory(catId) {
-  const catMods = mods.filter((m) => m.category === catId);
+function getModsForCategory(catId, includeIgnored = false) {
+  const catMods = mods.filter((m) => m.category === catId && (includeIgnored || !ignoredMods.has(m.filename)));
   const orderList = modOrders[catId] || [];
 
   catMods.sort((a, b) => {
@@ -2487,24 +3171,6 @@ function randomColor() {
   return colors[Math.floor(Math.random() * colors.length)];
 }
 
-function reorderCategory(srcId, targetId) {
-  const src = categories.find((c) => c.id === srcId);
-  const target = categories.find((c) => c.id === targetId);
-  if (!src || !target) return;
-
-  // Remove src from array and insert at target's position
-  categories = categories.filter((c) => c.id !== srcId);
-  const targetIdx = categories.findIndex((c) => c.id === targetId);
-  categories.splice(targetIdx, 0, src);
-
-  // Reassign order values
-  categories.forEach((c, i) => c.order = i);
-
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-}
-
 // ===== Persist =====
 
 async function persistConfig() {
@@ -2512,11 +3178,18 @@ async function persistConfig() {
   config.modCategories = modCategories;
   config.modOrders = modOrders;
   config.modNotes = modNotes;
+  config.ignoredMods = [...ignoredMods];
+  config.autoIgnoredTools = [...autoIgnoredTools];
   config.duplicatePrimary = duplicatePrimary;
   config.duplicateAcknowledged = duplicateAcknowledged;
   config.uncategorizedPinned = uncategorizedPinned;
   config.kenshiTheme = document.body.classList.contains('kenshi-theme');
   config.tutorialDismissed = tutorialDismissed;
+  config.hideUncatWarning = hideUncatWarning;
+  config.verticalLayout = verticalLayout;
+  config.minimizedCategories = [...minimizedCategories];
+  config.detailPanelWidth = detailPanelWidth;
+  config.pinnedPanelWidth = pinnedPanelWidth;
   // Keep the active profile in sync with the working copy.
   if (config.profiles && config.activeProfileId && config.profiles[config.activeProfileId]) {
     const existing = config.profiles[config.activeProfileId];
@@ -2525,62 +3198,375 @@ async function persistConfig() {
   await window.api.saveConfig(config);
 }
 
-// ===== Undo =====
+// ===== Undo & Redo =====
 // Snapshot-based: every mutation below records the previous categories,
-// assignments, orders, notes and per-mod state; Ctrl+Z restores the last one.
+// assignments, orders, notes and per-mod state; Ctrl+Z undoes, Ctrl+Y / Ctrl+Shift+Z redoes.
 
 const undoStack = [];
+const redoStack = [];
 const UNDO_LIMIT = 20;
+const undoBtn = document.getElementById('undo-btn');
+const redoBtn = document.getElementById('redo-btn');
 
-function pushUndo() {
-  undoStack.push({
+function captureUndoSnapshot() {
+  return {
     categories: categories.map((c) => ({ ...c })),
     modCategories: { ...modCategories },
     modOrders: Object.fromEntries(
       Object.entries(modOrders).map(([key, list]) => [key, [...list]]),
     ),
     modNotes: { ...modNotes },
+    ignoredMods: [...ignoredMods],
     modState: Object.fromEntries(
       mods.map((m) => [m.filename, { category: m.category, active: m.active }]),
     ),
+  };
+}
+
+function restoreUndoSnapshot(snapshot) {
+  categories = snapshot.categories;
+  modCategories = snapshot.modCategories;
+  modOrders = snapshot.modOrders;
+  modNotes = snapshot.modNotes;
+  ignoredMods = new Set(Array.isArray(snapshot.ignoredMods) ? snapshot.ignoredMods : []);
+  for (const mod of mods) {
+    const state = snapshot.modState[mod.filename];
+    if (state) {
+      mod.category = state.category;
+      mod.active = ignoredMods.has(mod.filename) ? false : state.active;
+    }
+  }
+}
+
+function updateUndoRedoButtons() {
+  if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+  if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+}
+
+function markConflictsStale() {
+  if (!conflictData || conflictsStale) return;
+  conflictsStale = true;
+  requestAnimationFrame(() => {
+    if (conflictsStale && tabConflicts?.classList.contains('active')) {
+      renderConflictsTab();
+    }
   });
+}
+
+function pushUndo() {
+  undoStack.push(captureUndoSnapshot());
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  redoStack.length = 0;
+  updateUndoRedoButtons();
 }
 
 async function undoLast() {
   const snapshot = undoStack.pop();
   if (!snapshot) {
     setStatus(t('status.nothingToUndo'));
+    updateUndoRedoButtons();
     return;
   }
-  categories = snapshot.categories;
-  modCategories = snapshot.modCategories;
-  modOrders = snapshot.modOrders;
-  modNotes = snapshot.modNotes;
-  for (const mod of mods) {
-    const state = snapshot.modState[mod.filename];
-    if (state) {
-      mod.category = state.category;
-      mod.active = state.active;
-    }
-  }
+  redoStack.push(captureUndoSnapshot());
+  if (redoStack.length > UNDO_LIMIT) redoStack.shift();
+  restoreUndoSnapshot(snapshot);
+  markConflictsStale();
   persistConfig();
   renderColumns();
+  updateUndoRedoButtons();
   setStatus(t('status.undone'), 'success');
 }
 
+async function redoLast() {
+  const snapshot = redoStack.pop();
+  if (!snapshot) {
+    setStatus(t('status.nothingToRedo'));
+    updateUndoRedoButtons();
+    return;
+  }
+  undoStack.push(captureUndoSnapshot());
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  restoreUndoSnapshot(snapshot);
+  markConflictsStale();
+  persistConfig();
+  renderColumns();
+  updateUndoRedoButtons();
+  setStatus(t('status.redone'), 'success');
+}
+
+undoBtn?.addEventListener('click', () => undoLast());
+redoBtn?.addEventListener('click', () => redoLast());
+
 document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-  if (e.key.toLowerCase() !== 'z') return;
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const key = e.key.toLowerCase();
+  const isUndo = key === 'z' && !e.shiftKey;
+  const isRedo = (key === 'y' && !e.shiftKey) || (key === 'z' && e.shiftKey);
+  if (!isUndo && !isRedo) return;
   const target = e.target;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) {
     return;
   }
   e.preventDefault();
-  undoLast();
+  if (isUndo) undoLast();
+  else redoLast();
+});
+
+function getAllModsVisualOrder() {
+  const sorted = [...categories].sort((a, b) => a.order - b.order);
+  sorted.push({ id: UNCATEGORIZED });
+  const ordered = [];
+  for (const cat of sorted) {
+    for (const m of getModsForCategory(cat.id)) {
+      ordered.push(m.filename);
+    }
+  }
+  return ordered;
+}
+
+function getVisibleModsInCategory(catId) {
+  const showIgnored = boardFilter === 'ignored';
+  let list = getModsForCategory(catId, showIgnored);
+  if (activeOnlyFilter && !showIgnored) {
+    list = list.filter((m) => m.active);
+  }
+  if (boardFilter !== 'all') {
+    const ctx = getBoardFilterContext();
+    list = list.filter((m) => window.BeepSelection.modMatchesFacet(m, boardFilter, ctx));
+  }
+  const pinnedQuery = (uncategorizedPinned && catId === UNCATEGORIZED)
+    ? (document.querySelector('#pinned-uncat-panel .pinned-search-input')?.value || '').trim().toLowerCase()
+    : '';
+  const query = pinnedQuery || (globalSearchInput?.value || '').trim().toLowerCase();
+  if (query) {
+    list = list.filter((m) => window.BeepSelection.modMatchesQuery(m, query, modNotes, pinnedQuery ? 'all' : searchScope));
+  }
+  return list;
+}
+
+function getSelectedPrimaryMods() {
+  return window.BeepSelection.dedupePrimaryMods(mods.filter((m) => selectedMods.has(m.filename)));
+}
+
+function setModsActiveBulk(targetMods, turnOn) {
+  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods)
+    .filter((m) => !m.shadowed && !ignoredMods.has(m.filename));
+  if (uniqueTargets.length === 0) return 0;
+  const filenames = uniqueTargets.map((m) => m.filename);
+  const wouldChange = uniqueTargets.some((m) => Boolean(m.active) !== Boolean(turnOn));
+  if (!wouldChange) return 0;
+
+  pushUndo();
+  const { changedCount } = window.BeepSelection.applyBulkActiveState(mods, filenames, turnOn);
+  syncModCategories();
+  persistConfig();
+  renderColumns();
+  setStatus(t(turnOn ? 'status.enabledMods' : 'status.disabledMods', { count: changedCount }), 'success');
+  return changedCount;
+}
+
+function setModsIgnoredBulk(targetMods, shouldIgnore) {
+  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods);
+  const changed = uniqueTargets.filter((m) => ignoredMods.has(m.filename) !== Boolean(shouldIgnore));
+  if (changed.length === 0) return 0;
+
+  pushUndo();
+  for (const mod of changed) {
+    if (shouldIgnore) {
+      ignoredMods.add(mod.filename);
+      setModActive(mod.filename, false);
+      selectedMods.delete(mod.filename);
+      if (selectedMod?.filename === mod.filename) selectedMod = null;
+    } else {
+      ignoredMods.delete(mod.filename);
+    }
+  }
+  if (!shouldIgnore && ignoredMods.size === 0 && boardFilter === 'ignored') {
+    boardFilter = 'all';
+    updateBoardFilterUI();
+  }
+  markConflictsStale();
+  syncModCategories();
+  persistConfig();
+  renderColumns();
+  setStatus(
+    t(shouldIgnore ? 'status.ignoredMods' : 'status.restoredMods', { count: changed.length }),
+    'success',
+  );
+  return changed.length;
+}
+
+function toggleSelectedModsActive() {
+  const selected = getSelectedPrimaryMods();
+  const target = window.BeepSelection.decideBulkToggleTarget(selected);
+  if (target === null) return 0;
+  return setModsActiveBulk(selected, target);
+}
+
+function moveModsBulkToCategory(targetMods, catId) {
+  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods);
+  if (uniqueTargets.length === 0) return;
+
+  pushUndo();
+  for (const m of uniqueTargets) {
+    moveMod(m, catId, null, true);
+  }
+  syncModCategories();
+  persistConfig();
+  selectedMods.clear();
+  selectedMod = null;
+  lastClickedMod = null;
+  renderColumns();
+
+  const catObj = catId === UNCATEGORIZED
+    ? { id: UNCATEGORIZED, name: 'Uncategorized' }
+    : categories.find((c) => c.id === catId);
+  const label = catObj ? categoryLabel(catObj) : catId;
+  setStatus(t('status.movedMods', { count: uniqueTargets.length, category: label }), 'success');
+}
+
+function clearMultiSelection() {
+  selectedMods.clear();
+  selectedMod = null;
+  lastClickedMod = null;
+  renderColumns();
+}
+
+function selectAllVisibleInCategory(catId) {
+  const visible = catId
+    ? getVisibleModsInCategory(catId)
+    : [...categories.sort((a, b) => a.order - b.order).map((c) => c.id), UNCATEGORIZED]
+      .flatMap((cid) => getVisibleModsInCategory(cid));
+  const unique = window.BeepSelection.dedupePrimaryMods(visible);
+  selectedMods.clear();
+  for (const m of unique) {
+    selectedMods.add(m.filename);
+  }
+  selectedMod = unique[0] || null;
+  lastClickedMod = unique[unique.length - 1] || null;
+  detailBackStack.length = 0;
+  renderColumns();
+  if (unique.length > 0) {
+    setStatus(t('status.selectedMods', { count: unique.length }), 'success');
+  }
+}
+
+function updateMultiSelectBar() {
+  const bar = document.getElementById('multi-select-bar');
+  if (!bar) return;
+  const selected = getSelectedPrimaryMods();
+  if (selected.length <= 1) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+
+  const toggleable = selected.filter((m) => !m.shadowed);
+  const activeCount = toggleable.filter((m) => m.active).length;
+  const inactiveCount = toggleable.filter((m) => !m.active).length;
+
+  bar.innerHTML = '';
+
+  const info = document.createElement('div');
+  info.className = 'multi-select-info';
+  const countSpan = document.createElement('span');
+  countSpan.className = 'multi-select-count';
+  countSpan.textContent = t('multiSelect.selectedCount', { count: selected.length });
+  const breakdownSpan = document.createElement('span');
+  breakdownSpan.className = 'multi-select-breakdown';
+  breakdownSpan.textContent = t('multiSelect.breakdown', { active: activeCount, inactive: inactiveCount });
+  info.append(countSpan, breakdownSpan);
+
+  const actions = document.createElement('div');
+  actions.className = 'multi-select-actions';
+
+  const enableBtn = document.createElement('button');
+  enableBtn.className = 'btn btn-small btn-primary';
+  enableBtn.textContent = t('multiSelect.enableSelected');
+  enableBtn.disabled = inactiveCount === 0;
+  enableBtn.addEventListener('click', () => setModsActiveBulk(selected, true));
+
+  const disableBtn = document.createElement('button');
+  disableBtn.className = 'btn btn-small';
+  disableBtn.textContent = t('multiSelect.disableSelected');
+  disableBtn.disabled = activeCount === 0;
+  disableBtn.addEventListener('click', () => setModsActiveBulk(selected, false));
+
+  const moveSelect = document.createElement('select');
+  moveSelect.className = 'multi-select-move';
+  const placeholderOpt = document.createElement('option');
+  placeholderOpt.value = '';
+  placeholderOpt.textContent = t('multiSelect.moveTo');
+  placeholderOpt.disabled = true;
+  placeholderOpt.selected = true;
+  moveSelect.appendChild(placeholderOpt);
+  const allCats = [...categories].sort((a, b) => a.order - b.order);
+  allCats.push({ id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' });
+  for (const cat of allCats) {
+    const opt = document.createElement('option');
+    opt.value = cat.id;
+    opt.textContent = categoryLabel(cat);
+    moveSelect.appendChild(opt);
+  }
+  moveSelect.addEventListener('change', () => {
+    if (!moveSelect.value) return;
+    moveModsBulkToCategory(selected, moveSelect.value);
+  });
+
+  const clearBtn = document.createElement('button');
+  clearBtn.className = 'btn btn-small';
+  clearBtn.textContent = t('multiSelect.clear');
+  clearBtn.title = 'Esc';
+  clearBtn.addEventListener('click', clearMultiSelection);
+
+  actions.append(enableBtn, disableBtn, moveSelect, clearBtn);
+  bar.append(info, actions);
+  bar.classList.remove('hidden');
+}
+
+document.addEventListener('keydown', (e) => {
+  if (mainScreen?.classList.contains('hidden')) return;
+  if (document.querySelector('.modal-overlay:not(.hidden)')) return;
+  const target = e.target;
+  if (
+    target instanceof HTMLInputElement
+    || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement
+    || target?.isContentEditable
+  ) {
+    return;
+  }
+
+  if (e.key === 'Escape') {
+    const menuOpen = !contextMenu.classList.contains('hidden') || !modContextMenu.classList.contains('hidden');
+    if (menuOpen) {
+      e.preventDefault();
+      hideContextMenu();
+      return;
+    }
+    if (selectedMods.size > 1) {
+      e.preventDefault();
+      clearMultiSelection();
+    }
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+    e.preventDefault();
+    const targetCat = lastClickedMod?.category || selectedMod?.category || null;
+    selectAllVisibleInCategory(targetCat);
+    return;
+  }
+
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === ' ' && selectedMods.size > 0) {
+    if (target instanceof HTMLButtonElement) return;
+    e.preventDefault();
+    toggleSelectedModsActive();
+  }
 });
 
 function syncModCategories() {
+  markConflictsStale();
   // Rebuild modCategories and modOrders from current mod state
   modCategories = {};
   for (const mod of mods) {
@@ -2654,12 +3640,19 @@ function renderColumns(opts = {}) {
       searchBox.appendChild(searchInput);
 
       searchInput.addEventListener('input', () => {
-        const query = searchInput.value.toLowerCase();
+        const query = searchInput.value.trim().toLowerCase();
+        if (!query && globalSearchInput?.value) {
+          applyGlobalSearchFilter();
+          return;
+        }
         const cards = pinnedPanel.querySelectorAll('.mod-card');
         cards.forEach((card) => {
-          const name = card.querySelector('.card-name');
-          const text = name ? name.textContent.toLowerCase() : '';
-          card.style.display = text.includes(query) ? '' : 'none';
+          const mod = mods.find((m) => m.filename === card.dataset.filename && !m.shadowed)
+            || mods.find((m) => m.filename === card.dataset.filename);
+          const matched = mod
+            ? window.BeepSelection.modMatchesQuery(mod, query, modNotes, 'all')
+            : (card.querySelector('.card-name')?.textContent || '').toLowerCase().includes(query);
+          card.style.display = matched ? '' : 'none';
         });
       });
 
@@ -2706,6 +3699,13 @@ function renderColumns(opts = {}) {
   updateHealthBadge();
   updateActiveOnlyBtn();
   updateUncatWarningBar();
+  updateMultiSelectBar();
+  updateSaveStateUI();
+  updateUndoRedoButtons();
+  updateCollapseAllBtn();
+  updateBoardFilterUI();
+  updateConflictsTabBadge();
+  updateExtensionsButtonState();
   if (globalSearchInput?.value) applyGlobalSearchFilter();
 }
 
@@ -2744,9 +3744,14 @@ function createColumn(catId, name, color, globalOrder) {
   header.className = 'column-header';
   header.style.borderTopColor = color;
 
-  const catMods = getModsForCategory(catId);
+  const showIgnored = boardFilter === 'ignored';
+  const catMods = getModsForCategory(catId, showIgnored);
   const activeInCat = catMods.filter(isActiveSlot);
-  const visibleCatMods = activeOnlyFilter ? catMods.filter((m) => m.active) : catMods;
+  const facetCtx = boardFilter !== 'all' ? getBoardFilterContext() : null;
+  let visibleCatMods = (activeOnlyFilter && !showIgnored) ? catMods.filter((m) => m.active) : catMods;
+  if (facetCtx) {
+    visibleCatMods = visibleCatMods.filter((m) => window.BeepSelection.modMatchesFacet(m, boardFilter, facetCtx));
+  }
 
   const headerName = document.createElement('span');
   headerName.className = 'column-header-name';
@@ -2795,15 +3800,18 @@ function createColumn(catId, name, color, globalOrder) {
     } else {
       minimizedCategories.add(catId);
     }
+    updateCollapseAllBtn();
+    persistConfig();
     renderColumns();
   });
 
-  // Right-click context menu (not for uncategorized)
+  // Right-click context menu (both regular categories and Uncategorized)
+  header.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, catId);
+  });
+
   if (catId !== UNCATEGORIZED) {
-    header.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      showContextMenu(e.clientX, e.clientY, catId);
-    });
 
     // ---- Drag the header to reorder categories ----
     header.draggable = true;
@@ -2914,6 +3922,11 @@ function createColumn(catId, name, color, globalOrder) {
   modsList.className = 'column-mods';
   if (minimizedCategories.has(catId)) modsList.classList.add('hidden');
   modsList.dataset.category = catId;
+  modsList.addEventListener('click', (e) => {
+    if ((e.target === modsList || e.target.classList.contains('column-empty')) && selectedMods.size > 0) {
+      clearMultiSelection();
+    }
+  });
 
   for (const mod of visibleCatMods) {
     modsList.appendChild(createModCard(mod, color, globalOrder));
@@ -2931,15 +3944,15 @@ function createColumn(catId, name, color, globalOrder) {
   modsList.addEventListener('dragover', (e) => {
     if (draggingCatId) return; // reordering a column header, not moving mods
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move'; 'move';
-    // Only highlight column if not over a card
-    if (e.target === modsList) {
+    e.dataTransfer.dropEffect = 'move';
+    // Highlight column when over list whitespace or empty-state hint
+    if (e.target === modsList || e.target.classList.contains('column-empty')) {
       col.classList.add('drag-over-column');
     }
   });
 
   modsList.addEventListener('dragleave', (e) => {
-    if (e.target === modsList) {
+    if (e.target === modsList || e.target.classList.contains('column-empty')) {
       col.classList.remove('drag-over-column');
     }
   });
@@ -2952,8 +3965,8 @@ function createColumn(catId, name, color, globalOrder) {
     if (!data) return;
     const filenames = data.split('\n').filter(Boolean);
 
-    // If dropping on empty area of column, append to end
-    if (e.target === modsList || e.target === col) {
+    // If dropping on empty area of column (including .column-empty hint), append to end
+    if (e.target === modsList || e.target === col || e.target.classList.contains('column-empty')) {
       const isBulk = filenames.length > 1;
       if (isBulk) pushUndo();
       for (const fn of filenames) {
@@ -2971,9 +3984,13 @@ function createColumn(catId, name, color, globalOrder) {
 function createModCard(mod, catColor, globalOrder) {
   const card = document.createElement('div');
   card.className = 'mod-card';
+  const modIgnored = ignoredMods.has(mod.filename);
   card.style.borderLeftColor = catColor;
   if (!mod.active) card.classList.add('inactive');
-  if (selectedMods.has(mod.filename) || (selectedMod && selectedMod.filePath === mod.filePath)) card.classList.add('selected');
+  if (modIgnored) card.classList.add('mod-ignored');
+  const isSelected = selectedMods.has(mod.filename)
+    && (selectedMods.size > 1 || !selectedMod || selectedMod.filename !== mod.filename || selectedMod.filePath === mod.filePath);
+  if (isSelected) card.classList.add('selected');
 
   // Flash animation for just-moved mods
   if (justMovedMods.has(mod.filename)) {
@@ -2996,11 +4013,15 @@ function createModCard(mod, catColor, globalOrder) {
   const cb = document.createElement('input');
   cb.type = 'checkbox';
   cb.checked = mod.active;
-  cb.disabled = !!mod.shadowed;
+  cb.disabled = !!mod.shadowed || modIgnored;
   if (mod.shadowed) cb.title = t('duplicate.shadowedCheckbox');
   cb.addEventListener('change', (e) => {
     e.stopPropagation();
-    toggleModActive(mod);
+    if (selectedMods.size > 1 && selectedMods.has(mod.filename)) {
+      setModsActiveBulk(getSelectedPrimaryMods(), cb.checked);
+    } else {
+      toggleModActive(mod);
+    }
   });
   cb.addEventListener('click', (e) => e.stopPropagation());
   cbWrap.appendChild(cb);
@@ -3092,6 +4113,19 @@ function createModCard(mod, catColor, globalOrder) {
     cardItems.push(noteBadge);
   }
 
+  if (modIgnored) {
+    const restoreBtn = document.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'btn-restore-inline';
+    restoreBtn.textContent = t('filter.restoreShort');
+    restoreBtn.title = t('context.unignoreMod');
+    restoreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setModsIgnoredBulk([mod], false);
+    });
+    cardItems.push(restoreBtn);
+  }
+
   cardItems.push(src);
   card.append(...cardItems);
 
@@ -3144,37 +4178,54 @@ function createModCard(mod, catColor, globalOrder) {
   // Click to select (with multi-select support)
   card.addEventListener('click', (e) => {
     if (e.shiftKey && lastClickedMod) {
-      // Shift+click: range select within the same category
-      const catMods = getModsForCategory(mod.category);
-      const startIdx = catMods.findIndex((m) => m.filename === lastClickedMod.filename);
-      const endIdx = catMods.findIndex((m) => m.filename === mod.filename);
-      if (startIdx >= 0 && endIdx >= 0) {
-        const lo = Math.min(startIdx, endIdx);
-        const hi = Math.max(startIdx, endIdx);
-        for (let i = lo; i <= hi; i++) {
-          selectedMods.add(catMods[i].filename);
-        }
+      // Shift+click: range select visible mods within the same category
+      const visibleFilenames = [...new Set(getVisibleModsInCategory(mod.category).map((m) => m.filename))];
+      const additive = Boolean(e.ctrlKey || e.metaKey);
+      selectedMods = window.BeepSelection.computeShiftRange(
+        visibleFilenames,
+        lastClickedMod.filename,
+        mod.filename,
+        selectedMods,
+        additive,
+      );
+      selectedMod = mod;
+      if (!visibleFilenames.includes(lastClickedMod.filename)) {
+        lastClickedMod = mod;
       }
     } else if (e.ctrlKey || e.metaKey) {
       // Ctrl+click: toggle individual selection
+      const res = window.BeepSelection.toggleCtrlSelection(
+        selectedMods,
+        mod.filename,
+        selectedMod ? selectedMod.filename : null,
+      );
+      selectedMods = res.selected;
+      selectedMod = res.primaryFilename
+        ? (mods.find((m) => m.filename === res.primaryFilename && !m.shadowed)
+          || mods.find((m) => m.filename === res.primaryFilename)
+          || null)
+        : null;
       if (selectedMods.has(mod.filename)) {
-        selectedMods.delete(mod.filename);
+        lastClickedMod = mod;
+      } else if (selectedMod) {
+        lastClickedMod = selectedMod;
       } else {
-        selectedMods.add(mod.filename);
+        lastClickedMod = null;
       }
     } else {
       // Normal click: single select
       selectedMods.clear();
       selectedMods.add(mod.filename);
+      selectedMod = mod;
+      lastClickedMod = mod;
     }
-    selectedMod = mod;
-    lastClickedMod = mod;
     detailBackStack.length = 0;
     renderColumns();
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
+    updateConflictsTabBadge();
   });
 
-  // Right-click to assign category (bulk if multi-selected)
+  // Right-click to assign category / enable / disable (bulk if multi-selected)
   card.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -3183,6 +4234,8 @@ function createModCard(mod, catColor, globalOrder) {
       selectedMods.clear();
       selectedMods.add(mod.filename);
       selectedMod = mod;
+      lastClickedMod = mod;
+      renderColumns();
     }
     showModContextMenu(e.clientX, e.clientY, mod);
   });
@@ -3194,35 +4247,38 @@ function createModCard(mod, catColor, globalOrder) {
     e.dataTransfer.effectAllowed = 'move';
 
     const isMulti = selectedMods.has(mod.filename) && selectedMods.size > 1;
-    if (isMulti) {
-      e.dataTransfer.setData('text/plain', [...selectedMods].join('\n'));
-    } else {
-      e.dataTransfer.setData('text/plain', mod.filename);
-    }
+    const orderedSelection = isMulti
+      ? window.BeepSelection.orderFilenamesByGlobalOrder([...selectedMods], getAllModsVisualOrder())
+      : [mod.filename];
+    e.dataTransfer.setData('text/plain', orderedSelection.join('\n'));
 
     // Always build our own drag image. Falling back to the browser default made the
     // ghost an image of the whole scrolling column: the card sits inside .column-mods
     // (overflow-y: auto), and Chromium snapshots that scroll container, not the card.
-    const names = isMulti
-      ? [...selectedMods].slice(0, 5).map((fn) => {
-        const m = mods.find((x) => x.filename === fn);
-        return m ? m.displayName : fn;
-      })
-      : [mod.displayName];
+    const names = orderedSelection.slice(0, 5).map((fn) => {
+      const m = mods.find((x) => x.filename === fn);
+      return m ? m.displayName : fn;
+    });
 
     const ghost = document.createElement('div');
     ghost.className = 'drag-ghost';
     ghost.style.width = `${Math.max(140, card.offsetWidth)}px`;
+    if (isMulti) {
+      const badge = document.createElement('div');
+      badge.className = 'drag-ghost-badge';
+      badge.textContent = t('drag.movingCount', { count: orderedSelection.length });
+      ghost.appendChild(badge);
+    }
     for (const n of names) {
       const item = document.createElement('div');
       item.className = 'drag-ghost-item';
       item.textContent = n;
       ghost.appendChild(item);
     }
-    if (isMulti && selectedMods.size > 5) {
+    if (isMulti && orderedSelection.length > 5) {
       const more = document.createElement('div');
       more.className = 'drag-ghost-more';
-      more.textContent = `+${selectedMods.size - 5} more`;
+      more.textContent = t('drag.more', { count: orderedSelection.length - 5 });
       ghost.appendChild(more);
     }
 
@@ -3234,13 +4290,21 @@ function createModCard(mod, catColor, globalOrder) {
     // frame (rAF) lets Chromium fall back to a full-page snapshot.
     setTimeout(() => ghost.remove(), 0);
 
-    requestAnimationFrame(() => card.classList.add('dragging'));
+    requestAnimationFrame(() => {
+      if (isMulti) {
+        const selectedSet = new Set(orderedSelection);
+        document.querySelectorAll('.mod-card').forEach((el) => {
+          if (selectedSet.has(el.dataset.filename)) el.classList.add('dragging');
+        });
+      } else {
+        card.classList.add('dragging');
+      }
+    });
   });
 
   card.addEventListener('dragend', () => {
-    card.classList.remove('dragging');
-    document.querySelectorAll('.drag-over-card, .drag-over-column, .drop-above, .drop-below').forEach((el) => {
-      el.classList.remove('drag-over-card', 'drag-over-column', 'drop-above', 'drop-below');
+    document.querySelectorAll('.mod-card.dragging, .drag-over-card, .drag-over-column, .drop-above, .drop-below').forEach((el) => {
+      el.classList.remove('dragging', 'drag-over-card', 'drag-over-column', 'drop-above', 'drop-below');
     });
   });
 
@@ -3275,23 +4339,29 @@ function createModCard(mod, catColor, globalOrder) {
     const filenames = data.split('\n').filter(Boolean);
     if (filenames.length === 0 || (filenames.length === 1 && filenames[0] === mod.filename)) return;
 
-    // Insert before this card (if dropped above) or after (if dropped below)
-    const beforeFilename = droppedAbove ? mod.filename : null;
-    const afterFilename = droppedAbove ? null : mod.filename;
+    // Compute insertion anchor once BEFORE moving any dragged mod so multi-drag
+    // dropped below a target card preserves the dragged items' relative order.
+    const movingSet = new Set(filenames);
+    let insertBefore = null;
+    if (droppedAbove) {
+      insertBefore = mod.filename;
+    } else {
+      const catMods = getModsForCategory(mod.category);
+      const targetIdx = catMods.findIndex((m) => m.filename === mod.filename);
+      for (let i = targetIdx + 1; i < catMods.length; i += 1) {
+        if (!movingSet.has(catMods[i].filename)) {
+          insertBefore = catMods[i].filename;
+          break;
+        }
+      }
+    }
 
     const isBulk = filenames.length > 1;
     if (isBulk) pushUndo();
     for (const fn of filenames) {
       const draggedMod = mods.find((m) => m.filename === fn);
       if (draggedMod && draggedMod.filename !== mod.filename) {
-        if (droppedAbove) {
-          moveMod(draggedMod, mod.category, mod.filename, isBulk);
-        } else {
-          const catMods = getModsForCategory(mod.category);
-          const idx = catMods.findIndex((m) => m.filename === mod.filename);
-          const nextMod = idx >= 0 && idx < catMods.length - 1 ? catMods[idx + 1].filename : null;
-          moveMod(draggedMod, mod.category, nextMod, isBulk);
-        }
+        moveMod(draggedMod, mod.category, insertBefore, isBulk);
       }
     }
     if (isBulk) { syncModCategories(); persistConfig(); renderColumns(); }
@@ -3322,7 +4392,10 @@ async function useDuplicateCopy(mod) {
       filePath: mod.filePath,
     });
     if (result.needsAdmin) {
-      const restart = confirm(t('status.duplicateNeedsAdmin') + '\n\n' + t('confirm.adminRelaunch'));
+      const restart = await showConfirmModal(
+        t('status.duplicateNeedsAdmin') + '\n\n' + t('confirm.adminRelaunch'),
+        false,
+      );
       if (restart) {
         // Finish the switch automatically after the elevated restart.
         config.pendingDuplicateSwitch = {
@@ -3476,6 +4549,7 @@ function repairLoadOrder() {
   const orderIndex = new Map(order.map((filename, index) => [filename, index]));
   let changed = false;
   let cycles = 0;
+  const pendingOrders = {};
 
   for (const [catId, list] of Object.entries(modOrders)) {
     const active = list.filter((filename) => {
@@ -3535,13 +4609,15 @@ function repairLoadOrder() {
       return mod && isActiveSlot(mod) ? finalActive[cursor++] : filename;
     });
     if (rebuilt.some((filename, index) => filename !== list[index])) {
-      modOrders[catId] = rebuilt;
+      pendingOrders[catId] = rebuilt;
       changed = true;
     }
   }
 
   if (changed) {
     pushUndo();
+    Object.assign(modOrders, pendingOrders);
+    markConflictsStale();
     persistConfig();
     renderColumns();
   }
@@ -3651,7 +4727,7 @@ async function acknowledgeWorkshopUpdates(ids) {
 function computeHealth() {
   const groups = new Map();
   for (const mod of mods) {
-    if (!mod.duplicateGroup) continue;
+    if (!mod.duplicateGroup || ignoredMods.has(mod.filename)) continue;
     if (!groups.has(mod.duplicateGroup)) {
       groups.set(mod.duplicateGroup, {
         key: mod.duplicateGroup,
@@ -3670,9 +4746,9 @@ function computeHealth() {
       acknowledged: (config?.duplicateAcknowledged?.[group.key] || '') === (group.primary?.filePath || ''),
     })),
     dependency: dependencyReport(),
-    reKenshiJunctions: mods.filter((m) => m.source === 'steam' && !m.shadowed && reKenshiJunctionMods.has(m.filename)),
-    unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename)),
-    parseErrors: mods.filter((m) => m.parseError),
+    reKenshiJunctions: mods.filter((m) => m.source === 'steam' && !m.shadowed && !ignoredMods.has(m.filename) && reKenshiJunctionMods.has(m.filename)),
+    unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !ignoredMods.has(m.filename) && !linkedMods.has(m.filename)),
+    parseErrors: mods.filter((m) => m.parseError && !ignoredMods.has(m.filename)),
     updates: pendingWorkshopUpdates,
     conflicts: conflictData
       ? {
@@ -3690,7 +4766,9 @@ function updateHealthBadge() {
   const duplicateCopies = health.duplicates
     .filter((group) => !group.acknowledged)
     .reduce((sum, group) => sum + group.shadowed.length, 0);
-  const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
+  const dependencyIssues = health.dependency.missing.length
+    + health.dependency.inactive.length
+    + health.dependency.orderIssues.length;
   const count = duplicateCopies + dependencyIssues
     + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
@@ -3946,17 +5024,28 @@ function appendDependencySection(health) {
   section.appendChild(actions);
 
   for (const entry of report.problems.slice(0, 12)) {
+    let actionLabel = null;
+    let onAction = null;
+    if (entry.status === 'inactive') {
+      actionLabel = t('health.enableDep');
+      onAction = () => {
+        enableDependenciesForDep(entry.dep);
+        updateHealthBadge();
+        renderHealthModal();
+      };
+    } else if (entry.status === 'order' && entry.depMod) {
+      actionLabel = t('health.moveAfterDep');
+      onAction = () => {
+        moveModRelativeTo(entry.mod, entry.depMod.filename, true);
+        updateHealthBadge();
+        renderHealthModal();
+      };
+    }
     section.appendChild(healthRow({
       label: `${entry.mod.displayName} → ${entry.dep}`,
       detail: t(`deps.status.${entry.status}`),
-      actionLabel: entry.status === 'inactive' ? t('health.enableDep') : null,
-      onAction: entry.status === 'inactive'
-        ? () => {
-          enableDependenciesForDep(entry.dep);
-          updateHealthBadge();
-          renderHealthModal();
-        }
-        : null,
+      actionLabel,
+      onAction,
       onLocate: () => locateFromHealth((entry.depMod || entry.mod).filename),
     }));
   }
@@ -3975,7 +5064,32 @@ let translateJob = null;
 let translateBusy = false;
 let translateUnlisten = null;
 
+function updateExtensionsButtonState() {
+  if (!extensionsBtn) return;
+  const active = translateJob && ['queued', 'running', 'cancelling'].includes(translateJob.state);
+  extensionsBtn.classList.toggle('is-busy', Boolean(active));
+  if (active) {
+    const pct = translateJob.total > 0
+      ? Math.min(100, Math.round((translateJob.done / translateJob.total) * 100))
+      : 0;
+    extensionsBtn.textContent = pct > 0
+      ? `${t('toolbar.extensions')} ${pct}%`
+      : `${t('toolbar.extensions')}…`;
+  } else {
+    extensionsBtn.textContent = t('toolbar.extensions');
+  }
+}
+
+function updateConflictsTabBadge() {
+  const badge = document.getElementById('conflicts-tab-badge');
+  if (!badge) return;
+  const count = conflictData ? Object.keys(conflictData.modConflicts || {}).length : 0;
+  badge.textContent = count > 99 ? '99+' : String(count);
+  badge.classList.toggle('hidden', count === 0);
+}
+
 function renderTranslatePanels() {
+  updateExtensionsButtonState();
   if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
     renderExtensionsModal();
   }
@@ -4017,7 +5131,7 @@ function ensureTranslateListener() {
       renderTranslatePanels();
     } else if (payload.state === 'failed') {
       translateBusy = false;
-      if (payload.outputPath) {
+      if (payload.patchPath || payload.outputPath) {
         await autoEnqueueTranslationPatch(patchName);
       }
       await refreshTranslatePreviewAfterJob();
@@ -4025,7 +5139,7 @@ function ensureTranslateListener() {
       renderTranslatePanels();
     } else if (payload.state === 'cancelled') {
       translateBusy = false;
-      if (payload.phase === 'cancelled_saved' || payload.outputPath) {
+      if (payload.phase === 'cancelled_saved' || payload.patchPath || payload.outputPath) {
         await autoEnqueueTranslationPatch(patchName);
       }
       await refreshTranslatePreviewAfterJob();
@@ -4255,9 +5369,8 @@ let unilangInstallStatus = '';
 
 async function startOneClickInstallUnilang() {
   if (unilangInstalling || !window.api.installUnilangExtension) return;
-  const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
   unilangInstalling = true;
-  unilangInstallStatus = isZh ? '正在查询 Unilang 最新版本…' : 'Checking latest Unilang release…';
+  unilangInstallStatus = t('extensions.unilangChecking');
   renderTranslatePanels();
 
   let unsub = null;
@@ -4269,13 +5382,9 @@ async function startOneClickInstallUnilang() {
         if (p.total && p.total > 0) {
           const mbTot = (p.total / (1024 * 1024)).toFixed(1);
           const pct = Math.min(100, Math.round((p.received / p.total) * 100));
-          unilangInstallStatus = isZh
-            ? `正在下载 Unilang… ${mbRec} / ${mbTot} MB (${pct}%)`
-            : `Downloading Unilang… ${mbRec} / ${mbTot} MB (${pct}%)`;
+          unilangInstallStatus = t('extensions.unilangDownloadingPct', { rec: mbRec, tot: mbTot, pct });
         } else {
-          unilangInstallStatus = isZh
-            ? `正在下载 Unilang… ${mbRec} MB`
-            : `Downloading Unilang… ${mbRec} MB`;
+          unilangInstallStatus = t('extensions.unilangDownloading', { rec: mbRec });
         }
       } else if (p.message) {
         unilangInstallStatus = p.message;
@@ -4290,14 +5399,12 @@ async function startOneClickInstallUnilang() {
       unilangInstallStatus = '';
       unilangUpdateInfo = null;
       setStatus(
-        isZh
-          ? `Unilang ${res.version || ''} 安装并注册完成！`
-          : `Unilang ${res.version || ''} installed and registered!`,
+        t('extensions.unilangInstalled', { version: res.version || '' }).trim(),
         'success',
       );
       await refreshTranslateProviders(true);
     } else {
-      const errMsg = res?.error || (isZh ? '安装失败' : 'Install failed');
+      const errMsg = res?.error || t('extensions.installFailed');
       unilangInstallStatus = errMsg;
       setStatus(errMsg, 'error');
     }
@@ -4323,7 +5430,6 @@ function appendTranslateSection(container = healthBody) {
 
   const provider = translateProviders[0];
   if (!provider) {
-    const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
     const card = document.createElement('div');
     card.className = 'ext-card';
 
@@ -4333,7 +5439,7 @@ function appendTranslateSection(container = healthBody) {
     infoWrap.className = 'ext-card-info';
     const titleEl = document.createElement('div');
     titleEl.className = 'ext-card-title';
-    titleEl.textContent = isZh ? 'Unilang · 未安装' : 'Unilang · Not installed';
+    titleEl.textContent = t('extensions.notInstalled');
     const detailEl = document.createElement('div');
     detailEl.className = 'ext-card-detail';
     detailEl.textContent = unilangInstallStatus || t('health.translateNoProviderHint');
@@ -4347,9 +5453,7 @@ function appendTranslateSection(container = healthBody) {
     actions.className = 'ext-card-actions';
 
     const installBtn = healthButton(
-      unilangInstalling
-        ? (isZh ? '正在安装…' : 'Installing…')
-        : (isZh ? '一键安装 Unilang' : 'Install Unilang'),
+      unilangInstalling ? t('extensions.installing') : t('extensions.installBtn'),
       () => startOneClickInstallUnilang(),
     );
     installBtn.classList.add('btn-primary');
@@ -4357,7 +5461,7 @@ function appendTranslateSection(container = healthBody) {
     actions.appendChild(installBtn);
 
     const manualBtn = healthButton(
-      isZh ? '打开发布页' : 'Releases',
+      t('extensions.releasesBtn'),
       () => window.api.openExternal('https://github.com/lurmou/Unilang/releases'),
     );
     actions.appendChild(manualBtn);
@@ -4376,7 +5480,6 @@ function appendTranslateSection(container = healthBody) {
     return;
   }
 
-  const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
   const statusText = provider.online
     ? t('health.translateOnline', { version: provider.version || '' })
     : t('health.translateOffline');
@@ -4384,9 +5487,10 @@ function appendTranslateSection(container = healthBody) {
     if (unilangInstalling && unilangInstallStatus) return unilangInstallStatus;
     if (!translatePreview) {
       if (unilangUpdateInfo?.hasUpdate && unilangUpdateInfo.latestVersion) {
-        return isZh
-          ? `发现 Unilang 新版本 v${unilangUpdateInfo.latestVersion}（当前 v${unilangUpdateInfo.currentVersion || provider.version || '?'}），可点击右上角一键更新。`
-          : `New Unilang v${unilangUpdateInfo.latestVersion} available (current v${unilangUpdateInfo.currentVersion || provider.version || '?'}).`;
+        return t('extensions.updateAvailHint', {
+          latest: unilangUpdateInfo.latestVersion,
+          current: unilangUpdateInfo.currentVersion || provider.version || '?',
+        });
       }
       return t('health.translateReadyHint');
     }
@@ -4427,8 +5531,8 @@ function appendTranslateSection(container = healthBody) {
   if (unilangUpdateInfo?.hasUpdate && unilangUpdateInfo.latestVersion) {
     const updBtn = healthButton(
       unilangInstalling
-        ? (isZh ? '正在更新…' : 'Updating…')
-        : (isZh ? `更新至 v${unilangUpdateInfo.latestVersion}` : `Update v${unilangUpdateInfo.latestVersion}`),
+        ? t('extensions.updating')
+        : t('extensions.updateBtn', { latest: unilangUpdateInfo.latestVersion }),
       () => startOneClickInstallUnilang(),
     );
     updBtn.classList.add('btn-primary');
@@ -4500,7 +5604,6 @@ function appendTranslateSection(container = healthBody) {
   section.appendChild(card);
 
   if (patchExistsDisabled) {
-    const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
     const notice = document.createElement('div');
     notice.className = 'health-row';
     notice.style.background = 'rgba(212, 168, 98, 0.12)';
@@ -4512,26 +5615,20 @@ function appendTranslateSection(container = healthBody) {
     textWrap.className = 'health-row-main';
     const lbl = document.createElement('div');
     lbl.className = 'health-row-label';
-    lbl.textContent = isZh
-      ? `检测到本地已有翻译补丁「${existingPatchMod.filename}」，但当前方案未启用`
-      : `Existing translation patch "${existingPatchMod.filename}" is installed but disabled`;
+    lbl.textContent = t('extensions.existingPatchTitle', { name: existingPatchMod.filename });
     const sub = document.createElement('div');
     sub.className = 'health-row-sub';
-    sub.textContent = isZh
-      ? '直接启用并置底即可复用已有译文，无需重新翻译。'
-      : 'Enable and place it at the bottom to reuse existing translations without regenerating.';
+    sub.textContent = t('extensions.existingPatchSub');
     textWrap.append(lbl, sub);
     const enableBtn = healthButton(
-      isZh ? '直接启用已有补丁' : 'Enable Existing Patch',
+      t('extensions.enablePatchBtn'),
       async () => {
         enableBtn.disabled = true;
         try {
           await autoEnqueueTranslationPatch(existingPatchMod.filename);
           await refreshTranslatePreviewAfterJob();
           setStatus(
-            isZh
-              ? `已启用并置底翻译补丁：${existingPatchMod.filename}`
-              : `Enabled and placed translation patch at bottom: ${existingPatchMod.filename}`,
+            t('extensions.patchEnabled', { name: existingPatchMod.filename }),
             'success',
           );
           renderTranslatePanels();
@@ -4601,7 +5698,6 @@ function formatTranslatePhaseMessage(job, pct) {
 }
 
     if (translateJob && ['succeeded', 'failed', 'cancelled'].includes(translateJob.state)) {
-      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
       const banner = document.createElement('div');
       const isOk = translateJob.state === 'succeeded';
       const isErr = translateJob.state === 'failed';
@@ -4623,9 +5719,7 @@ function formatTranslatePhaseMessage(job, pct) {
       const prefix = isOk ? '✓ ' : isErr ? '✕ ' : '• ';
       let text = `${prefix}${mainMsg}`;
       if (isOk && translatePreview && translatePreview.totalMissingUnits > 0) {
-        text += isZh
-          ? `（仍有 ${translatePreview.totalMissingUnits} 条因引擎返回空值或限流未写入，可点击“打开界面”检查引擎或重试）`
-          : ` (${translatePreview.totalMissingUnits} entries still untranslated due to empty engine response or rate limit — check engine in Unilang or retry)`;
+        text += t('extensions.untranslatedNote', { count: translatePreview.totalMissingUnits });
       }
       banner.textContent = text;
       card.appendChild(banner);
@@ -4851,7 +5945,9 @@ function renderHealthModal() {
   const health = computeHealth();
   const pendingDuplicates = health.duplicates.filter((group) => !group.acknowledged);
   const duplicateCopies = pendingDuplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
-  const dependencyIssues = health.dependency.missing.length + health.dependency.inactive.length;
+  const dependencyIssues = health.dependency.missing.length
+    + health.dependency.inactive.length
+    + health.dependency.orderIssues.length;
   const autoCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
   const count = duplicateCopies + dependencyIssues
     + (health.reKenshiJunctions.length > 0 ? 1 : 0)
@@ -5162,9 +6258,19 @@ function closeHealthModal() {
 
 healthBtn.addEventListener('click', openHealthModal);
 document.getElementById('health-close-btn').addEventListener('click', closeHealthModal);
-document.getElementById('health-refresh-btn').addEventListener('click', () => {
-  updateHealthBadge();
-  renderHealthModal();
+document.getElementById('health-refresh-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('health-refresh-btn');
+  btn.disabled = true;
+  try {
+    await loadMods();
+    if (typeof refreshTranslateProviders === 'function') {
+      await refreshTranslateProviders();
+    }
+    updateHealthBadge();
+    renderHealthModal();
+  } finally {
+    btn.disabled = false;
+  }
 });
 healthModal.addEventListener('click', (e) => {
   if (e.target === healthModal) closeHealthModal();
@@ -5301,9 +6407,41 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   const inputOverlay = document.getElementById('input-modal');
   if (inputOverlay && !inputOverlay.classList.contains('hidden')) return;
-  if (!healthModal.classList.contains('hidden')) closeHealthModal();
-  if (!dependencyModal.classList.contains('hidden')) closeDependencyModal();
-  if (!restoreModal.classList.contains('hidden')) closeRestoreModal();
+  if (document.querySelector('.dynamic-modal-overlay')) return;
+  if (aiExportModal && !aiExportModal.classList.contains('hidden')) return;
+
+  const modalOrder = [
+    [quickSortModal, closeQuickSortModal],
+    [importDiffModal, closeImportDiffModal],
+    [collectionModal, closeCollectionModal],
+    [extensionsModal, closeExtensionsModal],
+    [healthModal, closeHealthModal],
+    [dependencyModal, closeDependencyModal],
+    [restoreModal, closeRestoreModal],
+    [appSettingsModal, closeSettingsModal],
+    [zoneMapModal, closeZoneMapModal],
+    [updateModal, closeUpdateModal],
+    [tutorialModal, closeTutorialModal],
+    [aiImportModal, () => activeAiImportClose?.()],
+  ];
+
+  for (const [el, closeFn] of modalOrder) {
+    if (el && !el.classList.contains('hidden')) {
+      e.preventDefault();
+      closeFn();
+      return;
+    }
+  }
+
+  const openDropdown = document.querySelector('.dropdown:not(.hidden)');
+  const filterOpen = boardFilterPopover && !boardFilterPopover.classList.contains('hidden');
+  const uncatOpen = uncatWarnPopover && !uncatWarnPopover.classList.contains('hidden');
+  if (openDropdown || filterOpen || uncatOpen) {
+    e.preventDefault();
+    closeDropdowns();
+    closeBoardFilterPopover();
+    closeUncatPopover();
+  }
 });
 
 // ===== Restore load order =====
@@ -5368,11 +6506,14 @@ function renderRestoreList(backups) {
       if (!confirmed) return;
       button.disabled = true;
       try {
+        pushUndo();
         const result = await window.api.restoreLoadOrderBackup({
           gamePath: config.gamePath,
           name: backup.name,
         });
         if (!result.success) {
+          undoStack.pop();
+          updateUndoRedoButtons();
           setStatus(t('status.restoreError', { error: result.error || '' }), 'error');
           button.disabled = false;
           return;
@@ -5381,7 +6522,32 @@ function renderRestoreList(backups) {
         const activeProfile = currentProfile();
         if (activeProfile) activeProfile.activeMods = null;
         await loadMods();
+        // Reorder each category so active mods reflect the restored mods.cfg order.
+        const allCatIds = new Set([...categories.map((c) => c.id), UNCATEGORIZED]);
+        for (const catId of allCatIds) {
+          const catMods = mods.filter((m) => (m.category || UNCATEGORIZED) === catId && !m.shadowed);
+          const existingList = modOrders[catId] || [];
+          const existingIdx = new Map(existingList.map((fn, idx) => [fn, idx]));
+          const activeModsSorted = catMods
+            .filter((m) => m.order >= 0)
+            .sort((a, b) => a.order - b.order)
+            .map((m) => m.filename);
+          const activeSet = new Set(activeModsSorted);
+          const inactiveSorted = catMods
+            .filter((m) => !activeSet.has(m.filename))
+            .sort((a, b) => {
+              const ai = existingIdx.has(a.filename) ? existingIdx.get(a.filename) : Number.MAX_SAFE_INTEGER;
+              const bi = existingIdx.has(b.filename) ? existingIdx.get(b.filename) : Number.MAX_SAFE_INTEGER;
+              if (ai !== bi) return ai - bi;
+              return (a.displayName || a.filename).localeCompare(b.displayName || b.filename);
+            })
+            .map((m) => m.filename);
+          modOrders[catId] = [...activeModsSorted, ...inactiveSorted];
+        }
+        sanitizeModOrders();
+        syncModCategories();
         await persistConfig();
+        renderColumns();
         setStatus(t('status.loadOrderRestored'), 'success');
       } catch (err) {
         setStatus(t('status.restoreError', { error: err.message }), 'error');
@@ -5445,7 +6611,9 @@ function loadProfileIntoWorking(profile) {
 function applyProfileActiveMods(profile) {
   if (!profile || !Array.isArray(profile.activeMods) || mods.length === 0) return false;
   const activeSet = new Set(profile.activeMods);
-  for (const mod of mods) mod.active = activeSet.has(mod.filename);
+  for (const mod of mods) {
+    mod.active = activeSet.has(mod.filename) && !ignoredMods.has(mod.filename);
+  }
   return true;
 }
 
@@ -5812,21 +6980,19 @@ function formatUnixDate(ts) {
   return `${y}-${m}-${day}`;
 }
 
-function formatSubsCount(n, isZh) {
+function formatSubsCount(n) {
   const v = Number(n) || 0;
   if (v <= 0) return '';
-  if (isZh) {
-    if (v >= 10000) return `${(v / 10000).toFixed(1)}万`;
-    return String(v);
+  if (v >= 10000 && t('collection.subsWan') !== '{val}0k') {
+    return t('collection.subsWan', { val: (v / 10000).toFixed(1) });
   }
-  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  if (v >= 1000) return t('collection.subsK', { val: (v / 1000).toFixed(1) });
   return String(v);
 }
 
 function renderCollectionResult() {
   if (!collectionResultEl) return;
   collectionResultEl.innerHTML = '';
-  const isZh = (typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh'));
 
   if (fetchingCollection) {
     collectionResultEl.innerHTML = `<div class="collection-empty">${t('collection.fetching')}</div>`;
@@ -5878,7 +7044,7 @@ function renderCollectionResult() {
   const metaSub = document.createElement('div');
   metaSub.className = 'collection-meta-sub';
   const updatedStr = formatUnixDate(fetchedCollection.timeUpdated);
-  metaSub.textContent = `#${fetchedCollection.collectionId}` + (updatedStr ? ` · ${isZh ? '更新于' : 'Updated'} ${updatedStr}` : '');
+  metaSub.textContent = `#${fetchedCollection.collectionId}` + (updatedStr ? ` · ${t('collection.updated', { date: updatedStr })}` : '');
   headerRow.appendChild(titleEl);
   headerRow.appendChild(metaSub);
   overview.appendChild(headerRow);
@@ -5892,13 +7058,13 @@ function renderCollectionResult() {
     card.innerHTML = `<span class="collection-stat-label">${label}</span><span class="collection-stat-val ${extraClass}">${val}</span>`;
     return card;
   };
-  statsGrid.appendChild(makeStat(isZh ? '合集模组总数' : 'Total Mods', `${items.length}`));
-  statsGrid.appendChild(makeStat(isZh ? '本地已安装' : 'Installed', `${installed.length} (${pct}%)`, 'is-installed'));
-  statsGrid.appendChild(makeStat(isZh ? '待订阅模组' : 'Missing', `${missing.length}`, missing.length > 0 ? 'is-missing' : 'is-installed'));
+  statsGrid.appendChild(makeStat(t('collection.statTotal'), `${items.length}`));
+  statsGrid.appendChild(makeStat(t('collection.statInstalled'), `${installed.length} (${pct}%)`, 'is-installed'));
+  statsGrid.appendChild(makeStat(t('collection.statMissing'), `${missing.length}`, missing.length > 0 ? 'is-missing' : 'is-installed'));
   const sizeVal = missingBytes > 0
     ? `${formatBytesHuman(missingBytes)} / ${formatBytesHuman(totalBytes)}`
     : formatBytesHuman(totalBytes);
-  statsGrid.appendChild(makeStat(isZh ? '待下载 / 总大小' : 'Missing / Total Size', sizeVal));
+  statsGrid.appendChild(makeStat(t('collection.statSize'), sizeVal));
   overview.appendChild(statsGrid);
 
   // Progress bar
@@ -5916,18 +7082,12 @@ function renderCollectionResult() {
     modeBar.className = 'collection-mode-bar';
     const modeLabel = document.createElement('span');
     modeLabel.className = 'collection-mode-label';
-    modeLabel.textContent = isZh ? '新方案布局：' : 'New Profile Layout:';
+    modeLabel.textContent = t('collection.layoutLabel');
     const modeGroup = document.createElement('div');
     modeGroup.className = 'collection-mode-group';
     const modeDefs = [
-      {
-        id: 'standard',
-        label: isZh ? '标准 12 分类（推荐，便于排序）' : 'Standard 12 Categories (Recommended)',
-      },
-      {
-        id: 'linear',
-        label: isZh ? '保留合集原序（单列整合包）' : 'Keep Collection Order (Single Column)',
-      },
+      { id: 'standard', label: t('collection.layoutStandard') },
+      { id: 'linear', label: t('collection.layoutLinear') },
     ];
     for (const def of modeDefs) {
       const btn = document.createElement('button');
@@ -5962,6 +7122,16 @@ function renderCollectionResult() {
     actionsBar.appendChild(curProfBtn);
   }
   if (fetchedCollection.url) {
+    const steamClientBtn = document.createElement('button');
+    steamClientBtn.className = 'btn';
+    steamClientBtn.textContent = t('collection.openInSteam');
+    steamClientBtn.addEventListener('click', () => {
+      window.api.openExternal(`steam://openurl/${fetchedCollection.url}`).catch(() => {
+        window.api.openExternal(fetchedCollection.url).catch(() => {});
+      });
+    });
+    actionsBar.appendChild(steamClientBtn);
+
     const openColBtn = document.createElement('button');
     openColBtn.className = 'btn';
     openColBtn.textContent = t('collection.openPage');
@@ -5970,10 +7140,10 @@ function renderCollectionResult() {
   }
   const refreshLocalBtn = document.createElement('button');
   refreshLocalBtn.className = 'btn';
-  refreshLocalBtn.textContent = isZh ? '刷新本地状态' : 'Refresh Local Status';
+  refreshLocalBtn.textContent = t('collection.refreshLocal');
   refreshLocalBtn.addEventListener('click', async () => {
     refreshLocalBtn.disabled = true;
-    refreshLocalBtn.textContent = isZh ? '正在扫描本地...' : 'Refreshing...';
+    refreshLocalBtn.textContent = t('collection.refreshing');
     try {
       await loadMods();
     } finally {
@@ -5991,9 +7161,9 @@ function renderCollectionResult() {
   const tabsWrap = document.createElement('div');
   tabsWrap.className = 'collection-tabs';
   const tabDefs = [
-    { id: 'all', label: isZh ? `全部 (${items.length})` : `All (${items.length})` },
-    { id: 'missing', label: isZh ? `未安装 (${missing.length})` : `Missing (${missing.length})` },
-    { id: 'installed', label: isZh ? `已安装 (${installed.length})` : `Installed (${installed.length})` },
+    { id: 'all', label: t('collection.tabAll', { count: items.length }) },
+    { id: 'missing', label: t('collection.tabMissing', { count: missing.length }) },
+    { id: 'installed', label: t('collection.tabInstalled', { count: installed.length }) },
   ];
 
   const listWrap = document.createElement('div');
@@ -6018,7 +7188,7 @@ function renderCollectionResult() {
     if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'collection-empty';
-      empty.textContent = isZh ? '没有匹配的模组' : 'No matching mods';
+      empty.textContent = t('collection.noMatches');
       listWrap.appendChild(empty);
       return;
     }
@@ -6061,9 +7231,9 @@ function renderCollectionResult() {
       metaParts.push(`#${item.workshopId}`);
       if (item.fileSize > 0) metaParts.push(formatBytesHuman(item.fileSize));
       const upd = formatUnixDate(item.timeUpdated);
-      if (upd) metaParts.push(`${isZh ? '更新' : 'Upd'} ${upd}`);
-      const subs = formatSubsCount(item.subscriptions, isZh);
-      if (subs) metaParts.push(`${isZh ? '订阅' : 'Subs'} ${subs}`);
+      if (upd) metaParts.push(t('collection.metaUpdated', { date: upd }));
+      const subs = formatSubsCount(item.subscriptions);
+      if (subs) metaParts.push(t('collection.metaSubs', { count: subs }));
       for (const p of metaParts) {
         const sp = document.createElement('span');
         sp.textContent = p;
@@ -6079,7 +7249,7 @@ function renderCollectionResult() {
         btn.className = 'btn';
         btn.style.padding = '4px 10px';
         btn.style.fontSize = '12px';
-        btn.textContent = localMod ? (isZh ? '工坊页' : 'Workshop') : t('collection.subscribe');
+        btn.textContent = localMod ? t('collection.workshopBtn') : t('collection.subscribe');
         btn.addEventListener('click', () => window.api.openExternal(item.url));
         rowActions.appendChild(btn);
       }
@@ -6105,7 +7275,7 @@ function renderCollectionResult() {
   const searchInput = document.createElement('input');
   searchInput.type = 'text';
   searchInput.className = 'collection-search-input';
-  searchInput.placeholder = isZh ? '筛选模组名 / 标签 / ID...' : 'Filter by name, tag, or ID...';
+  searchInput.placeholder = t('collection.searchPlaceholder');
   searchInput.value = collectionSearchQuery;
   searchInput.addEventListener('input', () => {
     collectionSearchQuery = searchInput.value;
@@ -6339,7 +7509,25 @@ function clampMenuPosition(menu, x, y) {
 }
 
 function showContextMenu(x, y, catId) {
+  hideContextMenu();
   contextTarget = catId;
+  const vis = window.BeepSelection.getColumnMenuVisibility(catId, UNCATEGORIZED);
+  const toggleAction = (action, show) => {
+    const el = contextMenu.querySelector(`[data-action="${action}"]`);
+    if (el) el.classList.toggle('hidden', !show);
+  };
+  toggleAction('rename', vis.rename);
+  toggleAction('color', vis.color);
+  toggleAction('enable-all', vis.enableAll);
+  toggleAction('disable-all', vis.disableAll);
+  toggleAction('select-all', vis.selectAll);
+  toggleAction('quick-sort', vis.quickSort);
+  toggleAction('move-earlier', vis.moveEarlier);
+  toggleAction('move-later', vis.moveLater);
+  toggleAction('delete', vis.deleteCat);
+  contextMenu.querySelectorAll('[data-cat-only="1"]').forEach((el) => {
+    el.classList.toggle('hidden', !vis.showCatSeparators);
+  });
   clampMenuPosition(contextMenu, x, y);
 }
 
@@ -6354,6 +7542,43 @@ function hideContextMenu() {
   modContextTarget = null;
 }
 
+document.getElementById('mod-context-enable').addEventListener('click', () => {
+  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  hideContextMenu();
+  setModsActiveBulk(targets, true);
+});
+
+document.getElementById('mod-context-disable').addEventListener('click', () => {
+  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  hideContextMenu();
+  setModsActiveBulk(targets, false);
+});
+
+document.getElementById('mod-context-ignore')?.addEventListener('click', () => {
+  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  hideContextMenu();
+  setModsIgnoredBulk(targets, true);
+});
+
+document.getElementById('mod-context-unignore')?.addEventListener('click', () => {
+  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  hideContextMenu();
+  setModsIgnoredBulk(targets, false);
+});
+
+document.getElementById('mod-context-clear-selection').addEventListener('click', () => {
+  hideContextMenu();
+  clearMultiSelection();
+});
+
 document.getElementById('mod-context-open-folder').addEventListener('click', () => {
   if (modContextTarget && modContextTarget.filePath) {
     window.api.showInFolder(modContextTarget.filePath);
@@ -6362,12 +7587,13 @@ document.getElementById('mod-context-open-folder').addEventListener('click', () 
 });
 
 document.getElementById('mod-context-create-links').addEventListener('click', async () => {
-  const bulkMods = selectedMods.size > 1
-    ? mods.filter(m => selectedMods.has(m.filename))
+  const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
     : (modContextTarget ? [modContextTarget] : []);
-  const steamMods = bulkMods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
+  const targetIsIgnored = bulkMods.length > 0 && bulkMods.every((m) => ignoredMods.has(m.filename));
   hideContextMenu();
-  if (steamMods.length === 0) return;
+  if (targetIsIgnored) return;
+  if (bulkMods.length === 0) return;
 
   setStatus(t('status.creatingLinks', { count: steamMods.length }));
   try {
@@ -6375,15 +7601,15 @@ document.getElementById('mod-context-create-links').addEventListener('click', as
       gamePath: config.gamePath,
       mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
     });
-    applyCreateLinksResult(result);
+    await applyCreateLinksResult(result);
   } catch (err) {
     setStatus(t('status.linkError', { error: err.message }), 'error');
   }
 });
 
 document.getElementById('mod-context-remove-links').addEventListener('click', async () => {
-  const bulkMods = selectedMods.size > 1
-    ? mods.filter(m => selectedMods.has(m.filename))
+  const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
     : (modContextTarget ? [modContextTarget] : []);
   const steamMods = bulkMods.filter(m => m.source === 'steam' && !m.shadowed && linkedMods.has(m.filename));
   hideContextMenu();
@@ -6419,42 +7645,30 @@ sendToEl.addEventListener('keydown', (e) => {
   e.preventDefault();
   const input = e.target;
   const pos = parseInt(input.value, 10);
-  if (!modContextTarget || isNaN(pos)) return;
+  if (!modContextTarget || Number.isNaN(pos)) return;
 
   const mod = modContextTarget;
 
-  // Build global ordered list of active mods (same order as renderColumns)
+  // Build global ordered list of active primary mods (same order as renderColumns)
   const sorted = [...categories].sort((a, b) => a.order - b.order);
   const allCats = [...sorted, { id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' }];
   const globalList = []; // { filename, category }
   for (const cat of allCats) {
     for (const m of getModsForCategory(cat.id)) {
-      if (m.active) globalList.push({ filename: m.filename, category: cat.id });
+      if (isActiveSlot(m)) globalList.push({ filename: m.filename, category: cat.id });
     }
   }
 
-  const maxPos = globalList.length;
-  const targetIdx = Math.max(1, Math.min(pos, maxPos)) - 1; // 0-indexed
-
-  // Find what category the target position belongs to
-  const targetEntry = globalList[targetIdx];
-  const targetCatId = targetEntry.category;
-
-  // Insert after the mod at targetIdx (so the moved mod lands at that number).
-  // moveMod inserts *before* a filename, so we pass the next mod in the same category.
-  const globalListWithoutMod = globalList.filter(e => e.filename !== mod.filename);
-  const adjustedIdx = globalListWithoutMod.findIndex(e => e.filename === targetEntry.filename);
-  // Find the next mod in the same category after the target position
-  let afterFilename = null;
-  for (let i = adjustedIdx + 1; i < globalListWithoutMod.length; i++) {
-    if (globalListWithoutMod[i].category === targetCatId) {
-      afterFilename = globalListWithoutMod[i].filename;
-      break;
-    }
+  const placement = window.BeepSelection.computeSendToInsertion(globalList, mod.filename, pos);
+  if (placement.empty) {
+    setStatus(t('status.noActiveForSendTo'), 'info');
+    hideContextMenu();
+    return;
   }
+  if (!placement.ok) return;
 
-  // Move the mod — afterFilename=null means append to end of category
-  moveMod(mod, targetCatId, afterFilename);
+  pushUndo();
+  moveMod(mod, placement.targetCategory, placement.insertBeforeFilename, true);
   syncModCategories();
   persistConfig();
   renderColumns();
@@ -6465,16 +7679,73 @@ function showModContextMenu(x, y, mod) {
   hideContextMenu();
   modContextTarget = mod;
 
-  // Get all selected mods for bulk move
-  const bulkMods = selectedMods.size > 1
-    ? mods.filter((m) => selectedMods.has(m.filename))
+  // Get all selected mods for bulk actions
+  const bulkMods = (selectedMods.size > 1 && selectedMods.has(mod.filename))
+    ? getSelectedPrimaryMods()
     : [mod];
+
+  // Enable / Disable / Ignore / Clear Selection / Single-mod items
+  const menuState = window.BeepSelection.getModMenuState(bulkMods);
+  const allIgnored = bulkMods.length > 0 && bulkMods.every((m) => ignoredMods.has(m.filename));
+  const enableItem = document.getElementById('mod-context-enable');
+  const disableItem = document.getElementById('mod-context-disable');
+  const toggleSep = document.getElementById('mod-context-toggle-separator');
+  const openFolderItem = document.getElementById('mod-context-open-folder');
+  const sendSep = document.getElementById('mod-context-send-sep');
+  const sendRow = document.getElementById('mod-context-send-row');
+  const moveLabel = modContextMenu.querySelector('[data-i18n="category.moveTo"]');
+  const ignoreSep = document.getElementById('mod-context-ignore-sep');
+  const ignoreItem = document.getElementById('mod-context-ignore');
+  const unignoreItem = document.getElementById('mod-context-unignore');
+  const clearSep = document.getElementById('mod-context-clear-sep');
+  const clearItem = document.getElementById('mod-context-clear-selection');
+
+  const showEnable = !allIgnored && menuState.showEnable;
+  const showDisable = !allIgnored && menuState.showDisable;
+  enableItem.classList.toggle('hidden', !showEnable);
+  if (showEnable) {
+    enableItem.textContent = menuState.isBulk
+      ? t('context.enableSelectedCount', { count: menuState.enableCount })
+      : t('context.enableMod');
+  }
+  disableItem.classList.toggle('hidden', !showDisable);
+  if (showDisable) {
+    disableItem.textContent = menuState.isBulk
+      ? t('context.disableSelectedCount', { count: menuState.disableCount })
+      : t('context.disableMod');
+  }
+  toggleSep.classList.toggle('hidden', !showEnable && !showDisable);
+  openFolderItem.classList.toggle('hidden', !menuState.showSingleActions);
+  sendSep.classList.toggle('hidden', allIgnored || !menuState.showSingleActions);
+  sendRow.classList.toggle('hidden', allIgnored || !menuState.showSingleActions);
+  if (moveLabel) {
+    moveLabel.previousElementSibling?.classList.toggle('hidden', allIgnored);
+    moveLabel.classList.toggle('hidden', allIgnored);
+  }
+  modContextCategories.classList.toggle('hidden', allIgnored);
+
+  if (ignoreSep) ignoreSep.classList.toggle('hidden', false);
+  if (ignoreItem) {
+    ignoreItem.classList.toggle('hidden', allIgnored);
+    ignoreItem.textContent = bulkMods.length > 1
+      ? t('context.ignoreSelectedCount', { count: bulkMods.length })
+      : t('context.ignoreMod');
+  }
+  if (unignoreItem) {
+    unignoreItem.classList.toggle('hidden', !allIgnored);
+    unignoreItem.textContent = bulkMods.length > 1
+      ? t('context.unignoreSelectedCount', { count: bulkMods.length })
+      : t('context.unignoreMod');
+  }
+
+  clearSep.classList.toggle('hidden', !menuState.showClearSelection);
+  clearItem.classList.toggle('hidden', !menuState.showClearSelection);
 
   // Show/hide symlink options based on selection
   const linkSep = document.getElementById('mod-context-link-separator');
   const createLinksItem = document.getElementById('mod-context-create-links');
   const removeLinksItem = document.getElementById('mod-context-remove-links');
-  const steamInSelection = bulkMods.filter(m => m.source === 'steam' && !m.shadowed);
+  const steamInSelection = allIgnored ? [] : bulkMods.filter(m => m.source === 'steam' && !m.shadowed);
   const unlinkedSteam = steamInSelection.filter(m => !linkedMods.has(m.filename));
   const linkedSteam = steamInSelection.filter(m => linkedMods.has(m.filename));
 
@@ -6505,11 +7776,12 @@ function showModContextMenu(x, y, mod) {
   // Send to # — show global load order position range
   const sendToInput = document.getElementById('mod-context-send-to');
   const sendToRange = document.getElementById('mod-context-send-range');
-  const totalActive = mods.filter(m => m.active).length;
+  const totalActive = activePrimaryMods().length;
   sendToInput.value = '';
-  sendToInput.max = totalActive;
-  sendToInput.placeholder = '1';
-  sendToRange.textContent = `(1–${totalActive})`;
+  sendToInput.disabled = totalActive === 0;
+  sendToInput.max = Math.max(1, totalActive);
+  sendToInput.placeholder = totalActive > 0 ? '1' : '0';
+  sendToRange.textContent = totalActive > 0 ? `(1–${totalActive})` : '(0)';
 
   // Build category list
   modContextCategories.innerHTML = '';
@@ -6537,14 +7809,7 @@ function showModContextMenu(x, y, mod) {
     item.appendChild(dot);
     item.appendChild(document.createTextNode(categoryLabel(cat)));
     item.addEventListener('click', () => {
-      pushUndo();
-      for (const m of bulkMods) {
-        moveMod(m, cat.id, null, true);
-      }
-      syncModCategories();
-      persistConfig();
-      renderColumns();
-      selectedMods.clear();
+      moveModsBulkToCategory(bulkMods, cat.id);
       hideContextMenu();
     });
     modContextCategories.appendChild(item);
@@ -6564,13 +7829,31 @@ contextMenu.addEventListener('click', async (e) => {
   const action = e.target.dataset.action;
   if (!action || !contextTarget) return;
 
+  if (action === 'enable-all' || action === 'disable-all') {
+    const turnOn = action === 'enable-all';
+    const colMods = mods.filter((m) => m.category === contextTarget);
+    hideContextMenu();
+    setModsActiveBulk(colMods, turnOn);
+    return;
+  } else if (action === 'select-all') {
+    const targetCat = contextTarget;
+    hideContextMenu();
+    selectAllVisibleInCategory(targetCat);
+    return;
+  } else if (action === 'quick-sort') {
+    hideContextMenu();
+    openQuickSortModal();
+    return;
+  }
+
   const cat = categories.find((c) => c.id === contextTarget);
   if (!cat) return;
 
   if (action === 'rename') {
     hideContextMenu();
     const newName = await showInputModal(t('category.namePrompt'), cat.name);
-    if (newName && newName.trim()) {
+    if (newName && newName.trim() && newName.trim() !== cat.name) {
+      pushUndo();
       cat.name = newName.trim();
       syncModCategories();
       persistConfig();
@@ -6581,17 +7864,6 @@ contextMenu.addEventListener('click', async (e) => {
     colorPicker.value = cat.color;
     colorPicker.dataset.catId = cat.id;
     colorPicker.click();
-  } else if (action === 'enable-all' || action === 'disable-all') {
-    const turnOn = action === 'enable-all';
-    pushUndo();
-    for (const mod of mods) {
-      if (mod.category === cat.id) mod.active = turnOn;
-    }
-    hideContextMenu();
-    syncModCategories();
-    persistConfig();
-    renderColumns();
-    return;
   } else if (action === 'move-earlier' || action === 'move-later') {
     const sorted = [...categories].sort((a, b) => a.order - b.order);
     const idx = sorted.findIndex((c) => c.id === cat.id);
@@ -6661,10 +7933,12 @@ addCategoryBtn.addEventListener('click', () => {
 
   // Create a custom modal with name input + position select
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
+  overlay.className = 'modal-overlay dynamic-modal-overlay';
 
   const box = document.createElement('div');
   box.className = 'modal-box';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
   box.style.minWidth = '320px';
 
   const title = document.createElement('div');
@@ -6674,12 +7948,16 @@ addCategoryBtn.addEventListener('click', () => {
   const nameInput = document.createElement('input');
   nameInput.type = 'text';
   nameInput.className = 'modal-input';
-  nameInput.placeholder = 'Category name...';
+  nameInput.placeholder = t('category.namePlaceholder');
   nameInput.autocomplete = 'off';
   nameInput.style.marginBottom = '10px';
 
+  const errorEl = document.createElement('div');
+  errorEl.className = 'modal-error hidden';
+  errorEl.style.marginBottom = '8px';
+
   const posLabel = document.createElement('div');
-  posLabel.style.cssText = 'font-size:11px;color:#888;margin-bottom:4px;';
+  posLabel.style.cssText = 'font-size:11px;color:#9a9aa8;margin-bottom:4px;';
   posLabel.textContent = t('category.loadBefore');
 
   const posSelect = document.createElement('select');
@@ -6708,24 +7986,44 @@ addCategoryBtn.addEventListener('click', () => {
   okBtn.textContent = t('modal.ok');
 
   buttons.append(cancelBtn, okBtn);
-  box.append(title, nameInput, posLabel, posSelect, buttons);
+  box.append(title, nameInput, errorEl, posLabel, posSelect, buttons);
   overlay.appendChild(box);
   document.body.appendChild(overlay);
   nameInput.focus();
 
-  function close() { document.body.removeChild(overlay); }
+  function onDocKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  }
 
+  function close() {
+    document.removeEventListener('keydown', onDocKey);
+    if (overlay.parentNode) document.body.removeChild(overlay);
+    addCategoryBtn?.focus();
+  }
+
+  document.addEventListener('keydown', onDocKey);
   cancelBtn.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  nameInput.addEventListener('input', () => {
+    errorEl.textContent = '';
+    errorEl.classList.add('hidden');
+  });
 
   nameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') okBtn.click();
-    if (e.key === 'Escape') close();
   });
 
   okBtn.addEventListener('click', () => {
     const name = nameInput.value.trim();
-    if (!name) return;
+    if (!name) {
+      errorEl.textContent = t('category.emptyName');
+      errorEl.classList.remove('hidden');
+      nameInput.focus();
+      return;
+    }
 
     const posId = posSelect.value;
     const insertOrder = posId === '__end__' ? categories.length : categories.find((c) => c.id === posId)?.order ?? categories.length;
@@ -6757,6 +8055,7 @@ resetCategoriesBtn.addEventListener('click', async () => {
   const confirmed = await showConfirmModal(t('confirm.resetCategories'), true);
   if (!confirmed) return;
 
+  pushUndo();
   // Move all mods to uncategorized
   for (const mod of mods) {
     mod.category = UNCATEGORIZED;
@@ -6789,28 +8088,49 @@ const tabPacks = document.getElementById('tab-packs');
 const tabWorkshop = document.getElementById('tab-workshop');
 const detailView = document.getElementById('detail-view');
 const modpageView = document.getElementById('modpage-view');
+const modpageEmpty = document.getElementById('modpage-empty');
 const tutorialView = document.getElementById('tutorial-view');
 const conflictsView = document.getElementById('conflicts-view');
 const guideView = document.getElementById('guide-view');
 const packsView = document.getElementById('packs-view');
 const workshopView = document.getElementById('workshop-view');
 
+function syncModpageState() {
+  const modpageActive = tabModpage.classList.contains('active');
+  if (selectedMod && selectedMod.url) {
+    if (modpageActive) modpageView.src = selectedMod.url;
+    modpageView.classList.toggle('hidden', !modpageActive);
+    modpageEmpty?.classList.add('hidden');
+  } else {
+    modpageView.src = 'about:blank';
+    modpageView.classList.add('hidden');
+    if (modpageEmpty) {
+      modpageEmpty.textContent = t('detail.noModPage');
+      modpageEmpty.classList.toggle('hidden', !modpageActive);
+    }
+  }
+}
+
 function switchTab(activeTab) {
   const tabs = [tabDetails, tabModpage, tabTutorial, tabConflicts, tabGuide, tabPacks, tabWorkshop];
   const views = [detailView, modpageView, tutorialView, conflictsView, guideView, packsView, workshopView];
-  tabs.forEach((t, i) => {
-    t.classList.toggle('active', t === activeTab);
-    views[i].classList.toggle('hidden', t !== activeTab);
+  tabs.forEach((tabEl, i) => {
+    const selected = tabEl === activeTab;
+    tabEl.classList.toggle('active', selected);
+    tabEl.setAttribute('aria-selected', String(selected));
+    views[i].classList.toggle('hidden', !selected);
   });
+  if (activeTab === tabModpage) {
+    syncModpageState();
+  } else {
+    modpageEmpty?.classList.add('hidden');
+  }
 }
 
 tabDetails.addEventListener('click', () => switchTab(tabDetails));
 tabTutorial.addEventListener('click', () => switchTab(tabTutorial));
 tabGuide.addEventListener('click', () => switchTab(tabGuide));
 tabModpage.addEventListener('click', () => {
-  if (selectedMod && selectedMod.url) {
-    modpageView.src = selectedMod.url;
-  }
   switchTab(tabModpage);
 });
 tabConflicts.addEventListener('click', () => {
@@ -6846,6 +8166,7 @@ savePackBtn.addEventListener('click', async () => {
     categories: JSON.parse(JSON.stringify(categories)),
     modCategories: { ...modCategories },
     modOrders: JSON.parse(JSON.stringify(modOrders)),
+    modNotes: { ...modNotes },
     activeMods: activePrimaryMods().map((m) => m.filename),
   };
 
@@ -6878,17 +8199,20 @@ async function refreshPacksList() {
     const meta = document.createElement('div');
     meta.className = 'pack-meta';
     const date = new Date(pack.savedAt);
-    meta.textContent = `${pack.activeMods?.length || 0} mods \u00B7 ${date.toLocaleDateString()}`;
+    meta.textContent = t('packs.meta', {
+      count: pack.activeMods?.length || 0,
+      date: date.toLocaleDateString(),
+    });
     info.append(nameEl, meta);
 
     const actions = document.createElement('div');
     actions.className = 'pack-actions';
 
     const loadBtn = document.createElement('button');
-    loadBtn.className = 'btn btn-primary';
+    loadBtn.className = 'btn';
     loadBtn.textContent = t('packs.load');
     loadBtn.addEventListener('click', async () => {
-      const confirmed = await showConfirmModal(t('confirm.loadPack', { name: pack.name }));
+      const confirmed = await showConfirmModal(t('confirm.loadPack', { name: pack.name }), true);
       if (!confirmed) return;
       applyPack(pack);
     });
@@ -6912,10 +8236,13 @@ async function refreshPacksList() {
 
 async function applyPack(pack) {
   pushUndo();
-  // Restore categories
-  categories = pack.categories || [];
-  modCategories = pack.modCategories || {};
-  modOrders = pack.modOrders || {};
+  // Restore categories, orders, and notes
+  categories = cloneJson(pack.categories || []);
+  modCategories = { ...(pack.modCategories || {}) };
+  modOrders = cloneJson(pack.modOrders || {});
+  if (pack.modNotes && typeof pack.modNotes === 'object') {
+    modNotes = { ...pack.modNotes };
+  }
 
   // Restore active/inactive state
   const activeSet = new Set(pack.activeMods || []);
@@ -6923,27 +8250,22 @@ async function applyPack(pack) {
     mod.active = activeSet.has(mod.filename);
   }
 
+  conflictData = null;
+  conflictsStale = false;
   applyCategoriesToMods();
+  sanitizeModOrders();
   syncModCategories();
   await persistConfig();
   renderColumns();
 
-  const activeCount = activePrimaryMods().length;
-  modCount.textContent = `${uniqueModCount()} mods, ${activeCount} active`;
   setStatus(t('status.packLoaded', { name: pack.name }), 'success');
 }
 
 // ===== AI Sort =====
 
-// AI Sort Guide modal (kept for reference, opened from tutorial)
-const aiGuideModal = document.getElementById('ai-guide-modal');
-const aiGuideClose = document.getElementById('ai-guide-close');
-if (aiGuideClose) {
-  aiGuideClose.addEventListener('click', () => {
-    aiGuideModal.classList.add('hidden');
-  });
-}
-
+const aiExportModal = document.getElementById('ai-export-modal');
+const aiImportModal = document.getElementById('ai-import-modal');
+let activeAiImportClose = null;
 const aiExportBtn = document.getElementById('ai-export-btn');
 const aiImportBtn = document.getElementById('ai-import-btn');
 
@@ -6977,21 +8299,33 @@ function showExportChoiceModal() {
     const batchCount = Math.max(1, Math.ceil(activeMods.length / BATCH_SIZE));
 
     const uncatCountEl = document.getElementById('ai-export-uncat-count');
-    if (uncatCount > 50) {
-      uncatCountEl.textContent = `${uncatCount} mods — not recommended, use Compact instead`;
-      uncatBtn.classList.add('export-not-recommended');
-    } else {
-      uncatCountEl.textContent = `${uncatCount} mods to sort, ${sortedCount} already placed`;
+    const noUncat = uncatCount === 0;
+    if (noUncat) {
+      uncatCountEl.textContent = t('aiExport.countUncatEmpty', { sorted: sortedCount });
       uncatBtn.classList.remove('export-not-recommended');
+      uncatBtn.classList.add('is-disabled');
+      uncatCompactBtn.classList.add('is-disabled');
+      document.getElementById('ai-export-uncat-compact-count').textContent =
+        t('aiExport.countUncatEmpty', { sorted: sortedCount });
+    } else {
+      uncatBtn.classList.remove('is-disabled');
+      uncatCompactBtn.classList.remove('is-disabled');
+      if (uncatCount > 50) {
+        uncatCountEl.textContent = t('aiExport.countUncatNotRec', { count: uncatCount });
+        uncatBtn.classList.add('export-not-recommended');
+      } else {
+        uncatCountEl.textContent = t('aiExport.countUncat', { count: uncatCount, sorted: sortedCount });
+        uncatBtn.classList.remove('export-not-recommended');
+      }
+      document.getElementById('ai-export-uncat-compact-count').textContent =
+        t('aiExport.countUncatCompact', { count: uncatCount });
     }
-    document.getElementById('ai-export-uncat-compact-count').textContent =
-      `${uncatCount} mods to sort — compact, single file`;
     document.getElementById('ai-export-compact-count').textContent =
-      `${activeMods.length} mods — compact format, single file`;
+      t('aiExport.countCompact', { count: activeMods.length });
     document.getElementById('ai-export-all-count').textContent =
-      `${activeMods.length} mods — full descriptions`;
+      t('aiExport.countAll', { count: activeMods.length });
     document.getElementById('ai-export-split-count').textContent =
-      `${activeMods.length} mods — auto-split into ≤50 KB files (cleaned descriptions)`;
+      t('aiExport.countSplit', { count: activeMods.length });
 
     if (modsToSort > 100) {
       warning.classList.remove('hidden');
@@ -7008,24 +8342,208 @@ function showExportChoiceModal() {
       compactBtn.removeEventListener('click', onCompact);
       allBtn.removeEventListener('click', onAll);
       splitBtn.removeEventListener('click', onSplit);
+      uncatBtn.removeEventListener('keydown', onCardKey);
+      uncatCompactBtn.removeEventListener('keydown', onCardKey);
+      compactBtn.removeEventListener('keydown', onCardKey);
+      allBtn.removeEventListener('keydown', onCardKey);
+      splitBtn.removeEventListener('keydown', onCardKey);
       cancelBtn.removeEventListener('click', onCancel);
+      overlay.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
     }
 
-    function onUncat() { cleanup(); resolve('uncategorized'); }
-    function onUncatCompact() { cleanup(); resolve('uncategorized-compact'); }
+    function onUncat() { if (!noUncat) { cleanup(); resolve('uncategorized'); } }
+    function onUncatCompact() { if (!noUncat) { cleanup(); resolve('uncategorized-compact'); } }
     function onCompact() { cleanup(); resolve('compact'); }
     function onAll() { cleanup(); resolve('all'); }
     function onSplit() { cleanup(); resolve('split'); }
     function onCancel() { cleanup(); resolve(null); }
+    function onBackdrop(e) { if (e.target === overlay) onCancel(); }
+    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } }
+    function onCardKey(e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.currentTarget.click();
+      }
+    }
 
     uncatBtn.addEventListener('click', onUncat);
     uncatCompactBtn.addEventListener('click', onUncatCompact);
     compactBtn.addEventListener('click', onCompact);
     allBtn.addEventListener('click', onAll);
     splitBtn.addEventListener('click', onSplit);
+    uncatBtn.addEventListener('keydown', onCardKey);
+    uncatCompactBtn.addEventListener('keydown', onCardKey);
+    compactBtn.addEventListener('keydown', onCardKey);
+    allBtn.addEventListener('keydown', onCardKey);
+    splitBtn.addEventListener('keydown', onCardKey);
     cancelBtn.addEventListener('click', onCancel);
+    overlay.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
   });
 }
+
+// ===== Quick Sort (Tags, Keywords & Dependency Rules) =====
+
+const quickSortModal = document.getElementById('quick-sort-modal');
+const quickSortSummary = document.getElementById('quick-sort-summary');
+const quickSortBody = document.getElementById('quick-sort-body');
+const quickSortCancelBtn = document.getElementById('quick-sort-cancel-btn');
+const quickSortApplyBtn = document.getElementById('quick-sort-apply-btn');
+const quickSortMenuBtn = document.getElementById('quick-sort-btn');
+
+let quickSortPending = null;
+
+function closeQuickSortModal() {
+  quickSortPending = null;
+  quickSortModal?.classList.add('hidden');
+}
+
+quickSortCancelBtn?.addEventListener('click', closeQuickSortModal);
+quickSortModal?.addEventListener('click', (e) => {
+  if (e.target === quickSortModal) closeQuickSortModal();
+});
+
+quickSortMenuBtn?.addEventListener('click', () => {
+  closeDropdowns();
+  openQuickSortModal();
+});
+
+async function openQuickSortModal() {
+  if (!quickSortModal || !window.BeepQuickSort) return;
+  const allUncat = window.BeepSelection.dedupePrimaryMods(
+    mods.filter((m) => (m.category || UNCATEGORIZED) === UNCATEGORIZED && !m.shadowed && !ignoredMods.has(m.filename)),
+  );
+  const activeUncat = allUncat.filter((m) => m.active);
+  const targetMods = activeUncat.length > 0 ? activeUncat : allUncat;
+
+  if (targetMods.length === 0) {
+    setStatus(t('status.allSorted'), 'success');
+    return;
+  }
+
+  quickSortPending = null;
+  quickSortSummary.textContent = t('quickSort.fetching');
+  quickSortBody.innerHTML = '';
+  quickSortApplyBtn.disabled = true;
+  quickSortModal.classList.remove('hidden');
+
+  const workshopIds = [...new Set(
+    targetMods.filter((m) => m.source === 'steam').map(getWorkshopId).filter(Boolean),
+  )];
+  let workshopDetails = {};
+  if (workshopIds.length > 0 && window.api?.fetchWorkshopDetails) {
+    try {
+      workshopDetails = await window.api.fetchWorkshopDetails(workshopIds);
+    } catch {
+      workshopDetails = {};
+    }
+  }
+
+  ensureDefaultCategories();
+  const plan = window.BeepQuickSort.classifyModsForQuickSort(
+    targetMods,
+    categories,
+    workshopDetails || {},
+    mods,
+  );
+  quickSortPending = plan;
+  quickSortBody.innerHTML = '';
+
+  quickSortSummary.textContent = t('quickSort.summary', {
+    matched: plan.matched.length,
+    total: targetMods.length,
+    unmatched: plan.unmatched.length,
+  });
+
+  if (plan.matched.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'health-empty';
+    empty.textContent = t('quickSort.noneMatched');
+    quickSortBody.appendChild(empty);
+  } else {
+    quickSortApplyBtn.disabled = false;
+    for (const item of plan.matched) {
+      const row = document.createElement('label');
+      row.className = 'quick-sort-row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = true;
+      cb.dataset.filename = item.filename;
+
+      const name = document.createElement('span');
+      name.className = 'quick-sort-name';
+      name.textContent = item.displayName;
+      name.title = item.filename;
+
+      const arrow = document.createElement('span');
+      arrow.className = 'quick-sort-arrow';
+      arrow.textContent = '\u2192';
+
+      const catBadge = document.createElement('span');
+      catBadge.className = 'quick-sort-cat';
+      const catObj = categories.find((c) => c.id === item.targetCatId);
+      catBadge.textContent = catObj ? categoryLabel(catObj) : item.targetCatName;
+
+      const reason = document.createElement('span');
+      reason.className = 'quick-sort-reason';
+      const reasonKey = item.reasonType === 'tag'
+        ? 'quickSort.reasonTag'
+        : item.reasonType === 'dependency'
+          ? 'quickSort.reasonDependency'
+          : 'quickSort.reasonKeyword';
+      reason.textContent = t(reasonKey, { value: item.reasonDetail });
+
+      row.append(cb, name, arrow, catBadge, reason);
+      quickSortBody.appendChild(row);
+    }
+  }
+
+  if (plan.unmatched.length > 0) {
+    const unTitle = document.createElement('div');
+    unTitle.className = 'quick-sort-unmatched-title';
+    unTitle.textContent = t('quickSort.unmatchedTitle', { count: plan.unmatched.length });
+    quickSortBody.appendChild(unTitle);
+    for (const u of plan.unmatched) {
+      const row = document.createElement('div');
+      row.className = 'quick-sort-row';
+      const name = document.createElement('span');
+      name.className = 'quick-sort-name';
+      name.textContent = u.displayName;
+      name.title = u.filename;
+      row.appendChild(name);
+      quickSortBody.appendChild(row);
+    }
+  }
+}
+
+quickSortApplyBtn?.addEventListener('click', () => {
+  if (!quickSortPending) return;
+  const checked = new Set(
+    [...quickSortBody.querySelectorAll('input[type="checkbox"]:checked')].map((cb) => cb.dataset.filename),
+  );
+  const items = quickSortPending.matched.filter((item) => checked.has(item.filename));
+  closeQuickSortModal();
+  if (items.length === 0) {
+    setStatus(t('status.quickSortNone'), 'info');
+    return;
+  }
+
+  pushUndo();
+  let moved = 0;
+  for (const item of items) {
+    const mod = mods.find((m) => m.filename === item.filename && !m.shadowed)
+      || mods.find((m) => m.filename === item.filename);
+    if (mod) {
+      moveMod(mod, item.targetCatId, null, true);
+      moved += 1;
+    }
+  }
+  syncModCategories();
+  persistConfig();
+  renderColumns();
+  setStatus(t('status.quickSorted', { count: moved }), 'success');
+});
 
 function buildPromptHeader(catNames, expectedCount, endMarker) {
   let h = '';
@@ -7239,20 +8757,25 @@ function buildConflictSummarySection(focusFilenames = null) {
   return s;
 }
 
-function setAiExportProgress(stepText, detailText = '') {
+let aiExportCancelId = 0;
+
+function setAiExportProgress(stepText, detailText = '', onCancel = null) {
   let overlay = document.getElementById('ai-export-progress-overlay');
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.id = 'ai-export-progress-overlay';
     overlay.className = 'modal-overlay';
-    overlay.style.zIndex = '1200';
+    overlay.style.zIndex = 'var(--z-progress, 4000)';
     overlay.innerHTML = `
-      <div class="modal-box" style="max-width:420px;text-align:center;padding:24px 28px;">
+      <div class="modal-box" role="dialog" aria-modal="true" style="max-width:420px;text-align:center;padding:24px 28px;">
         <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px;">
           <span class="ai-export-spinner" style="width:18px;height:18px;border:2.5px solid rgba(255,255,255,0.2);border-top-color:var(--accent,#d4a03a);border-radius:50%;display:inline-block;animation:spin 0.8s linear infinite;"></span>
           <strong id="ai-export-progress-title" style="font-size:15px;"></strong>
         </div>
-        <div id="ai-export-progress-detail" style="font-size:12.5px;color:var(--text-muted,#a0a4b0);line-height:1.5;"></div>
+        <div id="ai-export-progress-detail" style="font-size:12.5px;color:var(--text-muted,#a0a4b0);line-height:1.5;margin-bottom:14px;"></div>
+        <div class="modal-buttons" style="justify-content:center;margin-top:0;">
+          <button type="button" id="ai-export-progress-cancel" class="btn"></button>
+        </div>
       </div>`;
     if (!document.getElementById('ai-export-spinner-style')) {
       const st = document.createElement('style');
@@ -7264,8 +8787,14 @@ function setAiExportProgress(stepText, detailText = '') {
   }
   const titleEl = document.getElementById('ai-export-progress-title');
   const detailEl = document.getElementById('ai-export-progress-detail');
+  const cancelBtn = document.getElementById('ai-export-progress-cancel');
   if (titleEl) titleEl.textContent = stepText;
   if (detailEl) detailEl.textContent = detailText;
+  if (cancelBtn) {
+    cancelBtn.textContent = t('aiExport.skipOrCancel');
+    cancelBtn.classList.toggle('hidden', typeof onCancel !== 'function');
+    cancelBtn.onclick = typeof onCancel === 'function' ? onCancel : null;
+  }
   overlay.classList.remove('hidden');
 }
 
@@ -7300,26 +8829,35 @@ aiExportBtn.addEventListener('click', async () => {
   }
 
   const modsToDescribe = (choice === 'all' || choice === 'compact' || choice === 'split') ? activeMods : uncatMods;
-  const isZh = (typeof currentLocale === 'string' && currentLocale.toLowerCase().startsWith('zh'));
   const origBtnText = aiExportBtn.textContent;
+  const runId = ++aiExportCancelId;
+  const isCancelled = () => aiExportCancelId !== runId;
+  const cancelExport = () => {
+    aiExportCancelId++;
+    hideAiExportProgress();
+    setStatus(t('status.exportCancelled'));
+  };
+
   aiExportBtn.disabled = true;
   aiExportBtn.dataset.busy = '1';
-  aiExportBtn.textContent = isZh ? '导出中...' : 'Exporting...';
+  aiExportBtn.textContent = t('aiExport.exporting');
 
   try {
     // Step 1: Ensure fresh binary conflict data so AI can make informed conflict-resolution decisions.
     if (!conflictData || conflictsStale) {
-      const scanMsg = isZh ? '步骤 1/3：正在扫描模组冲突...' : 'Step 1/3: Scanning mod conflicts...';
+      const scanMsg = t('aiExport.step1Title');
       setBusy(scanMsg);
       setAiExportProgress(
         scanMsg,
-        isZh ? `正在分析 ${activeMods.length} 个已启用模组的记录覆盖关系，请稍候` : `Analyzing record overlaps across ${activeMods.length} active mods...`
+        t('aiExport.step1Detail', { count: activeMods.length }),
+        cancelExport,
       );
       try {
         await runConflictCheck();
       } catch {
         // Non-fatal: still allow AI prompt export if conflict scan fails or is cancelled.
       }
+      if (isCancelled()) return;
     }
 
     const workshopIds = modsToDescribe
@@ -7330,21 +8868,21 @@ aiExportBtn.addEventListener('click', async () => {
     // Step 2: Fetch Steam Workshop descriptions (runConflictCheck clears busy on finish, so re-assert it here).
     let workshopDetails = {};
     if (workshopIds.length > 0) {
-      const fetchMsg = isZh
-        ? `步骤 2/3：正在获取 Steam 简介（${workshopIds.length} 个模组）...`
-        : `Step 2/3: Fetching Steam descriptions (${workshopIds.length} mods)...`;
+      const fetchMsg = t('aiExport.step2Title', { count: workshopIds.length });
       setBusy(fetchMsg);
       setAiExportProgress(
         fetchMsg,
-        isZh ? '正在从 Steam 创意工坊拉取模组标签与简介，通常需要 3–10 秒' : 'Fetching Workshop tags and descriptions from Steam (typically 3–10s)...'
+        t('aiExport.step2Detail'),
+        cancelExport,
       );
       workshopDetails = await window.api.fetchWorkshopDetails(workshopIds);
+      if (isCancelled()) return;
     }
 
     // Step 3: Build content
-    const buildMsg = isZh ? '步骤 3/3：正在生成导出内容...' : 'Step 3/3: Generating export content...';
+    const buildMsg = t('aiExport.step3Title');
     setBusy(buildMsg);
-    setAiExportProgress(buildMsg, isZh ? '正在组装排序提示词与冲突数据' : 'Building sort prompt and conflict summary...');
+    setAiExportProgress(buildMsg, t('aiExport.step3Detail'), cancelExport);
 
   if (choice === 'split') {
     // === SPLIT MODE — dedicated folder containing <=50 KB batch files ===
@@ -7377,9 +8915,9 @@ aiExportBtn.addEventListener('click', async () => {
       return;
     }
 
-    const saveMsg = isZh ? `正在写入 ${batches.length} 个分批文件...` : `Writing ${batches.length} batch files...`;
+    const saveMsg = t('aiExport.stepSaveTitle', { count: batches.length });
     setBusy(saveMsg);
-    setAiExportProgress(saveMsg, isZh ? '正在创建专属导出文件夹并写入所有批次' : 'Creating dedicated batch folder and writing files...');
+    setAiExportProgress(saveMsg, t('aiExport.stepSaveDetail'));
 
     const sep = parentDir.includes('\\') ? '\\' : '/';
     const now = new Date();
@@ -7503,8 +9041,10 @@ aiImportBtn.addEventListener('click', () => {
 
   function cleanup() {
     overlay.classList.add('hidden');
+    if (activeAiImportClose === onCancel) activeAiImportClose = null;
     okBtn.removeEventListener('click', onOk);
     cancelBtn.removeEventListener('click', onCancel);
+    overlay.removeEventListener('click', onBackdrop);
   }
 
   function fail(message) {
@@ -7513,8 +9053,10 @@ aiImportBtn.addEventListener('click', () => {
   }
 
   function onCancel() { cleanup(); }
+  function onBackdrop(e) { if (e.target === overlay) onCancel(); }
+  activeAiImportClose = onCancel;
 
-  function onOk() {
+  async function onOk() {
     let parsed;
     try {
       parsed = parseAiResponse(textarea.value);
@@ -7546,18 +9088,30 @@ aiImportBtn.addEventListener('click', () => {
         missing: result.missing.length,
         categories: result.unknownCategories.length,
       }), 'error');
-      // Details go to the console — the status bar only has room for the summary.
+      const lines = [];
       if (result.unknownCategories.length) {
-        console.warn('[BEEP Plus] Unknown AI categories:', result.unknownCategories);
+        lines.push(t('aiImport.unknownCategoriesLine', {
+          list: result.unknownCategories.slice(0, 10).join(', '),
+        }));
       }
       if (result.missing.length) {
-        console.warn('[BEEP Plus] Filenames not found:', result.missing.slice(0, 25));
+        lines.push(t('aiImport.missingFilesLine', {
+          list: result.missing.slice(0, 10).join(', '),
+        }));
+      }
+      if (lines.length > 0) {
+        await showConfirmModal(
+          t('aiImport.partialReportTitle', { matched: result.matched, details: lines.join('\n') }),
+          false,
+          { confirmLabel: t('modal.ok'), cancelLabel: t('health.close') },
+        );
       }
     }
   }
 
   okBtn.addEventListener('click', onOk);
   cancelBtn.addEventListener('click', onCancel);
+  overlay.addEventListener('click', onBackdrop);
 });
 
 // --- AI response parsing ------------------------------------------------
@@ -7706,12 +9260,11 @@ function applyAiAssignments(parsed) {
     }
     const valid = [];
     for (const filename of filenames) {
-      if (!knownFilenames.has(filename)) continue;
+      if (!knownFilenames.has(filename) || ignoredMods.has(filename)) continue;
       valid.push(filename);
       for (const m of mods) {
         if (m.filename === filename) m.category = catId;
       }
-      setModActive(filename, true);
       if (catId !== UNCATEGORIZED) modCategories[filename] = catId;
       else delete modCategories[filename];
       for (const key of Object.keys(modOrders)) {
@@ -7747,13 +9300,30 @@ function applyAiAssignments(parsed) {
 // so switching mods mid-edit cannot lose text.
 
 const detailNoteInput = document.getElementById('detail-note');
+const detailNoteStatus = document.getElementById('detail-note-status');
 let notePersistTimer = null;
+let noteSavedFadeTimer = null;
+
+async function persistNotesNow() {
+  if (notePersistTimer) {
+    clearTimeout(notePersistTimer);
+    notePersistTimer = null;
+  }
+  await persistConfig();
+  if (detailNoteStatus) {
+    detailNoteStatus.textContent = t('detail.noteSaved');
+    if (noteSavedFadeTimer) clearTimeout(noteSavedFadeTimer);
+    noteSavedFadeTimer = setTimeout(() => {
+      if (detailNoteStatus) detailNoteStatus.textContent = '';
+    }, 1800);
+  }
+}
 
 function schedulePersistNotes() {
+  if (detailNoteStatus) detailNoteStatus.textContent = t('detail.noteSaving');
   if (notePersistTimer) clearTimeout(notePersistTimer);
   notePersistTimer = setTimeout(() => {
-    notePersistTimer = null;
-    persistConfig();
+    persistNotesNow();
   }, 400);
 }
 
@@ -7766,10 +9336,12 @@ if (detailNoteInput) {
     schedulePersistNotes();
   });
 
-  // Re-render only when the "has a note" marker actually changes, so typing
-  // does not rebuild the columns underneath the cursor.
+  // Flush pending note edits immediately on blur, and re-render only if note badge state flipped.
   detailNoteInput.addEventListener('blur', () => {
     if (!selectedMod) return;
+    if (notePersistTimer) {
+      persistNotesNow();
+    }
     const hasNote = Boolean((modNotes[selectedMod.filename] || '').trim());
     if (hasNote !== Boolean(selectedMod.__noteShown)) {
       selectedMod.__noteShown = hasNote;
@@ -7840,17 +9412,32 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
     minimizedCategories.delete(catId);
   }
 
+  // Clear blocking visibility filters if they would hide the target mod.
+  if (activeOnlyFilter && !targetMod.active) {
+    activeOnlyFilter = false;
+    updateActiveOnlyBtn();
+  }
+  if (boardFilter !== 'ignored' && ignoredMods.has(targetMod.filename)) {
+    boardFilter = 'ignored';
+    updateBoardFilterUI();
+  } else if (boardFilter !== 'all' && !window.BeepSelection.modMatchesFacet(targetMod, boardFilter, getBoardFilterContext())) {
+    boardFilter = 'all';
+    updateBoardFilterUI();
+  }
+
   // Clear blocking search filters (global search bar + pinned uncategorized search)
   // if they would hide the target mod or its category column.
-  const qTarget = `${targetMod.displayName || ''} ${targetMod.filename || ''}`.toLowerCase();
-  for (const input of [
-    document.getElementById('global-search-input'),
-    document.querySelector('#pinned-uncat-panel .pinned-search-input'),
-  ]) {
-    if (input && input.value.trim() && !qTarget.includes(input.value.trim().toLowerCase())) {
-      input.value = '';
-      input.dispatchEvent(new Event('input'));
-    }
+  const globalInputEl = document.getElementById('global-search-input');
+  if (globalInputEl && globalInputEl.value.trim() && !window.BeepSelection.modMatchesQuery(targetMod, globalInputEl.value, modNotes, searchScope)) {
+    searchScope = 'all';
+    updateBoardFilterUI();
+    globalInputEl.value = '';
+    globalInputEl.dispatchEvent(new Event('input'));
+  }
+  const pinnedInputEl = document.querySelector('#pinned-uncat-panel .pinned-search-input');
+  if (pinnedInputEl && pinnedInputEl.value.trim() && !window.BeepSelection.modMatchesQuery(targetMod, pinnedInputEl.value, modNotes, 'all')) {
+    pinnedInputEl.value = '';
+    pinnedInputEl.dispatchEvent(new Event('input'));
   }
 
   selectedMod = targetMod;
@@ -7913,13 +9500,12 @@ function locateAndSelectMod(targetMod, pushHistory = true) {
         setTimeout(() => col.classList.remove('jump-col-highlight'), 2000);
       }
 
-      const colTitle = col?.querySelector('.column-title')?.textContent?.trim() || '';
+      const colTitle = col?.querySelector('.column-header-name')?.textContent?.trim() || '';
       const label = targetMod.displayName || targetMod.filename;
-      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
       setStatus(
         colTitle
-          ? (isZh ? `已定位：${label}（${colTitle}）` : `Located: ${label} (${colTitle})`)
-          : (isZh ? `已定位：${label}` : `Located: ${label}`),
+          ? t('status.locatedInCol', { name: label, col: colTitle })
+          : t('status.located', { name: label }),
         'info',
       );
     }
@@ -7945,10 +9531,9 @@ function renderCollapsibleDepList(container, items, renderItem, limit = 6) {
       const toggle = document.createElement('button');
       toggle.type = 'button';
       toggle.className = 'dep-toggle-btn';
-      const isZh = (typeof currentLocale !== 'undefined' ? currentLocale : '').startsWith('zh');
       toggle.textContent = expanded
-        ? (isZh ? '收起 ▴' : 'Show less ▴')
-        : (isZh ? `展开全部 (共 ${items.length} 项) ▾` : `Show all (${items.length}) ▾`);
+        ? t('detail.depCollapse')
+        : t('detail.depExpandAll', { count: items.length });
       toggle.addEventListener('click', (e) => {
         e.stopPropagation();
         expanded = !expanded;
@@ -7968,6 +9553,7 @@ function updateDetailPanel() {
     placeholder.classList.remove('hidden');
     detailContent.classList.add('hidden');
     if (detailNoteInput) detailNoteInput.value = '';
+    syncModpageState();
     return;
   }
 
@@ -7998,10 +9584,8 @@ function updateDetailPanel() {
     detailImage.src = '';
   }
 
-  // Update mod page webview if that tab is active
-  if (tabModpage.classList.contains('active') && selectedMod.url) {
-    modpageView.src = selectedMod.url;
-  }
+  // Update mod page webview (or show local-mod placeholder)
+  syncModpageState();
 
   document.getElementById('detail-name').textContent = selectedMod.displayName;
   document.getElementById('detail-author').textContent = selectedMod.author || t('detail.unknown');
@@ -8482,6 +10066,7 @@ function renderConflictsTab() {
           disable.textContent = t('conflicts.disableMod');
           disable.addEventListener('click', (e) => {
             e.stopPropagation();
+            pushUndo();
             setModActive(row.file, false);
             conflictsStale = true;
             syncModCategories();
@@ -8539,7 +10124,7 @@ function renderConflictsTab() {
   const modConflicts = conflictData.modConflicts[selectedMod.filename];
 
   if (!modConflicts || modConflicts.length === 0) {
-    title.textContent = `${selectedMod.displayName} — Conflicts`;
+    title.textContent = t('conflicts.modConflicts', { mod: selectedMod.displayName });
     const noConf = document.createElement('div');
     noConf.className = 'no-conflicts';
     noConf.textContent = t('conflicts.noConflicts');
@@ -8561,7 +10146,10 @@ function renderConflictsTab() {
   }
 
   const modNames = Object.keys(byMod);
-  title.textContent = `${selectedMod.displayName} — conflicts with ${modNames.length} mods`;
+  title.textContent = t('conflicts.modConflictsWith', {
+    mod: selectedMod.displayName,
+    count: modNames.length,
+  });
 
   // Sort by load order
   modNames.sort((a, b) => byMod[a].loadOrder - byMod[b].loadOrder);
@@ -8588,6 +10176,7 @@ function renderConflictsTab() {
     disable.className = 'btn btn-small';
     disable.textContent = t('conflicts.disableMod');
     disable.addEventListener('click', () => {
+      pushUndo();
       setModActive(selectedMod.filename, false);
       conflictsStale = true;
       syncModCategories();
@@ -8787,7 +10376,11 @@ function renderPropertyList(container, conflicts) {
     grouped.get(key).entries.push(c);
   }
 
-  for (const group of grouped.values()) {
+  const allGroups = [...grouped.values()];
+  const PAGE_SIZE = 40;
+  let renderedCount = 0;
+
+  const renderGroupItem = (group) => {
     const entries = group.entries;
     const item = document.createElement('div');
     item.className = 'conflict-prop-group';
@@ -8894,7 +10487,7 @@ function renderPropertyList(container, conflicts) {
         const keySpan = document.createElement('span');
         keySpan.className = 'conflict-prop-zone';
         keySpan.textContent = c.key;
-        keySpan.title = 'Click to view on map';
+        keySpan.title = t('zoneMap.clickToView');
         keySpan.addEventListener('click', () => showZoneOnMap(c.key));
         prop.appendChild(keySpan);
       } else {
@@ -8905,7 +10498,28 @@ function renderPropertyList(container, conflicts) {
     }
 
     container.appendChild(item);
-  }
+  };
+
+  const appendMoreSlice = () => {
+    const nextEnd = Math.min(allGroups.length, renderedCount + PAGE_SIZE);
+    for (let i = renderedCount; i < nextEnd; i++) {
+      renderGroupItem(allGroups[i]);
+    }
+    renderedCount = nextEnd;
+    if (renderedCount < allGroups.length) {
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'btn btn-small conflict-show-more-btn';
+      moreBtn.textContent = t('conflicts.showMoreProps', { count: allGroups.length - renderedCount });
+      moreBtn.addEventListener('click', () => {
+        moreBtn.remove();
+        appendMoreSlice();
+      });
+      container.appendChild(moreBtn);
+    }
+  };
+
+  appendMoreSlice();
 }
 
 // ===== Default Categories =====
@@ -8960,16 +10574,25 @@ const tutorialLangSelect = document.getElementById('tutorial-language-select');
 function syncLangSelects(locale) {
   if (setupLangSelect) setupLangSelect.value = locale;
   if (tutorialLangSelect) tutorialLangSelect.value = locale;
+  if (setLanguageSelect) setLanguageSelect.value = locale;
 }
 
 async function changeLanguage(locale) {
   await setLocale(locale);
   syncLangSelects(locale);
-  if (uncategorizedPinned) {
-    pinUncatBtn.textContent = t('toolbar.unpinUncat');
-  } else {
-    pinUncatBtn.textContent = t('toolbar.pinUncat');
+  if (pinUncatBtn) {
+    pinUncatBtn.textContent = uncategorizedPinned ? t('toolbar.unpinUncat') : t('toolbar.pinUncat');
   }
+  updateSaveStateUI();
+  updateActiveOnlyBtn();
+  updateBoardFilterUI();
+  updateUncatWarningBar();
+  updateCollapseAllBtn();
+  updateConflictsTabBadge();
+  updateExtensionsButtonState();
+  if (typeof updateProfileLabel === 'function') updateProfileLabel();
+  renderColumns();
+  updateDetailPanel();
   if (config) {
     config.language = locale;
     persistConfig();
@@ -8998,6 +10621,12 @@ async function init() {
     modCategories = config.modCategories || {};
     modOrders = config.modOrders || {};
     modNotes = config.modNotes || {};
+    ignoredMods = new Set(Array.isArray(config.ignoredMods) ? config.ignoredMods : []);
+    autoIgnoredTools = new Set(
+      Array.isArray(config.autoIgnoredTools)
+        ? config.autoIgnoredTools.map((f) => String(f).toLowerCase())
+        : [],
+    );
     duplicatePrimary = config.duplicatePrimary || {};
     duplicateAcknowledged = config.duplicateAcknowledged || {};
     if (typeof config.mapZoomSpeed === 'number') mapZoomSpeed = config.mapZoomSpeed;
@@ -9025,6 +10654,23 @@ async function init() {
       themeToggleCb.checked = true;
     }
     tutorialDismissed = config.tutorialDismissed || false;
+    hideUncatWarning = Boolean(config.hideUncatWarning);
+    verticalLayout = Boolean(config.verticalLayout);
+    if (verticalLayout) {
+      columnsContainer.classList.add('vertical');
+      layoutToggleBtn.title = t('layout.switchHorizontal');
+    }
+    if (Array.isArray(config.minimizedCategories)) {
+      minimizedCategories = new Set(config.minimizedCategories);
+    }
+    if (typeof config.detailPanelWidth === 'number' && config.detailPanelWidth >= 100) {
+      detailPanelWidth = config.detailPanelWidth;
+      detailPanel.style.width = `${detailPanelWidth}px`;
+    }
+    if (typeof config.pinnedPanelWidth === 'number' && config.pinnedPanelWidth >= 150) {
+      pinnedPanelWidth = config.pinnedPanelWidth;
+      pinnedPanel.style.width = `${pinnedPanelWidth}px`;
+    }
     if (!tutorialDismissed) {
       tutorialModal.classList.remove('hidden');
     }

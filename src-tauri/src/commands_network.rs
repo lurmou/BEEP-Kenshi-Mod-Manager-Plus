@@ -270,6 +270,96 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
     })
 }
 
+const WORKSHOP_DETAILS_BATCH_SIZE: usize = 100;
+
+fn chunk_ids<T>(items: &[T], chunk_size: usize) -> Vec<&[T]> {
+    if items.is_empty() || chunk_size == 0 {
+        return Vec::new();
+    }
+    items.chunks(chunk_size).collect()
+}
+
+const STEAM_WORKSHOP_DETAILS_ENDPOINT: &str =
+    "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
+
+async fn fetch_workshop_details_at(
+    client: &reqwest::Client,
+    endpoint: &str,
+    workshop_ids: &[String],
+) -> Value {
+    let mut result = HashMap::new();
+    for (batch_idx, chunk) in chunk_ids(workshop_ids, WORKSHOP_DETAILS_BATCH_SIZE)
+        .into_iter()
+        .enumerate()
+    {
+        // Form body: itemcount=N&publishedfileids[0]=ID...
+        let mut form = format!("itemcount={}", chunk.len());
+        for (i, id) in chunk.iter().enumerate() {
+            form.push_str(&format!("&publishedfileids[{}]={}", i, id));
+        }
+
+        let response = client
+            .post(endpoint)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+            .await;
+
+        let json: Value = match response {
+            Ok(resp) => match resp.json().await {
+                Ok(j) => j,
+                Err(err) => {
+                    log::warn!("fetch_workshop_details batch {} parse failed: {}", batch_idx, err);
+                    continue;
+                }
+            },
+            Err(err) => {
+                log::warn!("fetch_workshop_details batch {} request failed: {}", batch_idx, err);
+                continue;
+            }
+        };
+
+        if let Some(items) = json
+            .pointer("/response/publishedfiledetails")
+            .and_then(|v| v.as_array())
+        {
+            for item in items {
+                if item.get("result").and_then(|v| v.as_i64()) != Some(1) {
+                    continue;
+                }
+                let tags: Vec<String> = item
+                    .get("tags")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|t| t.get("tag").and_then(|v| v.as_str()))
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Some(id) = item.get("publishedfileid").and_then(|v| v.as_str()) {
+                    let time_updated = item
+                        .get("time_updated")
+                        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                        .unwrap_or(0);
+                    result.insert(
+                        id.to_string(),
+                        json!({
+                            "title": item.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                            "description": item.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+                            "tags": tags,
+                            "timeUpdated": time_updated,
+                            "fileSize": item.get("file_size").and_then(|v| v.as_i64()).unwrap_or(0),
+                        }),
+                    );
+                }
+            }
+        }
+    }
+    Value::Object(result.into_iter().collect())
+}
+
 /// Port of steam-api.js fetchWorkshopDetails. Returns id -> { title, description, tags }.
 #[command]
 pub async fn fetch_workshop_details(
@@ -285,66 +375,7 @@ pub async fn fetch_workshop_details(
         Err(_) => return json!({}),
     };
 
-    // Form body: itemcount=N&publishedfileids[0]=ID...
-    let mut form = format!("itemcount={}", workshop_ids.len());
-    for (i, id) in workshop_ids.iter().enumerate() {
-        form.push_str(&format!("&publishedfileids[{}]={}", i, id));
-    }
-
-    let response = client
-        .post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(form)
-        .send()
-        .await;
-
-    let json: Value = match response {
-        Ok(resp) => match resp.json().await {
-            Ok(j) => j,
-            Err(_) => return json!({}),
-        },
-        Err(_) => return json!({}),
-    };
-
-    let mut result = HashMap::new();
-    if let Some(items) = json
-        .pointer("/response/publishedfiledetails")
-        .and_then(|v| v.as_array())
-    {
-        for item in items {
-            if item.get("result").and_then(|v| v.as_i64()) != Some(1) {
-                continue;
-            }
-            let tags: Vec<String> = item
-                .get("tags")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|t| t.get("tag").and_then(|v| v.as_str()))
-                        .filter(|s| !s.is_empty())
-                        .map(|s| s.to_string())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(id) = item.get("publishedfileid").and_then(|v| v.as_str()) {
-                let time_updated = item
-                    .get("time_updated")
-                    .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-                    .unwrap_or(0);
-                result.insert(
-                    id.to_string(),
-                    json!({
-                        "title": item.get("title").and_then(|v| v.as_str()).unwrap_or(""),
-                        "description": item.get("description").and_then(|v| v.as_str()).unwrap_or(""),
-                        "tags": tags,
-                        "timeUpdated": time_updated,
-                        "fileSize": item.get("file_size").and_then(|v| v.as_i64()).unwrap_or(0),
-                    }),
-                );
-            }
-        }
-    }
-    Value::Object(result.into_iter().collect())
+    fetch_workshop_details_at(&client, STEAM_WORKSHOP_DETAILS_ENDPOINT, &workshop_ids).await
 }
 
 // ---------------------------------------------------------------------------
@@ -960,5 +991,122 @@ mod tests {
             Some("2983145281".to_string())
         );
         assert_eq!(parse_steam_collection_id("not-a-url"), None);
+    }
+
+    #[test]
+    fn chunk_ids_splits_workshop_batches_at_100() {
+        let empty: Vec<String> = Vec::new();
+        assert!(chunk_ids(&empty, WORKSHOP_DETAILS_BATCH_SIZE).is_empty());
+
+        let one = vec!["1"];
+        assert_eq!(chunk_ids(&one, 100), vec![&["1"][..]]);
+
+        let exact_100: Vec<usize> = (0..100).collect();
+        let c100 = chunk_ids(&exact_100, WORKSHOP_DETAILS_BATCH_SIZE);
+        assert_eq!(c100.len(), 1);
+        assert_eq!(c100[0].len(), 100);
+
+        let over_101: Vec<usize> = (0..101).collect();
+        let c101 = chunk_ids(&over_101, WORKSHOP_DETAILS_BATCH_SIZE);
+        assert_eq!(c101.len(), 2);
+        assert_eq!(c101[0].len(), 100);
+        assert_eq!(c101[1].len(), 1);
+
+        let batch_250: Vec<usize> = (0..250).collect();
+        let c250 = chunk_ids(&batch_250, WORKSHOP_DETAILS_BATCH_SIZE);
+        assert_eq!(c250.len(), 3);
+        assert_eq!(c250[0].len(), 100);
+        assert_eq!(c250[1].len(), 100);
+        assert_eq!(c250[2].len(), 50);
+    }
+
+    #[test]
+    fn fetch_workshop_details_batches_250_ids_over_real_http() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock steam listener");
+        let addr = listener.local_addr().unwrap();
+
+        let server = std::thread::spawn(move || {
+            let mut batch_sizes = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().expect("accept request");
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 2048];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    let n = stream.read(&mut chunk).expect("read http request");
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                            let headers = String::from_utf8_lossy(&raw[..pos]);
+                            for line in headers.lines() {
+                                if let Some(val) = line
+                                    .strip_prefix("content-length:")
+                                    .or_else(|| line.strip_prefix("Content-Length:"))
+                                {
+                                    content_len = val.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end {
+                        if raw.len() >= end + content_len {
+                            break;
+                        }
+                    }
+                }
+                let body = String::from_utf8_lossy(&raw[header_end.unwrap_or(0)..]).to_string();
+                let mut ids = Vec::new();
+                for pair in body.split('&') {
+                    if let Some((k, v)) = pair.split_once('=') {
+                        if k.starts_with("publishedfileids[") {
+                            ids.push(v.to_string());
+                        }
+                    }
+                }
+                batch_sizes.push(ids.len());
+                let details: Vec<Value> = ids
+                    .into_iter()
+                    .map(|id| {
+                        json!({
+                            "publishedfileid": id,
+                            "result": 1,
+                            "title": format!("Mod {id}"),
+                            "description": format!("Desc {id}"),
+                            "tags": [{ "tag": "UI" }],
+                            "time_updated": 1700000000i64,
+                            "file_size": 1024i64,
+                        })
+                    })
+                    .collect();
+                let payload = json!({ "response": { "publishedfiledetails": details } }).to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream.write_all(resp.as_bytes()).expect("write response");
+            }
+            batch_sizes
+        });
+
+        let ids: Vec<String> = (1000..1250).map(|i| i.to_string()).collect();
+        let client = reqwest::Client::new();
+        let endpoint = format!("http://{addr}/GetPublishedFileDetails/v1/");
+        let result = tauri::async_runtime::block_on(fetch_workshop_details_at(&client, &endpoint, &ids));
+
+        let batch_sizes = server.join().expect("join mock steam server");
+        assert_eq!(batch_sizes, vec![100, 100, 50]);
+        let obj = result.as_object().expect("workshop object");
+        assert_eq!(obj.len(), 250);
+        assert_eq!(obj["1000"]["title"], "Mod 1000");
+        assert_eq!(obj["1249"]["tags"][0], "UI");
     }
 }

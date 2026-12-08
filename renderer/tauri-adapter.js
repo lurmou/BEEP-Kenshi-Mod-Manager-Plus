@@ -38,6 +38,22 @@
     // --- migrated -----------------------------------------------------------
     getConfig: () => invoke('get_config'),
     saveConfig: (config) => invoke('save_config', { config }),
+    validateGamePath: (gamePath) => invoke('validate_game_path', { gamePath }),
+    setUnsavedChanges: (dirty) => invoke('set_unsaved_changes', { dirty: Boolean(dirty) }),
+    confirmClose: () => invoke('confirm_close'),
+    onCloseRequested: (callback) => {
+      const globalTauri = window.__TAURI__;
+      if (globalTauri?.event?.listen) {
+        const unlisten = globalTauri.event.listen('app-close-requested', () => {
+          callback();
+        });
+        if (unlisten && typeof unlisten.then === 'function') {
+          return () => { unlisten.then((fn) => fn()); };
+        }
+        return unlisten;
+      }
+      return subscribable('closeRequested')(callback);
+    },
     discoverMods: (config) => invoke('discover_mods', { config }),
     saveLoadOrder: (data) => invoke('save_load_order', {
       gamePath: data.gamePath,
@@ -207,7 +223,7 @@
     let pendingFrame = 0;
 
     const overlaysOpen = () =>
-      !!document.querySelector('.modal-overlay:not(.hidden), .context-menu:not(.hidden)');
+      !!document.querySelector('.modal-overlay:not(.hidden), .context-menu:not(.hidden), .dropdown:not(.hidden), .uncat-warning-popover:not(.hidden), .board-filter-popover:not(.hidden), .panel-resize-handle.dragging');
 
     const rectOf = (element) => {
       const rect = element.getBoundingClientRect();
@@ -364,8 +380,7 @@
       note.textContent = hint;
       note.style.cssText = 'padding:20px 24px;color:#9a9aa5;font-size:13px;line-height:1.7;cursor:pointer;';
       note.addEventListener('click', () => {
-        if (EMBEDDED.has(placeholder.id) && !embeddedBroken) activate(placeholder.id, url);
-        else openInBrowser(url);
+        if (url && url !== 'about:blank') openInBrowser(url);
       });
       placeholder.appendChild(note);
 
@@ -382,11 +397,10 @@
           // system browser after transient failures.
           if (
             EMBEDDED.has(placeholder.id) &&
-            !placeholder.classList.contains('hidden') &&
-            url &&
-            url !== 'about:blank'
+            !placeholder.classList.contains('hidden')
           ) {
-            activate(placeholder.id, url);
+            if (url && url !== 'about:blank') activate(placeholder.id, url);
+            else deactivate(placeholder.id);
           }
         },
       });
@@ -397,7 +411,8 @@
           return;
         }
         if (EMBEDDED.has(placeholder.id)) {
-          activate(placeholder.id, url);
+          if (url && url !== 'about:blank') activate(placeholder.id, url);
+          else deactivate(placeholder.id);
         } else if (url && url !== lastOpened) {
           lastOpened = url;
           openInBrowser(url);

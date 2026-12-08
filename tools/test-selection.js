@@ -1,0 +1,631 @@
+#!/usr/bin/env node
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const {
+  computeShiftRange,
+  toggleCtrlSelection,
+  dedupePrimaryMods,
+  decideBulkToggleTarget,
+  applyBulkActiveState,
+  getColumnMenuVisibility,
+  getModMenuState,
+  arraysEqual,
+  orderFilenamesByGlobalOrder,
+  computeSendToInsertion,
+  computeImportedDiffActiveRemovals,
+  modMatchesQuery,
+  modMatchesFacet,
+} = require('../renderer/selection-helpers.js');
+const {
+  classifyModsForQuickSort,
+} = require('../renderer/quick-sort.js');
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`ok - ${name}`);
+  } catch (err) {
+    console.error(`not ok - ${name}`);
+    throw err;
+  }
+}
+
+test('computeShiftRange selects forward, backward, filtered subset, cross-column fallback, and additive', () => {
+  const visible = ['a.mod', 'b.mod', 'c.mod', 'd.mod'];
+
+  // Forward non-additive replaces previous selection outside range
+  const fwd = computeShiftRange(visible, 'b.mod', 'd.mod', ['x.mod'], false);
+  assert.deepStrictEqual([...fwd], ['b.mod', 'c.mod', 'd.mod']);
+
+  // Backward non-additive
+  const bwd = computeShiftRange(visible, 'd.mod', 'a.mod', ['x.mod'], false);
+  assert.deepStrictEqual([...bwd], ['a.mod', 'b.mod', 'c.mod', 'd.mod']);
+
+  // Additive (Ctrl+Shift) preserves prior selection from another column
+  const add = computeShiftRange(visible, 'a.mod', 'b.mod', ['other.mod'], true);
+  assert.deepStrictEqual([...add], ['other.mod', 'a.mod', 'b.mod']);
+
+  // Cross-column or filtered-out anchor falls back cleanly to target mod
+  const fallbackReplace = computeShiftRange(visible, 'hidden.mod', 'c.mod', ['other.mod'], false);
+  assert.deepStrictEqual([...fallbackReplace], ['c.mod']);
+
+  const fallbackAdditive = computeShiftRange(visible, 'hidden.mod', 'c.mod', ['other.mod'], true);
+  assert.deepStrictEqual([...fallbackAdditive], ['other.mod', 'c.mod']);
+
+  // Unknown target leaves selection unchanged
+  const missingTarget = computeShiftRange(visible, 'a.mod', 'missing.mod', ['other.mod'], false);
+  assert.deepStrictEqual([...missingTarget], ['other.mod']);
+});
+
+test('toggleCtrlSelection adds, removes non-primary, and reassigns primary on deselect', () => {
+  const r1 = toggleCtrlSelection(['a.mod'], 'b.mod', 'a.mod');
+  assert.deepStrictEqual([...r1.selected], ['a.mod', 'b.mod']);
+  assert.strictEqual(r1.primaryFilename, 'b.mod');
+
+  // Remove non-primary keeps current primary
+  const r2 = toggleCtrlSelection(r1.selected, 'a.mod', r1.primaryFilename);
+  assert.deepStrictEqual([...r2.selected], ['b.mod']);
+  assert.strictEqual(r2.primaryFilename, 'b.mod');
+
+  // Remove primary falls back to null when empty
+  const r3 = toggleCtrlSelection(r2.selected, 'b.mod', r2.primaryFilename);
+  assert.deepStrictEqual([...r3.selected], []);
+  assert.strictEqual(r3.primaryFilename, null);
+
+  // Remove primary with others remaining picks another remaining item
+  const r4 = toggleCtrlSelection(['a.mod', 'b.mod', 'c.mod'], 'c.mod', 'c.mod');
+  assert.deepStrictEqual([...r4.selected], ['a.mod', 'b.mod']);
+  assert.strictEqual(r4.primaryFilename, 'b.mod');
+});
+
+test('dedupePrimaryMods prefers non-shadowed copies while preserving order', () => {
+  const deduped = dedupePrimaryMods([
+    { filename: 'dup.mod', shadowed: true, active: false },
+    { filename: 'solo.mod', shadowed: false, active: true },
+    { filename: 'dup.mod', shadowed: false, active: false },
+  ]);
+  assert.strictEqual(deduped.length, 2);
+  assert.strictEqual(deduped[0].filename, 'dup.mod');
+  assert.strictEqual(deduped[0].shadowed, false);
+  assert.strictEqual(deduped[1].filename, 'solo.mod');
+});
+
+test('decideBulkToggleTarget handles all-inactive, mixed, all-active, and shadowed-only', () => {
+  assert.strictEqual(
+    decideBulkToggleTarget([
+      { filename: 'a.mod', active: false, shadowed: false },
+      { filename: 'b.mod', active: false, shadowed: false },
+    ]),
+    true,
+  );
+  assert.strictEqual(
+    decideBulkToggleTarget([
+      { filename: 'a.mod', active: true, shadowed: false },
+      { filename: 'b.mod', active: false, shadowed: false },
+    ]),
+    true,
+  );
+  assert.strictEqual(
+    decideBulkToggleTarget([
+      { filename: 'a.mod', active: true, shadowed: false },
+      { filename: 'b.mod', active: true, shadowed: false },
+    ]),
+    false,
+  );
+  assert.strictEqual(
+    decideBulkToggleTarget([{ filename: 's.mod', active: false, shadowed: true }]),
+    null,
+  );
+});
+
+test('applyBulkActiveState toggles duplicate copies in sync and counts unique changed mods', () => {
+  const allMods = [
+    { filename: 'a.mod', active: false, shadowed: false },
+    { filename: 'a.mod', active: false, shadowed: true },
+    { filename: 'b.mod', active: true, shadowed: false },
+    { filename: 'c.mod', active: false, shadowed: false },
+  ];
+
+  // Enable a.mod and b.mod (only a.mod actually changes)
+  const r1 = applyBulkActiveState(allMods, ['a.mod', 'b.mod'], true);
+  assert.strictEqual(r1.changedCount, 1);
+  assert.strictEqual(allMods[0].active, true);
+  assert.strictEqual(allMods[1].active, true);
+  assert.strictEqual(allMods[2].active, true);
+  assert.strictEqual(allMods[3].active, false);
+
+  // Re-applying same state changes 0
+  const r2 = applyBulkActiveState(allMods, ['a.mod', 'b.mod'], true);
+  assert.strictEqual(r2.changedCount, 0);
+
+  // Disable both changes 2 unique mods and keeps duplicate in sync
+  const r3 = applyBulkActiveState(allMods, ['a.mod', 'b.mod'], false);
+  assert.strictEqual(r3.changedCount, 2);
+  assert.strictEqual(allMods[0].active, false);
+  assert.strictEqual(allMods[1].active, false);
+  assert.strictEqual(allMods[2].active, false);
+});
+
+test('getColumnMenuVisibility exposes bulk actions and quickSort only for uncategorized', () => {
+  const uncat = getColumnMenuVisibility('uncategorized', 'uncategorized');
+  assert.deepStrictEqual(uncat, {
+    rename: false,
+    color: false,
+    enableAll: true,
+    disableAll: true,
+    selectAll: true,
+    quickSort: true,
+    moveEarlier: false,
+    moveLater: false,
+    deleteCat: false,
+    showCatSeparators: false,
+  });
+
+  const named = getColumnMenuVisibility('overhauls', 'uncategorized');
+  assert.deepStrictEqual(named, {
+    rename: true,
+    color: true,
+    enableAll: true,
+    disableAll: true,
+    selectAll: true,
+    quickSort: false,
+    moveEarlier: true,
+    moveLater: true,
+    deleteCat: true,
+    showCatSeparators: true,
+  });
+});
+
+test('classifyModsForQuickSort classifies by tags, keywords, and leaves meta-mods unmatched', () => {
+  const categories = [
+    { id: 'c-ui', name: 'UI, Graphics, Performance', order: 0 },
+    { id: 'c-anim', name: 'Animations', order: 1 },
+    { id: 'c-races', name: 'New Races & Race Edits', order: 2 },
+    { id: 'c-patches', name: 'Patches', order: 3 },
+    { id: 'c-trans', name: 'Translations', order: 4 },
+  ];
+  const targetMods = [
+    { filename: 'Universal Animation Patcher.mod', displayName: 'Universal Animation Patcher', source: 'steam', filePath: 'D:/ws/111/Universal Animation Patcher.mod' },
+    { filename: 'Nude Mod HD.mod', displayName: 'Nude Mod HD', source: 'local', filePath: 'D:/Mods/Nude Mod HD.mod' },
+    { filename: 'Nude Mod HD Races - JRPG Vanilla.mod', displayName: 'Nude Mod HD Races - JRPG Vanilla', source: 'local', filePath: 'D:/Mods/Nude Mod HD Races - JRPG Vanilla.mod' },
+    { filename: 'Mystery Steam Mod.mod', displayName: 'Mystery Steam Mod', source: 'steam', filePath: 'D:/ws/222/Mystery Steam Mod.mod', url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=222' },
+    { filename: 'AwesomeMod_CN.mod', displayName: 'Awesome Mod 汉化', source: 'local', filePath: 'D:/Mods/AwesomeMod_CN.mod' },
+    { filename: 'BEEP Kenshi Mod Manager Plus.mod', displayName: 'BEEP Kenshi Mod Manager Plus', source: 'local', filePath: 'D:/Mods/BEEP.mod' },
+  ];
+  const workshopDetails = {
+    '222': { title: 'Mystery Steam Mod', tags: ['Graphical', 'UI'] },
+  };
+
+  const plan = classifyModsForQuickSort(targetMods, categories, workshopDetails, targetMods);
+  const byFile = Object.fromEntries(plan.matched.map((m) => [m.filename, m]));
+
+  assert.strictEqual(byFile['Universal Animation Patcher.mod'].targetCatId, 'c-anim');
+  assert.strictEqual(byFile['Nude Mod HD.mod'].targetCatId, 'c-races');
+  assert.strictEqual(byFile['Nude Mod HD Races - JRPG Vanilla.mod'].targetCatId, 'c-races');
+  assert.strictEqual(byFile['Mystery Steam Mod.mod'].targetCatId, 'c-ui');
+  assert.strictEqual(byFile['Mystery Steam Mod.mod'].reasonType, 'tag');
+  assert.strictEqual(byFile['AwesomeMod_CN.mod'].targetCatId, 'c-trans');
+  assert.deepStrictEqual(plan.unmatched.map((u) => u.filename), ['BEEP Kenshi Mod Manager Plus.mod']);
+});
+
+test('getModMenuState computes single, shadowed, and mixed multi-select menu states', () => {
+  const singleInactive = getModMenuState([{ filename: 'a.mod', active: false, shadowed: false }]);
+  assert.deepStrictEqual(singleInactive, {
+    count: 1,
+    isBulk: false,
+    showEnable: true,
+    enableCount: 1,
+    showDisable: false,
+    disableCount: 0,
+    showSingleActions: true,
+    showClearSelection: false,
+  });
+
+  const singleActive = getModMenuState([{ filename: 'a.mod', active: true, shadowed: false }]);
+  assert.deepStrictEqual(singleActive, {
+    count: 1,
+    isBulk: false,
+    showEnable: false,
+    enableCount: 0,
+    showDisable: true,
+    disableCount: 1,
+    showSingleActions: true,
+    showClearSelection: false,
+  });
+
+  const singleShadowed = getModMenuState([{ filename: 'a.mod', active: false, shadowed: true }]);
+  assert.deepStrictEqual(singleShadowed, {
+    count: 1,
+    isBulk: false,
+    showEnable: false,
+    enableCount: 0,
+    showDisable: false,
+    disableCount: 0,
+    showSingleActions: true,
+    showClearSelection: false,
+  });
+
+  const multiMixed = getModMenuState([
+    { filename: 'a.mod', active: true, shadowed: false },
+    { filename: 'b.mod', active: false, shadowed: false },
+    { filename: 'c.mod', active: false, shadowed: false },
+  ]);
+  assert.deepStrictEqual(multiMixed, {
+    count: 3,
+    isBulk: true,
+    showEnable: true,
+    enableCount: 2,
+    showDisable: true,
+    disableCount: 1,
+    showSingleActions: false,
+    showClearSelection: true,
+  });
+
+  const multiAllActive = getModMenuState([
+    { filename: 'a.mod', active: true, shadowed: false },
+    { filename: 'b.mod', active: true, shadowed: false },
+  ]);
+  assert.strictEqual(multiAllActive.showEnable, false);
+  assert.strictEqual(multiAllActive.showDisable, true);
+  assert.strictEqual(multiAllActive.disableCount, 2);
+
+  const multiAllInactive = getModMenuState([
+    { filename: 'a.mod', active: false, shadowed: false },
+    { filename: 'b.mod', active: false, shadowed: false },
+  ]);
+  assert.strictEqual(multiAllInactive.showEnable, true);
+  assert.strictEqual(multiAllInactive.enableCount, 2);
+  assert.strictEqual(multiAllInactive.showDisable, false);
+});
+
+test('arraysEqual compares load-order arrays accurately', () => {
+  assert.strictEqual(arraysEqual(['a.mod', 'b.mod'], ['a.mod', 'b.mod']), true);
+  assert.strictEqual(arraysEqual([], []), true);
+  assert.strictEqual(arraysEqual(['a.mod', 'b.mod'], ['b.mod', 'a.mod']), false);
+  assert.strictEqual(arraysEqual(['a.mod'], ['a.mod', 'b.mod']), false);
+  assert.strictEqual(arraysEqual(null, ['a.mod']), false);
+});
+
+test('orderFilenamesByGlobalOrder preserves visual load order and deduplicates', () => {
+  const global = ['1.mod', '2.mod', '3.mod', '4.mod', '5.mod'];
+  const selectedOutOfOrder = ['4.mod', '2.mod', '4.mod', 'unknown.mod', '1.mod'];
+  assert.deepStrictEqual(
+    orderFilenamesByGlobalOrder(selectedOutOfOrder, global),
+    ['1.mod', '2.mod', '4.mod', 'unknown.mod'],
+  );
+});
+
+test('computeSendToInsertion places #1 at index 0, middle without off-by-one, end as null, and guards 0 active mods', () => {
+  const emptyRes = computeSendToInsertion([], 'a.mod', 1);
+  assert.strictEqual(emptyRes.ok, false);
+  assert.strictEqual(emptyRes.empty, true);
+
+  const globalList = [
+    { filename: 'a.mod', category: 'ui' },
+    { filename: 'b.mod', category: 'ui' },
+    { filename: 'c.mod', category: 'overhaul' },
+    { filename: 'd.mod', category: 'patches' },
+  ];
+
+  // Move c.mod from #3 to #1 -> lands before a.mod in 'ui'
+  assert.deepStrictEqual(computeSendToInsertion(globalList, 'c.mod', 1), {
+    ok: true,
+    empty: false,
+    targetCategory: 'ui',
+    insertBeforeFilename: 'a.mod',
+  });
+
+  // Move a.mod from #1 to #3 -> without a.mod: [b, c, d]; #3 = index 2 -> before d.mod in 'patches'
+  assert.deepStrictEqual(computeSendToInsertion(globalList, 'a.mod', 3), {
+    ok: true,
+    empty: false,
+    targetCategory: 'patches',
+    insertBeforeFilename: 'd.mod',
+  });
+
+  // Move a.mod from #1 to #4 (end) -> appends to end of last category ('patches', insertBeforeFilename: null)
+  assert.deepStrictEqual(computeSendToInsertion(globalList, 'a.mod', 4), {
+    ok: true,
+    empty: false,
+    targetCategory: 'patches',
+    insertBeforeFilename: null,
+  });
+
+  // Move c.mod to #2 -> without c.mod: [a, b, d]; #2 = index 1 -> before b.mod in 'ui'
+  assert.deepStrictEqual(computeSendToInsertion(globalList, 'c.mod', 2), {
+    ok: true,
+    empty: false,
+    targetCategory: 'ui',
+    insertBeforeFilename: 'b.mod',
+  });
+});
+
+test('computeImportedDiffActiveRemovals detects disabled active mods only in replace mode', () => {
+  const current = [
+    { filename: 'keep.mod', active: true, shadowed: false },
+    { filename: 'drop.mod', active: true, shadowed: false },
+    { filename: 'drop.mod', active: true, shadowed: true },
+    { filename: 'inactive.mod', active: false, shadowed: false },
+    { filename: 'shadowedOnly.mod', active: true, shadowed: true },
+  ];
+  const importedSet = new Set(['keep.mod', 'extra.mod']);
+
+  assert.deepStrictEqual(
+    computeImportedDiffActiveRemovals(current, importedSet, true),
+    ['drop.mod'],
+  );
+  assert.deepStrictEqual(
+    computeImportedDiffActiveRemovals(current, importedSet, false),
+    [],
+  );
+});
+
+test('modMatchesQuery searches displayName, filename, author, and modNotes case-insensitively and honors search scopes', () => {
+  const mod = {
+    filename: 'Dark_UI_v2.mod',
+    displayName: 'Dark Sleek Interface',
+    author: 'Eldryn',
+    source: 'steam',
+    active: true,
+  };
+  const notes = { 'Dark_UI_v2.mod': 'Load at top before ReShade' };
+  assert.strictEqual(modMatchesQuery(mod, '', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'dark_ui_v2.mod', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'eldryn', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'reshade', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'nonexistent', notes), false);
+
+  // Explicit single-field search scopes
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'name'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'eldryn', notes, 'name'), false);
+  assert.strictEqual(modMatchesQuery(mod, 'dark_ui_v2.mod', notes, 'filename'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'filename'), false);
+  assert.strictEqual(modMatchesQuery(mod, 'eldryn', notes, 'author'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'author'), false);
+  assert.strictEqual(modMatchesQuery(mod, 'reshade', notes, 'note'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'note'), false);
+});
+
+test('modMatchesFacet evaluates all board filter facets including has-note cleanly', () => {
+  const steamMod = {
+    filename: 'Dark UI.mod',
+    source: 'steam',
+    active: true,
+    url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=1691422256',
+  };
+  const localMod = {
+    filename: 'CustomPatch.mod',
+    source: 'local',
+    active: false,
+  };
+  const ctx = {
+    depIssueFilenames: new Set(['CustomPatch.mod']),
+    conflictFilenames: new Set(['Dark UI.mod']),
+    updatedWorkshopIds: new Set(['1691422256']),
+    getWorkshopId: (m) => (m.url ? '1691422256' : null),
+    modNotes: { 'CustomPatch.mod': 'Apply after core patch' },
+  };
+  assert.strictEqual(modMatchesFacet(localMod, 'all', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'has-note', ctx), true);
+  assert.strictEqual(modMatchesFacet(steamMod, 'has-note', ctx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'inactive', ctx), true);
+  assert.strictEqual(modMatchesFacet(steamMod, 'inactive', ctx), false);
+  assert.strictEqual(modMatchesFacet(steamMod, 'steam', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'steam', ctx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'local', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'dep-issues', ctx), true);
+  assert.strictEqual(modMatchesFacet(steamMod, 'conflicts', ctx), true);
+  assert.strictEqual(modMatchesFacet(steamMod, 'updated', ctx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'updated', ctx), false);
+
+  const ignoredCtx = {
+    ...ctx,
+    ignoredMods: new Set([localMod.filename]),
+  };
+  assert.strictEqual(modMatchesFacet(localMod, 'ignored', ignoredCtx), true);
+  assert.strictEqual(modMatchesFacet(localMod, 'all', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'inactive', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'local', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(localMod, 'has-note', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(steamMod, 'ignored', ignoredCtx), false);
+  assert.strictEqual(modMatchesFacet(steamMod, 'all', ignoredCtx), true);
+});
+
+test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.json', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
+  const adapterJs = fs.readFileSync(path.join(root, 'renderer', 'tauri-adapter.js'), 'utf8');
+  const en = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'en.json'), 'utf8'));
+  const zh = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'zh.json'), 'utf8'));
+
+  const requiredIds = [
+    'multi-select-bar',
+    'mod-context-enable',
+    'mod-context-disable',
+    'mod-context-toggle-separator',
+    'mod-context-send-sep',
+    'mod-context-send-row',
+    'mod-context-clear-sep',
+    'mod-context-clear-selection',
+    'undo-btn',
+    'redo-btn',
+    'modpage-empty',
+    'input-modal-extra',
+    'quick-sort-btn',
+    'quick-sort-modal',
+    'uncat-warning-wrap',
+    'uncat-warning-pill',
+    'uncat-warning-popover',
+    'set-show-uncat-warning',
+    'board-filter-wrap',
+    'board-filter-btn',
+    'board-filter-label',
+    'board-filter-popover',
+    'collapse-all-btn',
+    'global-search-clear',
+    'detail-note-status',
+    'game-path-warning',
+    'mod-context-ignore',
+    'mod-context-unignore',
+    'conflicts-tab-badge',
+  ];
+  for (const id of requiredIds) {
+    assert(html.includes(`id="${id}"`), `Missing #${id} in renderer/index.html`);
+    assert(appJs.includes(id), `Missing reference to #${id} in renderer/app.js`);
+  }
+  assert(!html.includes('id="category-jump-select"'), 'Removed category-jump-select should not exist');
+  assert(!html.includes('id="first-run-hint"'), 'Duplicate first-run-hint banner should be removed');
+  assert(!html.includes('id="ai-guide-modal"'), 'Dead ai-guide-modal should be removed');
+  assert(
+    html.includes('id="more-menu"') && html.indexOf('id="reset-categories-btn"') > html.indexOf('id="more-menu"'),
+    '#reset-categories-btn must live inside #more-menu overflow menu',
+  );
+  assert(
+    html.includes('id="set-language"') && html.includes('id="set-proxy-status"'),
+    '#app-settings-modal must include #set-language and #set-proxy-status',
+  );
+  assert(
+    html.includes('<button id="save-btn" class="btn"'),
+    '#save-btn must start as secondary .btn and gain .btn-primary only when dirty',
+  );
+  const i18nJs = fs.readFileSync(path.join(root, 'renderer', 'i18n.js'), 'utf8');
+  assert(i18nJs.includes('document.documentElement.lang = currentLocale'), 'i18n.js must keep <html lang> synced');
+  const isZhMatches = appJs.match(/\bconst\s+isZh\b|\bisZh\s*\?/g) || [];
+  assert.strictEqual(isZhMatches.length, 0, 'All inline isZh branches must use t() keys');
+  assert.deepStrictEqual(
+    Object.keys(en).sort(),
+    Object.keys(zh).sort(),
+    'en.json and zh.json must maintain exact key parity',
+  );
+  const styleCss = fs.readFileSync(path.join(root, 'renderer', 'style.css'), 'utf8');
+  assert(styleCss.includes('color-scheme: dark'), 'Dark color-scheme rule required for Windows selects');
+
+  assert(html.includes('data-action="select-all"'), 'Missing select-all item in #context-menu');
+  assert(html.includes('data-action="quick-sort"'), 'Missing quick-sort item in #context-menu');
+  assert(html.includes('id="ai-export-warning" class="ai-export-warning hidden" data-i18n="aiExport.warning"'), '#ai-export-warning must have data-i18n');
+  assert(html.includes('<script src="selection-helpers.js"></script>'), 'Missing selection-helpers.js script tag');
+  assert(html.includes('<script src="quick-sort.js"></script>'), 'Missing quick-sort.js script tag');
+  assert(
+    html.indexOf('<script src="quick-sort.js"></script>') < html.indexOf('<script src="app.js"></script>'),
+    'quick-sort.js must load before app.js',
+  );
+
+  // Batch 1 & 1.5 static regressions
+  const reorderMatches = appJs.match(/function reorderCategory\(/g) || [];
+  assert.strictEqual(reorderMatches.length, 1, 'Dead duplicate reorderCategory must stay removed');
+  assert(appJs.includes('payload.patchPath || payload.outputPath'), 'Partial translation patchPath key missing');
+  assert(adapterJs.includes('.dropdown:not(.hidden)'), 'overlaysOpen must include dropdown menus');
+  assert(adapterJs.includes('.uncat-warning-popover:not(.hidden)'), 'overlaysOpen must include uncat warning popover');
+  assert(adapterJs.includes('.board-filter-popover:not(.hidden)'), 'overlaysOpen must include board filter popover');
+  assert(adapterJs.includes('.panel-resize-handle.dragging'), 'overlaysOpen must include resize drags');
+
+  const requiredKeys = [
+    'category.selectAll',
+    'context.enableMod',
+    'context.disableMod',
+    'context.enableSelected',
+    'context.disableSelected',
+    'context.enableSelectedCount',
+    'context.disableSelectedCount',
+    'context.clearSelection',
+    'multiSelect.selectedCount',
+    'multiSelect.breakdown',
+    'multiSelect.enableSelected',
+    'multiSelect.disableSelected',
+    'multiSelect.moveTo',
+    'multiSelect.clear',
+    'status.enabledMods',
+    'status.disabledMods',
+    'status.movedMods',
+    'status.selectedMods',
+    'toolbar.saveAndPlay',
+    'toolbar.unsavedTooltip',
+    'toolbar.undo',
+    'toolbar.redo',
+    'status.redone',
+    'status.nothingToRedo',
+    'status.noActiveForSendTo',
+    'closeGuard.title',
+    'closeGuard.saveAndExit',
+    'closeGuard.discardAndExit',
+    'fcsGuard.title',
+    'fcsGuard.saveAndLaunch',
+    'fcsGuard.launchWithoutSaving',
+    'detail.noModPage',
+    'aiExport.countUncat',
+    'aiExport.countCompact',
+    'aiExport.countAll',
+    'toolbar.quickSort',
+    'category.quickSort',
+    'uncatWarn.pill',
+    'uncatWarn.quickSort',
+    'uncatWarn.dontShowAgain',
+    'settings.showUncatWarning',
+    'drag.movingCount',
+    'drag.more',
+    'quickSort.title',
+    'quickSort.apply',
+    'status.quickSorted',
+    'search.clear',
+    'search.hiddenInactive',
+    'filter.tooltip',
+    'filter.all',
+    'filter.inactive',
+    'filter.steam',
+    'filter.local',
+    'filter.depIssues',
+    'filter.conflicts',
+    'filter.updated',
+    'filter.button',
+    'filter.scopeTitle',
+    'filter.statusTitle',
+    'filter.scopeAll',
+    'filter.scopeName',
+    'filter.scopeAuthor',
+    'filter.scopeNote',
+    'filter.scopeFilename',
+    'filter.hasNote',
+    'filter.reset',
+    'toolbar.collapseAll',
+    'toolbar.expandAll',
+    'detail.noteSaving',
+    'detail.noteSaved',
+    'health.moveAfterDep',
+    'setup.invalidGamePath',
+    'setup.modsSubfolderWarn',
+    'setup.useParentFolder',
+    'status.located',
+    'status.locatedInCol',
+    'settings.language',
+    'confirm.unlinkAll',
+    'confirm.resetSettings',
+    'status.settingsReset',
+    'category.emptyName',
+    'context.ignoreMod',
+    'context.unignoreMod',
+    'filter.ignored',
+    'filter.restoreShort',
+    'status.ignoredMods',
+    'status.restoredMods',
+    'conflicts.showMoreProps',
+    'aiExport.skipOrCancel',
+    'aiImport.partialReportTitle',
+    'collection.openInSteam',
+    'extensions.unilangChecking',
+    'detail.depCollapse',
+    'zoneMap.winnerTag',
+    'packs.meta',
+  ];
+  for (const k of requiredKeys) {
+    assert(typeof en[k] === 'string' && en[k].length > 0, `Missing en.json key: ${k}`);
+    assert(typeof zh[k] === 'string' && zh[k].length > 0, `Missing zh.json key: ${k}`);
+  }
+});
+
+console.log('ALL SELECTION TESTS PASSED');

@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 mod binary_parser;
 mod commands;
@@ -47,8 +47,21 @@ fn main() {
             state::init(app.handle());
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if state::has_unsaved_changes() && !state::is_close_allowed() {
+                        api.prevent_close();
+                        let _ = window.emit("app-close-requested", ());
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::platform,
+            commands::validate_game_path,
+            commands::set_unsaved_changes,
+            commands::confirm_close,
             commands::get_config,
             commands::save_config,
             commands::save_load_order,

@@ -38,6 +38,7 @@ async function initI18n(locale) {
   } else {
     strings = fallbackStrings;
   }
+  document.documentElement.lang = currentLocale;
   updateDOM();
 }
 
@@ -48,6 +49,7 @@ async function setLocale(locale) {
   } else {
     strings = fallbackStrings;
   }
+  document.documentElement.lang = currentLocale;
   updateDOM();
 }
 

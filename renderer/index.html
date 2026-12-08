@@ -48,7 +48,7 @@
       </div>
 
       <div class="auto-detect-section">
-        <button id="auto-detect-btn" class="btn btn-primary" data-i18n="setup.autoDetect">Auto-Detect Kenshi</button>
+        <button id="auto-detect-btn" class="btn" data-i18n="setup.autoDetect">Auto-Detect Kenshi</button>
         <span id="auto-detect-status" class="auto-detect-status"></span>
       </div>
 
@@ -59,6 +59,7 @@
           <button id="game-path-btn" class="btn" data-i18n="setup.browse">Browse</button>
         </div>
         <small data-i18n="setup.gamePathHelp">The folder containing kenshi_x64.exe or kenshi.exe — NOT the Mods subfolder</small>
+        <div id="game-path-warning" class="setup-path-warning hidden"></div>
       </div>
 
       <div class="setup-field">
@@ -84,7 +85,7 @@
         <h2>BEEP Plus</h2>
         <span id="mod-count" class="mod-count"></span>
         <div class="profile-switch">
-          <button id="profile-menu-btn" class="btn profile-btn dropdown-trigger" data-i18n-title="profiles.tooltip" title="Switch load profile">
+          <button id="profile-menu-btn" class="btn profile-btn dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n-title="profiles.tooltip" title="Switch load profile">
             <span class="profile-label" data-i18n="profiles.label">Profile:</span>
             <span id="profile-name">Default</span>
           </button>
@@ -95,7 +96,7 @@
             <button id="profile-import-collection-btn" class="dropdown-item" data-i18n="collection.menuEntry">Import Steam Collection…</button>
           </div>
         </div>
-        <div class="theme-toggle" title="Toggle Kenshi theme">
+        <div class="theme-toggle" data-i18n-title="toolbar.themeToggle" title="Toggle Dark / Kenshi theme">
           <span class="theme-label" data-i18n="toolbar.themeDark">Dark</span>
           <label class="toggle-switch">
             <input type="checkbox" id="theme-toggle-cb">
@@ -115,21 +116,23 @@
           <button id="generate-conflicts-btn" class="btn" data-i18n="toolbar.checkConflicts">Check Conflicts</button>
         </div>
         <div class="btn-group">
-          <button id="ai-sort-menu-btn" class="btn dropdown-trigger" data-i18n="toolbar.aiSort">AI Sort</button>
+          <button id="ai-sort-menu-btn" class="btn dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n="toolbar.aiSort">Sort</button>
         </div>
         <div class="btn-group">
           <button id="extensions-btn" class="btn" data-i18n="toolbar.extensions" data-i18n-title="extensions.tooltip" title="Manage local extensions">Extensions</button>
         </div>
         <div class="btn-group">
-          <button id="save-btn" class="btn btn-primary" data-i18n="toolbar.save">Save Load Order</button>
+          <button id="save-btn" class="btn" data-i18n="toolbar.save">Save Load Order</button>
           <button id="play-btn" class="btn btn-play">&#9654; <span data-i18n="toolbar.play">Play</span></button>
         </div>
         <div class="btn-group">
-          <button id="app-settings-btn" class="btn btn-icon" data-i18n-title="settings.tooltip" title="Settings">&#9881;</button>
-          <button id="more-menu-btn" class="btn btn-icon dropdown-trigger" data-i18n-title="toolbar.more" title="More">&#8943;</button>
+          <button id="app-settings-btn" class="btn btn-icon" data-i18n-title="settings.tooltip" title="Settings" aria-label="Settings">&#9881;</button>
+          <button id="more-menu-btn" class="btn btn-icon dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.more" title="More" aria-label="More">&#8943;</button>
         </div>
 
         <div id="ai-sort-menu" class="dropdown hidden">
+          <button id="quick-sort-btn" class="dropdown-item" data-i18n="toolbar.quickSort">Quick Sort (Tags &amp; Rules)</button>
+          <div class="dropdown-sep"></div>
           <button id="ai-export-btn" class="dropdown-item" data-i18n="toolbar.aiExport">AI Sort Export</button>
           <button id="ai-import-btn" class="dropdown-item" data-i18n="toolbar.aiImport">AI Sort Import</button>
         </div>
@@ -146,6 +149,7 @@
           <button id="mods-folder-btn" class="dropdown-item" data-i18n="toolbar.modsFolder">Mods Folder</button>
           <button id="link-all-btn" class="dropdown-item" data-i18n="toolbar.linkAll">LinkMods</button>
           <button id="unlink-all-btn" class="dropdown-item" data-i18n="toolbar.unlinkAll">UnlinkMods</button>
+          <button id="reset-categories-btn" class="dropdown-item dropdown-item-danger" data-i18n="toolbar.resetCategories">Reset Categories</button>
           <div class="dropdown-sep"></div>
           <button id="settings-btn" class="dropdown-item" data-i18n="toolbar.folderSetup">Folder Setup</button>
           <button id="refresh-btn" class="dropdown-item" data-i18n="toolbar.refresh">Refresh</button>
@@ -155,27 +159,21 @@
       </div>
     </div>
 
-    <!-- First-run hint -->
-    <div id="first-run-hint" class="first-run-hint hidden">
-      <span data-i18n="hint.body">Drag mods between the category columns on the right to set your load order — it reads left to right. Nothing is written until you press Save Load Order. The full walkthrough is in the Tutorial tab on the left.</span>
-      <button id="first-run-hint-close" class="btn btn-small" data-i18n="hint.gotIt">Got it</button>
-    </div>
-
     <!-- Content -->
     <div class="content">
       <!-- Detail Panel (left sidebar) -->
       <div id="detail-panel" class="detail-panel">
         <div class="detail-tabs-wrap">
-          <div class="detail-tabs detail-tabs-top">
-            <button id="tab-guide" class="detail-tab" data-i18n="tabs.guide">Modding Guide</button>
-            <button id="tab-workshop" class="detail-tab" data-i18n="tabs.workshop">Workshop</button>
-            <button id="tab-packs" class="detail-tab" data-i18n="tabs.packs">Packs</button>
-            <button id="tab-tutorial" class="detail-tab" data-i18n="tabs.tutorial">Tutorial</button>
+          <div class="detail-tabs detail-tabs-top" role="tablist">
+            <button id="tab-guide" class="detail-tab" role="tab" aria-selected="false" data-i18n="tabs.guide">Modding Guide</button>
+            <button id="tab-workshop" class="detail-tab" role="tab" aria-selected="false" data-i18n="tabs.workshop">Workshop</button>
+            <button id="tab-packs" class="detail-tab" role="tab" aria-selected="false" data-i18n="tabs.packs">Packs</button>
+            <button id="tab-tutorial" class="detail-tab" role="tab" aria-selected="false" data-i18n="tabs.tutorial">Tutorial</button>
           </div>
-          <div class="detail-tabs detail-tabs-bottom">
-            <button id="tab-details" class="detail-tab active" data-i18n="tabs.details">Details</button>
-            <button id="tab-modpage" class="detail-tab" data-i18n="tabs.modPage">Mod Page</button>
-            <button id="tab-conflicts" class="detail-tab" data-i18n="tabs.conflicts">Conflicts</button>
+          <div class="detail-tabs detail-tabs-bottom" role="tablist">
+            <button id="tab-details" class="detail-tab active" role="tab" aria-selected="true" data-i18n="tabs.details">Details</button>
+            <button id="tab-modpage" class="detail-tab" role="tab" aria-selected="false" data-i18n="tabs.modPage">Mod Page</button>
+            <button id="tab-conflicts" class="detail-tab" role="tab" aria-selected="false"><span data-i18n="tabs.conflicts">Conflicts</span><span id="conflicts-tab-badge" class="tab-badge hidden"></span></button>
           </div>
         </div>
         <div id="detail-view" class="detail-view">
@@ -221,7 +219,10 @@
             <p id="detail-desc"></p>
           </div>
           <div class="detail-note-section">
-            <span class="detail-label" data-i18n="detail.note">My note:</span>
+            <div class="detail-note-header">
+              <span class="detail-label" data-i18n="detail.note">My note:</span>
+              <span id="detail-note-status" class="detail-note-status"></span>
+            </div>
             <textarea id="detail-note" class="detail-note-input" rows="3"
               data-i18n-placeholder="detail.notePlaceholder"
               placeholder="e.g. load above X, below Y. Remember why this mod is here."></textarea>
@@ -229,6 +230,7 @@
         </div>
         </div>
         <webview id="modpage-view" class="guide-view hidden" src="about:blank"></webview>
+        <div id="modpage-empty" class="detail-placeholder hidden" data-i18n="detail.noModPage">Select a Workshop mod to view its page</div>
         <div id="tutorial-view" class="detail-view hidden">
           <div class="tutorial-guide">
             <h4 data-i18n="tutorial.gettingStarted">Getting Started</h4>
@@ -307,7 +309,7 @@
             </ol>
             <p data-i18n="tutorial.aiSort.privacy">No data is sent automatically — you are the middleman. The app only contacts Steam's public API for descriptions.</p>
 
-            <h4>AI Export Modes</h4>
+            <h4 data-i18n="tutorial.aiExportTitle">AI Export Modes</h4>
             <ul>
               <li data-i18n-html="tutorial.aiExport.1"><strong>Uncategorized Only</strong> — unsorted mods with full descriptions (recommended)</li>
               <li data-i18n-html="tutorial.aiExport.2"><strong>Uncategorized Compact</strong> — tags + truncated descriptions (50+ mods)</li>
@@ -316,7 +318,7 @@
               <li data-i18n-html="tutorial.aiExport.5"><strong>Split Batches</strong> — multiple files with ~50 mods each</li>
             </ul>
 
-            <h4>AI Response Format</h4>
+            <h4 data-i18n="tutorial.aiResponseTitle">AI Response Format</h4>
             <pre class="ai-guide-sample">[UI, Graphics, Performance]
 Dark UI.mod
 Nice Map.mod
@@ -379,45 +381,66 @@ Test.mod</pre>
         <div class="global-search-bar">
           <div class="search-bar-controls">
             <button id="add-category-btn" class="btn btn-subbar" data-i18n="toolbar.addCategory">+ Add Category</button>
-            <button id="reset-categories-btn" class="btn btn-subbar btn-danger-subtle" data-i18n="toolbar.resetCategories">Reset Categories</button>
             <button id="pin-uncat-btn" class="btn btn-subbar" data-i18n="toolbar.pinUncat" data-i18n-title="toolbar.pinUncat">Pin Uncategorized</button>
             <button id="active-only-btn" class="btn btn-subbar" data-i18n="toolbar.activeOnly" data-i18n-title="toolbar.activeOnlyTooltip">Active Only</button>
-            <button id="layout-toggle-btn" class="btn btn-subbar btn-icon" data-i18n-title="toolbar.layoutTooltip" title="Toggle horizontal/vertical layout">&#8646;</button>
+            <div id="board-filter-wrap" class="board-filter-wrap">
+              <button id="board-filter-btn" class="btn btn-subbar board-filter-btn" type="button" aria-haspopup="menu" aria-expanded="false" data-i18n-title="filter.tooltip" title="Filter mods & search scope">
+                <span id="board-filter-label" data-i18n="filter.button">Filter</span>
+                <span class="filter-caret" aria-hidden="true">&#9662;</span>
+              </button>
+              <div id="board-filter-popover" class="board-filter-popover hidden" role="menu"></div>
+            </div>
+            <button id="collapse-all-btn" class="btn btn-subbar btn-icon" type="button" data-i18n-title="toolbar.collapseAll" title="Collapse / Expand all categories" aria-label="Collapse or expand all categories">&#9662;</button>
+            <button id="undo-btn" class="btn btn-subbar btn-icon" type="button" disabled data-i18n-title="toolbar.undo" title="Undo (Ctrl+Z)" aria-label="Undo">&#8630;</button>
+            <button id="redo-btn" class="btn btn-subbar btn-icon" type="button" disabled data-i18n-title="toolbar.redo" title="Redo (Ctrl+Shift+Z / Ctrl+Y)" aria-label="Redo">&#8631;</button>
+            <button id="layout-toggle-btn" class="btn btn-subbar btn-icon" data-i18n-title="toolbar.layoutTooltip" title="Toggle horizontal/vertical layout" aria-label="Toggle layout">&#8646;</button>
           </div>
-          <input type="text" id="global-search-input" class="global-search-input" data-i18n-placeholder="search.placeholder" placeholder="Search mods...">
+          <div class="search-input-wrap">
+            <input type="text" id="global-search-input" class="global-search-input" data-i18n-placeholder="search.placeholder" placeholder="Search mods (Ctrl+F)...">
+            <button id="global-search-clear" class="search-clear-btn hidden" type="button" data-i18n-title="search.clear" title="Clear search" aria-label="Clear search">&times;</button>
+          </div>
           <button id="search-hidden-hint" class="btn btn-subbar search-hidden-hint hidden" type="button"></button>
+          <div id="uncat-warning-wrap" class="uncat-warning-wrap hidden">
+            <button id="uncat-warning-pill" class="btn btn-subbar uncat-warning-pill" type="button"></button>
+            <div id="uncat-warning-popover" class="uncat-warning-popover hidden"></div>
+          </div>
         </div>
-        <div id="uncat-warning-bar" class="uncat-warning-bar hidden"></div>
+        <div id="multi-select-bar" class="multi-select-bar hidden"></div>
         <div id="category-columns" class="category-columns"></div>
       </div>
     </div>
 
     <!-- Status Bar -->
-    <div id="status-bar" class="status-bar" data-i18n="status.ready">Ready</div>
+    <div id="status-bar" class="status-bar" role="status" aria-live="polite" data-i18n="status.ready">Ready</div>
   </div>
 
   <!-- Category Context Menu (hidden) -->
   <div id="context-menu" class="context-menu hidden">
     <div class="context-item" data-action="rename" data-i18n="category.rename">Rename</div>
     <div class="context-item" data-action="color" data-i18n="category.changeColor">Change Color</div>
-    <div class="context-separator"></div>
+    <div class="context-separator" data-cat-only="1"></div>
     <div class="context-item" data-action="enable-all" data-i18n="category.enableAll">Enable all mods</div>
     <div class="context-item" data-action="disable-all" data-i18n="category.disableAll">Disable all mods</div>
-    <div class="context-separator"></div>
+    <div class="context-item" data-action="select-all" data-i18n="category.selectAll">Select all mods</div>
+    <div class="context-item hidden" data-action="quick-sort" data-i18n="category.quickSort">Quick Sort uncategorized mods</div>
+    <div class="context-separator" data-cat-only="1"></div>
     <div class="context-item" data-action="move-earlier" data-i18n="category.moveEarlier">Move earlier</div>
     <div class="context-item" data-action="move-later" data-i18n="category.moveLater">Move later</div>
-    <div class="context-separator"></div>
+    <div class="context-separator" data-cat-only="1"></div>
     <div class="context-item context-danger" data-action="delete" data-i18n="category.delete">Delete Category</div>
   </div>
 
   <!-- Mod Context Menu (hidden) -->
   <div id="mod-context-menu" class="context-menu hidden">
+    <div id="mod-context-enable" class="context-item hidden" data-i18n="context.enableSelected">Enable Selected</div>
+    <div id="mod-context-disable" class="context-item hidden" data-i18n="context.disableSelected">Disable Selected</div>
+    <div id="mod-context-toggle-separator" class="context-separator hidden"></div>
     <div id="mod-context-open-folder" class="context-item" data-i18n="context.openFolder">Open Mod Folder</div>
     <div id="mod-context-link-separator" class="context-separator hidden"></div>
     <div id="mod-context-create-links" class="context-item hidden" data-i18n="context.createLinks">Link to Game Folder</div>
     <div id="mod-context-remove-links" class="context-item hidden" data-i18n="context.removeLinks">Unlink from Game Folder</div>
-    <div class="context-separator"></div>
-    <div class="context-move-to-row">
+    <div id="mod-context-send-sep" class="context-separator"></div>
+    <div id="mod-context-send-row" class="context-move-to-row">
       <label class="context-label" data-i18n="context.sendTo">Send to #</label>
       <input type="number" id="mod-context-send-to" class="context-send-input" min="1" placeholder="1">
       <span id="mod-context-send-range" class="context-send-range"></span>
@@ -425,122 +448,59 @@ Test.mod</pre>
     <div class="context-separator"></div>
     <div class="context-label" data-i18n="category.moveTo">Move to category:</div>
     <div id="mod-context-categories"></div>
+    <div id="mod-context-ignore-sep" class="context-separator"></div>
+    <div id="mod-context-ignore" class="context-item hidden" data-i18n="context.ignoreMod">Ignore Mod (Exclude)</div>
+    <div id="mod-context-unignore" class="context-item hidden" data-i18n="context.unignoreMod">Restore to Managed</div>
+    <div id="mod-context-clear-sep" class="context-separator hidden"></div>
+    <div id="mod-context-clear-selection" class="context-item hidden" data-i18n="context.clearSelection">Clear Selection</div>
   </div>
   <input type="color" id="color-picker" class="hidden">
 
   <!-- Input Modal (replaces prompt()) -->
   <div id="input-modal" class="modal-overlay hidden">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="input-modal-title">
       <div id="input-modal-title" class="modal-title"></div>
       <input type="text" id="input-modal-input" class="modal-input" autocomplete="off">
       <div class="modal-buttons">
         <button id="input-modal-cancel" class="btn" data-i18n="modal.cancel">Cancel</button>
+        <button id="input-modal-extra" class="btn hidden" type="button"></button>
         <button id="input-modal-ok" class="btn btn-primary" data-i18n="modal.ok">OK</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- AI Sort Guide Modal -->
-  <div id="ai-guide-modal" class="modal-overlay hidden">
-    <div class="modal-box modal-wide">
-      <div class="modal-title" data-i18n="aiGuide.title">AI Sort Guide</div>
-      <div class="ai-guide-body">
-        <h4 data-i18n="aiGuide.whatIs">What is AI Sort?</h4>
-        <p>AI Sort uses an AI chatbot (like Claude or ChatGPT) to automatically sort your mods into the correct Kenshi load order. It generates a text file with all your mod descriptions, which you paste into an AI chat. The AI returns a sorted list you can import back.</p>
-
-        <h4 data-i18n="aiGuide.howItWorks">How it works</h4>
-        <ol>
-          <li>The app calls Steam's public API to fetch the full Workshop description for each mod that needs sorting.</li>
-          <li>It builds a text file containing each mod's name, filename, and description, along with your categories and a link to the Kenshi load order guide.</li>
-          <li>You paste this into an AI chat. The AI reads every mod description, references the load order guide, and figures out which category each mod belongs in.</li>
-          <li>The AI responds with a sorted list. You paste that back into the app and it applies the new order.</li>
-        </ol>
-        <p>The app never contacts any AI service directly — you are the middleman. Nothing leaves your machine until you manually paste it into a chat.</p>
-
-        <h4 data-i18n="aiGuide.howToUse">How to use it</h4>
-        <ol>
-          <li><strong>Click "AI Sort Export"</strong> — this fetches full Steam descriptions for your <strong>uncategorized mods only</strong> and includes your current sorted categories as context. Already-sorted mods aren't re-described, saving tokens.</li>
-          <li><strong>Open an AI chatbot</strong> — Claude (claude.ai) is recommended for large mod lists (supports ~200k tokens). ChatGPT works for smaller lists.</li>
-          <li><strong>Paste the entire contents</strong> of the exported .txt file into the AI chat and send it.</li>
-          <li><strong>Copy the AI's response</strong> — it should be a clean list of [Category] headers and mod filenames.</li>
-          <li><strong>Click "AI Sort Import"</strong> — paste the AI's response and click "Apply Order".</li>
-        </ol>
-
-        <h4 data-i18n="aiGuide.important">Important notes</h4>
-        <ul>
-          <li><strong>Save a mod pack first!</strong> Use the Packs tab to save your current setup before importing an AI sort. This way you can always revert.</li>
-          <li>The AI's sorting is a suggestion, not gospel. Always review the result and adjust manually if needed.</li>
-          <li>The AI may occasionally put a mod in the wrong category — it's working from descriptions alone and doesn't understand every mod's internals.</li>
-          <li>For very large mod lists (500+), the AI may truncate its response. If mods are missing after import, they'll stay in their current category.</li>
-        </ul>
-
-        <h4 data-i18n="aiGuide.responseFormat">What the AI response should look like</h4>
-        <p>The AI should respond with ONLY this format — no intro text, no notes:</p>
-        <pre class="ai-guide-sample">[UI, Graphics, Performance]
-Dark UI.mod
-Nice Map [Zones + Zone names + Roads].mod
-Water Optimizer.mod
-
-[Animations]
-AnimationOverhaul.mod
-More Combat Animation.mod
-
-[New Races &amp; Race Edits]
-Race Blood.mod
-
-[Animals]
-TameBeasties.mod
-
-[Uncategorized]
-Test.mod</pre>
-        <p>If the AI adds extra commentary, that's OK — the parser strips everything that isn't a [Category] header or a .mod filename.</p>
-
-        <h4 data-i18n="aiGuide.isSafe">Is this safe?</h4>
-        <ul>
-          <li><strong>No mod files are uploaded.</strong> Only mod names and their public Steam Workshop descriptions are included in the export file.</li>
-          <li><strong>One API call to Steam.</strong> The app makes a single bulk request to Steam's public API to fetch descriptions. This is the same API used by every mod manager and is well within rate limits.</li>
-          <li><strong>Nothing is sent automatically.</strong> You manually paste the file into an AI chat of your choice. The app never contacts any AI service directly.</li>
-          <li><strong>Your load order is only changed when you click "Apply Order"</strong> in the import dialog. Nothing is modified until you confirm.</li>
-        </ul>
-      </div>
-      <div class="modal-buttons">
-        <button id="ai-guide-close" class="btn btn-primary" data-i18n="modal.gotIt">Got it</button>
       </div>
     </div>
   </div>
 
   <!-- AI Export Choice Modal -->
   <div id="ai-export-modal" class="modal-overlay hidden">
-    <div class="modal-box modal-wide">
+    <div class="modal-box modal-wide" role="dialog" aria-modal="true">
       <div class="modal-title" data-i18n="aiExport.title">AI Sort Export</div>
       <div class="ai-export-options">
-        <div class="ai-export-option" id="ai-export-uncat">
+        <div class="ai-export-option" id="ai-export-uncat" tabindex="0" role="button">
           <div class="ai-export-option-title"><span data-i18n="aiExport.uncatTitle">Uncategorized Only</span> <span class="ai-export-recommended" data-i18n="aiExport.uncatRecommended">(Recommended)</span></div>
           <p data-i18n="aiExport.uncatDesc">Only fetches descriptions for mods in Uncategorized. Already-sorted mods are listed by filename only. Much smaller file, faster AI processing, lower cost.</p>
           <p class="ai-export-count" id="ai-export-uncat-count"></p>
         </div>
-        <div class="ai-export-option" id="ai-export-uncat-compact">
+        <div class="ai-export-option" id="ai-export-uncat-compact" tabindex="0" role="button">
           <div class="ai-export-option-title"><span data-i18n="aiExport.uncatCompactTitle">Uncategorized Compact</span> <span class="ai-export-recommended" data-i18n="aiExport.uncatCompactRecommended">(Recommended for 50+ unsorted)</span></div>
           <p data-i18n="aiExport.uncatCompactDesc">Only unsorted mods, using tags + truncated descriptions. Already-sorted mods listed by filename. Best balance of accuracy and size.</p>
           <p class="ai-export-count" id="ai-export-uncat-compact-count"></p>
         </div>
-        <div class="ai-export-option" id="ai-export-compact">
+        <div class="ai-export-option" id="ai-export-compact" tabindex="0" role="button">
           <div class="ai-export-option-title" data-i18n="aiExport.compactTitle">All Mods — Compact</div>
           <p data-i18n="aiExport.compactDesc">All mods using Steam tags + first 200 characters. Fits 500+ mods in a single prompt. Use for a full re-sort without exceeding token limits.</p>
           <p class="ai-export-count" id="ai-export-compact-count"></p>
         </div>
-        <div class="ai-export-option" id="ai-export-all">
+        <div class="ai-export-option" id="ai-export-all" tabindex="0" role="button">
           <div class="ai-export-option-title" data-i18n="aiExport.allTitle">All Mods — Full Descriptions</div>
           <p data-i18n="aiExport.allDesc">Fetches full descriptions for every active mod. Most accurate but produces a very large file. May exceed AI token limits for 100+ mods.</p>
           <p class="ai-export-count" id="ai-export-all-count"></p>
         </div>
-        <div class="ai-export-option" id="ai-export-split">
+        <div class="ai-export-option" id="ai-export-split" tabindex="0" role="button">
           <div class="ai-export-option-title" data-i18n="aiExport.splitTitle">Split into Batches</div>
           <p data-i18n="aiExport.splitDesc">Exports multiple files with ~50 mods each (full descriptions). Run each through the AI separately. Most accurate but most tedious.</p>
           <p class="ai-export-count" id="ai-export-split-count"></p>
         </div>
-        <div id="ai-export-warning" class="ai-export-warning hidden">
-          <strong>Note:</strong> You have a large mod list. "Compact" mode is recommended — it fits everything in one prompt. "Full Descriptions" may exceed AI token limits.
+        <div id="ai-export-warning" class="ai-export-warning hidden" data-i18n="aiExport.warning">
+          Note: You have a large mod list. "Compact" mode is recommended — it fits everything in one prompt. "Full Descriptions" may exceed AI token limits.
         </div>
       </div>
       <div class="modal-buttons">
@@ -551,7 +511,7 @@ Test.mod</pre>
 
   <!-- AI Import Modal -->
   <div id="ai-import-modal" class="modal-overlay hidden">
-    <div class="modal-box modal-wide">
+    <div class="modal-box modal-wide" role="dialog" aria-modal="true">
       <div class="modal-title" data-i18n="aiImport.title">Paste AI Response</div>
       <textarea id="ai-import-textarea" class="modal-textarea" data-i18n-placeholder="aiImport.placeholder" placeholder="Paste the AI's sorted load order here..."></textarea>
       <div id="ai-import-error" class="modal-error hidden"></div>
@@ -564,7 +524,7 @@ Test.mod</pre>
 
   <!-- Tutorial Modal -->
   <div id="tutorial-modal" class="modal-overlay hidden">
-    <div class="modal-box tutorial-modal">
+    <div class="modal-box tutorial-modal" role="dialog" aria-modal="true">
       <img src="BeepFull.webp" class="tutorial-image" alt="Beep">
       <div class="tutorial-content">
         <h2 class="tutorial-heading" data-i18n="tutorial.heading">Beep!</h2>
@@ -617,14 +577,14 @@ Test.mod</pre>
 
   <!-- Zone Map Modal -->
   <div id="zone-map-modal" class="modal-overlay hidden">
-    <div class="modal-box zone-map-modal">
+    <div class="modal-box zone-map-modal" role="dialog" aria-modal="true" aria-labelledby="zone-map-title">
       <div class="zone-map-header">
         <h3 id="zone-map-title" data-i18n="zoneMap.title">Zone Conflict Map</h3>
         <div class="zone-map-controls">
           <button id="zone-mode-btn" class="btn btn-sm" data-i18n="zoneMap.modeEdits">All Edits</button>
           <button id="zone-layer-btn" class="btn btn-sm" data-i18n="zoneMap.exterior">Exterior</button>
           <button id="zone-show-all-btn" class="btn btn-sm" data-i18n="zoneMap.showAll">Show All Zones</button>
-          <button id="zone-map-close" class="btn btn-icon">&times;</button>
+          <button id="zone-map-close" class="btn btn-icon" aria-label="Close">&times;</button>
         </div>
       </div>
       <div class="zone-map-body">
@@ -644,7 +604,7 @@ Test.mod</pre>
 
   <!-- Update Available Modal -->
   <div id="update-modal" class="modal-overlay hidden">
-    <div class="modal-box update-modal">
+    <div class="modal-box update-modal" role="dialog" aria-modal="true">
       <h3 data-i18n="update.title">Update Available!</h3>
       <p class="update-version" id="update-version-text"></p>
       <div class="update-changes hidden" id="update-changes"></div>
@@ -660,8 +620,25 @@ Test.mod</pre>
 
   <!-- Settings Modal -->
   <div id="app-settings-modal" class="modal-overlay hidden">
-    <div class="modal-box app-settings-modal">
+    <div class="modal-box app-settings-modal" role="dialog" aria-modal="true">
       <h3 data-i18n="settings.title">Settings</h3>
+
+      <div class="setting-row">
+        <label for="set-language" data-i18n="settings.language">Language</label>
+        <select id="set-language" class="setting-select">
+          <option value="en">English</option>
+          <option value="de">Deutsch</option>
+          <option value="es">Español</option>
+          <option value="fr">Français</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+          <option value="pl">Polski</option>
+          <option value="pt">Português</option>
+          <option value="ru">Русский</option>
+          <option value="tr">Türkçe</option>
+          <option value="zh">中文</option>
+        </select>
+      </div>
 
       <div class="setting-row">
         <label for="set-ui-scale" data-i18n="settings.uiScale">Interface scale</label>
@@ -690,6 +667,7 @@ Test.mod</pre>
         <button id="set-proxy-test" class="btn btn-small" data-i18n="settings.proxyTest">Test</button>
       </div>
       <p class="setting-hint" data-i18n="settings.proxyHint">Point this at your HTTP proxy port — Clash 7890, v2rayN 10809. Leave empty to connect directly. SOCKS5 is not supported; use the HTTP port.</p>
+      <div id="set-proxy-status" class="setting-inline-status hidden" role="status" aria-live="polite"></div>
 
       <div class="setting-row">
         <label for="set-map-zoom" data-i18n="settings.mapZoomSpeed">Map zoom speed</label>
@@ -701,16 +679,20 @@ Test.mod</pre>
         <input type="range" id="set-col-scroll" min="0.25" max="2" step="0.25">
         <span class="setting-value" id="set-col-scroll-val"></span>
       </div>
+      <div class="setting-row">
+        <label for="set-show-uncat-warning" data-i18n="settings.showUncatWarning">Show uncategorized active mod reminder</label>
+        <input type="checkbox" id="set-show-uncat-warning" checked>
+      </div>
       <div class="modal-buttons">
         <button id="settings-reset-btn" class="btn" data-i18n="settings.reset">Reset to defaults</button>
-        <button id="settings-close-btn" class="btn btn-primary" data-i18n="settings.close">Close</button>
+        <button id="settings-close-btn" class="btn" data-i18n="settings.close">Close</button>
       </div>
     </div>
   </div>
 
   <!-- Dependency Graph Modal -->
   <div id="dependency-modal" class="modal-overlay hidden">
-    <div class="modal-box dependency-modal">
+    <div class="modal-box dependency-modal" role="dialog" aria-modal="true">
       <div class="modal-title" data-i18n="deps.title">Dependency Graph</div>
       <div id="dependency-summary" class="health-empty"></div>
       <div class="health-row health-row-actions">
@@ -719,14 +701,14 @@ Test.mod</pre>
       </div>
       <div id="dependency-body" class="dependency-body"></div>
       <div class="modal-buttons">
-        <button id="dependency-close-btn" class="btn btn-primary" data-i18n="health.close">Close</button>
+        <button id="dependency-close-btn" class="btn" data-i18n="health.close">Close</button>
       </div>
     </div>
   </div>
 
   <!-- Restore Load Order Modal -->
   <div id="restore-modal" class="modal-overlay hidden">
-    <div class="modal-box restore-modal">
+    <div class="modal-box restore-modal" role="dialog" aria-modal="true">
       <div class="modal-title" data-i18n="restore.title">Restore Load Order</div>
       <div id="restore-list" class="restore-list"></div>
       <div class="modal-buttons">
@@ -737,31 +719,31 @@ Test.mod</pre>
 
   <!-- Health Check Modal -->
   <div id="health-modal" class="modal-overlay hidden">
-    <div class="modal-box health-modal">
+    <div class="modal-box health-modal" role="dialog" aria-modal="true">
       <div class="modal-title" data-i18n="health.title">Health Check</div>
       <div id="health-body" class="health-body"></div>
       <div class="modal-buttons">
         <button id="health-refresh-btn" class="btn" data-i18n="health.recheck">Re-check</button>
-        <button id="health-close-btn" class="btn btn-primary" data-i18n="health.close">Close</button>
+        <button id="health-close-btn" class="btn" data-i18n="health.close">Close</button>
       </div>
     </div>
   </div>
 
   <!-- Extensions Modal -->
   <div id="extensions-modal" class="modal-overlay hidden">
-    <div class="modal-box health-modal">
+    <div class="modal-box health-modal" role="dialog" aria-modal="true">
       <div class="modal-title" data-i18n="extensions.title">Extensions</div>
       <div id="extensions-body" class="health-body"></div>
       <div class="modal-buttons">
         <button id="extensions-refresh-btn" class="btn" data-i18n="extensions.refresh">Refresh</button>
-        <button id="extensions-close-btn" class="btn btn-primary" data-i18n="health.close">Close</button>
+        <button id="extensions-close-btn" class="btn" data-i18n="health.close">Close</button>
       </div>
     </div>
   </div>
 
   <!-- Steam Collection Import Modal -->
   <div id="collection-modal" class="modal-overlay hidden">
-    <div class="modal-box collection-modal-box">
+    <div class="modal-box collection-modal-box" role="dialog" aria-modal="true">
       <div class="modal-title" data-i18n="collection.title">Use Steam Workshop Collection</div>
       <div class="collection-body" id="collection-body">
         <div class="path-picker collection-url-bar">
@@ -778,21 +760,36 @@ Test.mod</pre>
 
   <!-- Import Mod List Diff Preview Modal -->
   <div id="import-diff-modal" class="modal-overlay hidden">
-    <div class="modal-box health-modal">
+    <div class="modal-box health-modal" role="dialog" aria-modal="true">
       <div class="modal-title" data-i18n="importDiff.title">Import Mod List Preview</div>
       <div class="health-body" id="import-diff-body"></div>
       <div class="modal-buttons">
         <button id="import-diff-new-profile-btn" class="btn btn-primary" data-i18n="importDiff.newProfile">Import as New Profile</button>
-        <button id="import-diff-overwrite-btn" class="btn" data-i18n="importDiff.overwrite">Overwrite Current</button>
+        <button id="import-diff-overwrite-btn" class="btn btn-danger-subtle" data-i18n="importDiff.overwrite">Overwrite Current</button>
         <button id="import-diff-cancel-btn" class="btn" data-i18n="modal.cancel">Cancel</button>
       </div>
     </div>
   </div>
 
-  <div id="toast-container" class="toast-container"></div>
+  <!-- Quick Sort Preview Modal -->
+  <div id="quick-sort-modal" class="modal-overlay hidden">
+    <div class="modal-box health-modal" role="dialog" aria-modal="true">
+      <div class="modal-title" data-i18n="quickSort.title">Quick Sort Preview</div>
+      <div id="quick-sort-summary" class="health-empty"></div>
+      <div id="quick-sort-body" class="health-body"></div>
+      <div class="modal-buttons">
+        <button id="quick-sort-cancel-btn" class="btn" data-i18n="modal.cancel">Cancel</button>
+        <button id="quick-sort-apply-btn" class="btn btn-primary" data-i18n="quickSort.apply">Apply Selected</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
 
   <script src="i18n.js"></script>
   <script src="tauri-adapter.js"></script>
+  <script src="selection-helpers.js"></script>
+  <script src="quick-sort.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

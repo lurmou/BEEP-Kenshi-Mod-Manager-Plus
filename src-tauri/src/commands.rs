@@ -15,6 +15,65 @@ pub fn platform() -> &'static str {
 }
 
 #[tauri::command]
+pub fn set_unsaved_changes(dirty: bool) {
+    state::set_unsaved_changes(dirty);
+}
+
+#[tauri::command]
+pub fn confirm_close(window: tauri::WebviewWindow) {
+    state::allow_close_once();
+    let _ = window.destroy();
+}
+
+fn has_kenshi_exe(dir: &Path) -> bool {
+    dir.join("kenshi_x64.exe").is_file() || dir.join("kenshi.exe").is_file()
+}
+
+fn validate_game_path_inner(dir: &Path) -> Value {
+    if has_kenshi_exe(dir) {
+        return json!({
+            "valid": true,
+            "isModsSubfolder": false,
+            "suggestedParent": Value::Null,
+        });
+    }
+    let is_mods_name = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.eq_ignore_ascii_case("mods"))
+        .unwrap_or(false);
+    if is_mods_name {
+        if let Some(parent) = dir.parent() {
+            if has_kenshi_exe(parent) {
+                return json!({
+                    "valid": false,
+                    "isModsSubfolder": true,
+                    "suggestedParent": parent.to_string_lossy(),
+                });
+            }
+        }
+    }
+    json!({
+        "valid": false,
+        "isModsSubfolder": false,
+        "suggestedParent": Value::Null,
+    })
+}
+
+#[tauri::command]
+pub fn validate_game_path(game_path: String) -> Value {
+    let trimmed = game_path.trim();
+    if trimmed.is_empty() {
+        return json!({
+            "valid": false,
+            "isModsSubfolder": false,
+            "suggestedParent": Value::Null,
+        });
+    }
+    validate_game_path_inner(Path::new(trimmed))
+}
+
+#[tauri::command]
 pub fn get_config(app: tauri::AppHandle) -> Value {
     state::read_config(&app)
 }
@@ -488,6 +547,30 @@ mod tests {
         // Deleting the matching legacy pack removes it cleanly.
         delete_pack_in_dir(&dir, "战斗增强").unwrap();
         assert!(!legacy.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_game_path_detects_root_mods_subfolder_and_invalid() {
+        let dir = temp_data_dir("validate-game");
+        let mods_dir = dir.join("mods");
+        let other_dir = dir.join("other");
+        fs::create_dir_all(&mods_dir).unwrap();
+        fs::create_dir_all(&other_dir).unwrap();
+
+        assert_eq!(validate_game_path_inner(&dir)["valid"], Value::Bool(false));
+        fs::write(dir.join("kenshi_x64.exe"), b"").unwrap();
+        assert_eq!(validate_game_path_inner(&dir)["valid"], Value::Bool(true));
+
+        let mods_res = validate_game_path_inner(&mods_dir);
+        assert_eq!(mods_res["valid"], Value::Bool(false));
+        assert_eq!(mods_res["isModsSubfolder"], Value::Bool(true));
+        assert_eq!(mods_res["suggestedParent"].as_str(), Some(dir.to_string_lossy().as_ref()));
+
+        let invalid_res = validate_game_path_inner(&other_dir);
+        assert_eq!(invalid_res["valid"], Value::Bool(false));
+        assert_eq!(invalid_res["isModsSubfolder"], Value::Bool(false));
 
         let _ = fs::remove_dir_all(&dir);
     }
