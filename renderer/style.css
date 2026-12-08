@@ -1369,6 +1369,54 @@ body.kenshi-theme .setting-select {
   color: #fff;
 }
 
+.btn-ai-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: rgba(122, 162, 247, 0.42);
+  background: rgba(122, 162, 247, 0.08);
+}
+
+.btn-ai-sort:hover {
+  border-color: rgba(122, 162, 247, 0.68);
+  background: rgba(122, 162, 247, 0.16);
+}
+
+.ai-sort-spark {
+  color: #7aa2f7;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ai-sort-dropdown {
+  min-width: 245px;
+}
+
+.dropdown-item-rich {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 11px;
+}
+
+.dropdown-item-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.dropdown-item-sub {
+  font-size: 11px;
+  color: #8f94a3;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.dropdown-item-rich:hover .dropdown-item-sub {
+  color: #b7bccb;
+}
+
 /* Marks "Check for updates" when a newer release exists, without a modal on launch. */
 .dropdown-item.has-update::after {
   content: '';
@@ -1399,6 +1447,28 @@ body.kenshi-theme .dropdown-item {
 body.kenshi-theme .dropdown-item:hover {
   background: #4f4334;
   color: #fff;
+}
+
+body.kenshi-theme .btn-ai-sort {
+  border-color: rgba(212, 168, 98, 0.55);
+  background: rgba(212, 168, 98, 0.1);
+}
+
+body.kenshi-theme .btn-ai-sort:hover {
+  border-color: rgba(226, 182, 109, 0.82);
+  background: rgba(212, 168, 98, 0.2);
+}
+
+body.kenshi-theme .ai-sort-spark {
+  color: #e2b66d;
+}
+
+body.kenshi-theme .dropdown-item-sub {
+  color: #b9a78c;
+}
+
+body.kenshi-theme .dropdown-item-rich:hover .dropdown-item-sub {
+  color: #dfd0b8;
 }
 
 body.kenshi-theme .dropdown-sep {

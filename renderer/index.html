@@ -107,16 +107,19 @@
       </div>
       <div class="toolbar-right">
         <div class="btn-group">
-          <button id="health-btn" class="btn health-btn" data-i18n-title="health.tooltip" title="Check the health of your mod list">
-            <span data-i18n="health.title">Health</span>
-            <span id="health-badge" class="health-badge hidden"></span>
+          <button id="ai-sort-menu-btn" class="btn btn-ai-sort dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.aiSortTooltip" title="Quick Sort or AI-assisted load order sorting">
+            <span class="ai-sort-spark" aria-hidden="true">&#10022;</span>
+            <span data-i18n="toolbar.aiSort">AI Sort</span>
           </button>
         </div>
         <div class="btn-group">
           <button id="generate-conflicts-btn" class="btn" data-i18n="toolbar.checkConflicts">Check Conflicts</button>
         </div>
         <div class="btn-group">
-          <button id="ai-sort-menu-btn" class="btn dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n="toolbar.aiSort">Sort</button>
+          <button id="health-btn" class="btn health-btn" data-i18n-title="health.tooltip" title="Check the health of your mod list">
+            <span data-i18n="health.title">Health</span>
+            <span id="health-badge" class="health-badge hidden"></span>
+          </button>
         </div>
         <div class="btn-group">
           <button id="extensions-btn" class="btn" data-i18n="toolbar.extensions" data-i18n-title="extensions.tooltip" title="Manage local extensions">Extensions</button>
@@ -130,11 +133,20 @@
           <button id="more-menu-btn" class="btn btn-icon dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.more" title="More" aria-label="More">&#8943;</button>
         </div>
 
-        <div id="ai-sort-menu" class="dropdown hidden">
-          <button id="quick-sort-btn" class="dropdown-item" data-i18n="toolbar.quickSort">Quick Sort (Tags &amp; Rules)</button>
+        <div id="ai-sort-menu" class="dropdown ai-sort-dropdown hidden">
+          <button id="quick-sort-btn" class="dropdown-item dropdown-item-rich">
+            <span class="dropdown-item-title" data-i18n="toolbar.quickSort">Quick Sort (Tags &amp; Rules)</span>
+            <span class="dropdown-item-sub" data-i18n="toolbar.quickSortDesc">Auto-categorize locally by Steam tags &amp; rules</span>
+          </button>
           <div class="dropdown-sep"></div>
-          <button id="ai-export-btn" class="dropdown-item" data-i18n="toolbar.aiExport">AI Sort Export</button>
-          <button id="ai-import-btn" class="dropdown-item" data-i18n="toolbar.aiImport">AI Sort Import</button>
+          <button id="ai-export-btn" class="dropdown-item dropdown-item-rich">
+            <span class="dropdown-item-title" data-i18n="toolbar.aiExport">AI Sort Export</span>
+            <span class="dropdown-item-sub" data-i18n="toolbar.aiExportDesc">Bundle deps &amp; conflicts prompt for any AI</span>
+          </button>
+          <button id="ai-import-btn" class="dropdown-item dropdown-item-rich">
+            <span class="dropdown-item-title" data-i18n="toolbar.aiImport">AI Sort Import</span>
+            <span class="dropdown-item-sub" data-i18n="toolbar.aiImportDesc">Paste AI result to apply categories &amp; order</span>
+          </button>
         </div>
 
         <div id="more-menu" class="dropdown hidden">

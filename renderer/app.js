@@ -1071,8 +1071,8 @@ function updateUncatWarningBar() {
 
   const aiBtn = document.createElement('button');
   aiBtn.type = 'button';
-  aiBtn.className = 'btn btn-small';
-  aiBtn.textContent = t('uncatWarn.aiSort');
+  aiBtn.className = 'btn btn-small btn-ai-sort';
+  aiBtn.textContent = `\u2726 ${t('uncatWarn.aiSort')}`;
   aiBtn.addEventListener('click', () => {
     closeUncatPopover();
     aiExportBtn?.click();

@@ -1206,13 +1206,13 @@ async function run() {
       setLang.value = 'en';
       setLang.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 60));
-      if (document.documentElement.lang !== 'en' || document.getElementById('ai-sort-menu-btn').textContent.trim() !== 'Sort') {
+      if (document.documentElement.lang !== 'en' || !document.getElementById('ai-sort-menu-btn').textContent.includes('AI Sort')) {
         throw new Error('Switching language to en in Settings did not update <html lang> & toolbar live');
       }
       setLang.value = 'zh';
       setLang.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 60));
-      if (document.documentElement.lang !== 'zh' || document.getElementById('ai-sort-menu-btn').textContent.trim() !== '排序') {
+      if (document.documentElement.lang !== 'zh' || !document.getElementById('ai-sort-menu-btn').textContent.includes('AI 排序')) {
         throw new Error('Switching language back to zh in Settings did not update live');
       }
 
