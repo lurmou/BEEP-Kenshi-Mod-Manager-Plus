@@ -69,8 +69,12 @@ const signingKey =
 
 if (signingKey && fs.existsSync(signingKey)) {
   const cli = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'tauri.cmd' : 'tauri');
+  const keyPassword = process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '';
   // .cmd shims need a shell; keep the paths quoted for spaces in user profiles.
-  execSync(`"${cli}" signer sign -f "${signingKey}" --app-version "${pkg.version}" "${zipPath}"`, { stdio: 'inherit' });
+  execSync(
+    `"${cli}" signer sign -f "${signingKey}" --password=${keyPassword} --app-version "${pkg.version}" "${zipPath}"`,
+    { stdio: 'inherit' },
+  );
   console.log(`Wrote ${zipPath}.sig`);
 } else if (process.env.BEEP_ALLOW_UNSIGNED === '1') {
   console.warn('warning: publishing an unsigned update archive (BEEP_ALLOW_UNSIGNED=1)');
