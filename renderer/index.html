@@ -388,6 +388,7 @@ Test.mod</pre>
           <button id="search-hidden-hint" class="btn btn-subbar search-hidden-hint hidden" type="button"></button>
         </div>
         <div id="uncat-warning-bar" class="uncat-warning-bar hidden"></div>
+        <div id="multi-select-bar" class="multi-select-bar hidden"></div>
         <div id="category-columns" class="category-columns"></div>
       </div>
     </div>
@@ -400,24 +401,28 @@ Test.mod</pre>
   <div id="context-menu" class="context-menu hidden">
     <div class="context-item" data-action="rename" data-i18n="category.rename">Rename</div>
     <div class="context-item" data-action="color" data-i18n="category.changeColor">Change Color</div>
-    <div class="context-separator"></div>
+    <div class="context-separator" data-cat-only="1"></div>
     <div class="context-item" data-action="enable-all" data-i18n="category.enableAll">Enable all mods</div>
     <div class="context-item" data-action="disable-all" data-i18n="category.disableAll">Disable all mods</div>
-    <div class="context-separator"></div>
+    <div class="context-item" data-action="select-all" data-i18n="category.selectAll">Select all mods</div>
+    <div class="context-separator" data-cat-only="1"></div>
     <div class="context-item" data-action="move-earlier" data-i18n="category.moveEarlier">Move earlier</div>
     <div class="context-item" data-action="move-later" data-i18n="category.moveLater">Move later</div>
-    <div class="context-separator"></div>
+    <div class="context-separator" data-cat-only="1"></div>
     <div class="context-item context-danger" data-action="delete" data-i18n="category.delete">Delete Category</div>
   </div>
 
   <!-- Mod Context Menu (hidden) -->
   <div id="mod-context-menu" class="context-menu hidden">
+    <div id="mod-context-enable" class="context-item hidden" data-i18n="context.enableSelected">Enable Selected</div>
+    <div id="mod-context-disable" class="context-item hidden" data-i18n="context.disableSelected">Disable Selected</div>
+    <div id="mod-context-toggle-separator" class="context-separator hidden"></div>
     <div id="mod-context-open-folder" class="context-item" data-i18n="context.openFolder">Open Mod Folder</div>
     <div id="mod-context-link-separator" class="context-separator hidden"></div>
     <div id="mod-context-create-links" class="context-item hidden" data-i18n="context.createLinks">Link to Game Folder</div>
     <div id="mod-context-remove-links" class="context-item hidden" data-i18n="context.removeLinks">Unlink from Game Folder</div>
-    <div class="context-separator"></div>
-    <div class="context-move-to-row">
+    <div id="mod-context-send-sep" class="context-separator"></div>
+    <div id="mod-context-send-row" class="context-move-to-row">
       <label class="context-label" data-i18n="context.sendTo">Send to #</label>
       <input type="number" id="mod-context-send-to" class="context-send-input" min="1" placeholder="1">
       <span id="mod-context-send-range" class="context-send-range"></span>
@@ -425,6 +430,8 @@ Test.mod</pre>
     <div class="context-separator"></div>
     <div class="context-label" data-i18n="category.moveTo">Move to category:</div>
     <div id="mod-context-categories"></div>
+    <div id="mod-context-clear-sep" class="context-separator hidden"></div>
+    <div id="mod-context-clear-selection" class="context-item hidden" data-i18n="context.clearSelection">Clear Selection</div>
   </div>
   <input type="color" id="color-picker" class="hidden">
 
@@ -793,6 +800,7 @@ Test.mod</pre>
 
   <script src="i18n.js"></script>
   <script src="tauri-adapter.js"></script>
+  <script src="selection-helpers.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

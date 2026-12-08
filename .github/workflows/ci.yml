@@ -69,11 +69,14 @@ jobs:
 
       - name: Check JavaScript syntax
         run: |
+          node --check renderer/selection-helpers.js
           node --check renderer/app.js
           node --check renderer/i18n.js
           node --check renderer/tauri-adapter.js
           node --check tools/zip-tauri.js
           node --check tools/stage-workshop.js
+          node --check tools/test-selection.js
+          node tools/test-selection.js
 
       - name: Build
         run: npm run tauri:build

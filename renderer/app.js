@@ -2580,6 +2580,207 @@ document.addEventListener('keydown', (e) => {
   undoLast();
 });
 
+function getVisibleModsInCategory(catId) {
+  let list = getModsForCategory(catId);
+  if (activeOnlyFilter) {
+    list = list.filter((m) => m.active);
+  }
+  const query = (globalSearchInput?.value || '').trim().toLowerCase();
+  if (query && !(uncategorizedPinned && catId === UNCATEGORIZED)) {
+    list = list.filter((m) => (m.displayName || m.filename || '').toLowerCase().includes(query));
+  }
+  return list;
+}
+
+function getSelectedPrimaryMods() {
+  return window.BeepSelection.dedupePrimaryMods(mods.filter((m) => selectedMods.has(m.filename)));
+}
+
+function setModsActiveBulk(targetMods, turnOn) {
+  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods).filter((m) => !m.shadowed);
+  if (uniqueTargets.length === 0) return 0;
+  const filenames = uniqueTargets.map((m) => m.filename);
+  const wouldChange = uniqueTargets.some((m) => Boolean(m.active) !== Boolean(turnOn));
+  if (!wouldChange) return 0;
+
+  pushUndo();
+  const { changedCount } = window.BeepSelection.applyBulkActiveState(mods, filenames, turnOn);
+  syncModCategories();
+  persistConfig();
+  renderColumns();
+  setStatus(t(turnOn ? 'status.enabledMods' : 'status.disabledMods', { count: changedCount }), 'success');
+  return changedCount;
+}
+
+function toggleSelectedModsActive() {
+  const selected = getSelectedPrimaryMods();
+  const target = window.BeepSelection.decideBulkToggleTarget(selected);
+  if (target === null) return 0;
+  return setModsActiveBulk(selected, target);
+}
+
+function moveModsBulkToCategory(targetMods, catId) {
+  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods);
+  if (uniqueTargets.length === 0) return;
+
+  pushUndo();
+  for (const m of uniqueTargets) {
+    moveMod(m, catId, null, true);
+  }
+  syncModCategories();
+  persistConfig();
+  selectedMods.clear();
+  selectedMod = null;
+  lastClickedMod = null;
+  renderColumns();
+
+  const catObj = catId === UNCATEGORIZED
+    ? { id: UNCATEGORIZED, name: 'Uncategorized' }
+    : categories.find((c) => c.id === catId);
+  const label = catObj ? categoryLabel(catObj) : catId;
+  setStatus(t('status.movedMods', { count: uniqueTargets.length, category: label }), 'success');
+}
+
+function clearMultiSelection() {
+  selectedMods.clear();
+  selectedMod = null;
+  lastClickedMod = null;
+  renderColumns();
+}
+
+function selectAllVisibleInCategory(catId) {
+  const visible = catId
+    ? getVisibleModsInCategory(catId)
+    : [...categories.sort((a, b) => a.order - b.order).map((c) => c.id), UNCATEGORIZED]
+      .flatMap((cid) => getVisibleModsInCategory(cid));
+  const unique = window.BeepSelection.dedupePrimaryMods(visible);
+  selectedMods.clear();
+  for (const m of unique) {
+    selectedMods.add(m.filename);
+  }
+  selectedMod = unique[0] || null;
+  lastClickedMod = unique[unique.length - 1] || null;
+  detailBackStack.length = 0;
+  renderColumns();
+  if (unique.length > 0) {
+    setStatus(t('status.selectedMods', { count: unique.length }), 'success');
+  }
+}
+
+function updateMultiSelectBar() {
+  const bar = document.getElementById('multi-select-bar');
+  if (!bar) return;
+  const selected = getSelectedPrimaryMods();
+  if (selected.length <= 1) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+
+  const toggleable = selected.filter((m) => !m.shadowed);
+  const activeCount = toggleable.filter((m) => m.active).length;
+  const inactiveCount = toggleable.filter((m) => !m.active).length;
+
+  bar.innerHTML = '';
+
+  const info = document.createElement('div');
+  info.className = 'multi-select-info';
+  const countSpan = document.createElement('span');
+  countSpan.className = 'multi-select-count';
+  countSpan.textContent = t('multiSelect.selectedCount', { count: selected.length });
+  const breakdownSpan = document.createElement('span');
+  breakdownSpan.className = 'multi-select-breakdown';
+  breakdownSpan.textContent = t('multiSelect.breakdown', { active: activeCount, inactive: inactiveCount });
+  info.append(countSpan, breakdownSpan);
+
+  const actions = document.createElement('div');
+  actions.className = 'multi-select-actions';
+
+  const enableBtn = document.createElement('button');
+  enableBtn.className = 'btn btn-small btn-primary';
+  enableBtn.textContent = t('multiSelect.enableSelected');
+  enableBtn.disabled = inactiveCount === 0;
+  enableBtn.addEventListener('click', () => setModsActiveBulk(selected, true));
+
+  const disableBtn = document.createElement('button');
+  disableBtn.className = 'btn btn-small';
+  disableBtn.textContent = t('multiSelect.disableSelected');
+  disableBtn.disabled = activeCount === 0;
+  disableBtn.addEventListener('click', () => setModsActiveBulk(selected, false));
+
+  const moveSelect = document.createElement('select');
+  moveSelect.className = 'multi-select-move';
+  const placeholderOpt = document.createElement('option');
+  placeholderOpt.value = '';
+  placeholderOpt.textContent = t('multiSelect.moveTo');
+  placeholderOpt.disabled = true;
+  placeholderOpt.selected = true;
+  moveSelect.appendChild(placeholderOpt);
+  const allCats = [...categories].sort((a, b) => a.order - b.order);
+  allCats.push({ id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' });
+  for (const cat of allCats) {
+    const opt = document.createElement('option');
+    opt.value = cat.id;
+    opt.textContent = categoryLabel(cat);
+    moveSelect.appendChild(opt);
+  }
+  moveSelect.addEventListener('change', () => {
+    if (!moveSelect.value) return;
+    moveModsBulkToCategory(selected, moveSelect.value);
+  });
+
+  const clearBtn = document.createElement('button');
+  clearBtn.className = 'btn btn-small';
+  clearBtn.textContent = t('multiSelect.clear');
+  clearBtn.title = 'Esc';
+  clearBtn.addEventListener('click', clearMultiSelection);
+
+  actions.append(enableBtn, disableBtn, moveSelect, clearBtn);
+  bar.append(info, actions);
+  bar.classList.remove('hidden');
+}
+
+document.addEventListener('keydown', (e) => {
+  if (mainScreen?.classList.contains('hidden')) return;
+  if (document.querySelector('.modal-overlay:not(.hidden)')) return;
+  const target = e.target;
+  if (
+    target instanceof HTMLInputElement
+    || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement
+    || target?.isContentEditable
+  ) {
+    return;
+  }
+
+  if (e.key === 'Escape') {
+    const menuOpen = !contextMenu.classList.contains('hidden') || !modContextMenu.classList.contains('hidden');
+    if (menuOpen) {
+      e.preventDefault();
+      hideContextMenu();
+      return;
+    }
+    if (selectedMods.size > 1) {
+      e.preventDefault();
+      clearMultiSelection();
+    }
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+    e.preventDefault();
+    const targetCat = lastClickedMod?.category || selectedMod?.category || null;
+    selectAllVisibleInCategory(targetCat);
+    return;
+  }
+
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === ' ' && selectedMods.size > 0) {
+    if (target instanceof HTMLButtonElement) return;
+    e.preventDefault();
+    toggleSelectedModsActive();
+  }
+});
+
 function syncModCategories() {
   // Rebuild modCategories and modOrders from current mod state
   modCategories = {};
@@ -2706,6 +2907,7 @@ function renderColumns(opts = {}) {
   updateHealthBadge();
   updateActiveOnlyBtn();
   updateUncatWarningBar();
+  updateMultiSelectBar();
   if (globalSearchInput?.value) applyGlobalSearchFilter();
 }
 
@@ -2798,12 +3000,13 @@ function createColumn(catId, name, color, globalOrder) {
     renderColumns();
   });
 
-  // Right-click context menu (not for uncategorized)
+  // Right-click context menu (both regular categories and Uncategorized)
+  header.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, catId);
+  });
+
   if (catId !== UNCATEGORIZED) {
-    header.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      showContextMenu(e.clientX, e.clientY, catId);
-    });
 
     // ---- Drag the header to reorder categories ----
     header.draggable = true;
@@ -2914,6 +3117,11 @@ function createColumn(catId, name, color, globalOrder) {
   modsList.className = 'column-mods';
   if (minimizedCategories.has(catId)) modsList.classList.add('hidden');
   modsList.dataset.category = catId;
+  modsList.addEventListener('click', (e) => {
+    if ((e.target === modsList || e.target.classList.contains('column-empty')) && selectedMods.size > 0) {
+      clearMultiSelection();
+    }
+  });
 
   for (const mod of visibleCatMods) {
     modsList.appendChild(createModCard(mod, color, globalOrder));
@@ -2973,7 +3181,9 @@ function createModCard(mod, catColor, globalOrder) {
   card.className = 'mod-card';
   card.style.borderLeftColor = catColor;
   if (!mod.active) card.classList.add('inactive');
-  if (selectedMods.has(mod.filename) || (selectedMod && selectedMod.filePath === mod.filePath)) card.classList.add('selected');
+  const isSelected = selectedMods.has(mod.filename)
+    && (selectedMods.size > 1 || !selectedMod || selectedMod.filename !== mod.filename || selectedMod.filePath === mod.filePath);
+  if (isSelected) card.classList.add('selected');
 
   // Flash animation for just-moved mods
   if (justMovedMods.has(mod.filename)) {
@@ -3000,7 +3210,11 @@ function createModCard(mod, catColor, globalOrder) {
   if (mod.shadowed) cb.title = t('duplicate.shadowedCheckbox');
   cb.addEventListener('change', (e) => {
     e.stopPropagation();
-    toggleModActive(mod);
+    if (selectedMods.size > 1 && selectedMods.has(mod.filename)) {
+      setModsActiveBulk(getSelectedPrimaryMods(), cb.checked);
+    } else {
+      toggleModActive(mod);
+    }
   });
   cb.addEventListener('click', (e) => e.stopPropagation());
   cbWrap.appendChild(cb);
@@ -3144,37 +3358,53 @@ function createModCard(mod, catColor, globalOrder) {
   // Click to select (with multi-select support)
   card.addEventListener('click', (e) => {
     if (e.shiftKey && lastClickedMod) {
-      // Shift+click: range select within the same category
-      const catMods = getModsForCategory(mod.category);
-      const startIdx = catMods.findIndex((m) => m.filename === lastClickedMod.filename);
-      const endIdx = catMods.findIndex((m) => m.filename === mod.filename);
-      if (startIdx >= 0 && endIdx >= 0) {
-        const lo = Math.min(startIdx, endIdx);
-        const hi = Math.max(startIdx, endIdx);
-        for (let i = lo; i <= hi; i++) {
-          selectedMods.add(catMods[i].filename);
-        }
+      // Shift+click: range select visible mods within the same category
+      const visibleFilenames = [...new Set(getVisibleModsInCategory(mod.category).map((m) => m.filename))];
+      const additive = Boolean(e.ctrlKey || e.metaKey);
+      selectedMods = window.BeepSelection.computeShiftRange(
+        visibleFilenames,
+        lastClickedMod.filename,
+        mod.filename,
+        selectedMods,
+        additive,
+      );
+      selectedMod = mod;
+      if (!visibleFilenames.includes(lastClickedMod.filename)) {
+        lastClickedMod = mod;
       }
     } else if (e.ctrlKey || e.metaKey) {
       // Ctrl+click: toggle individual selection
+      const res = window.BeepSelection.toggleCtrlSelection(
+        selectedMods,
+        mod.filename,
+        selectedMod ? selectedMod.filename : null,
+      );
+      selectedMods = res.selected;
+      selectedMod = res.primaryFilename
+        ? (mods.find((m) => m.filename === res.primaryFilename && !m.shadowed)
+          || mods.find((m) => m.filename === res.primaryFilename)
+          || null)
+        : null;
       if (selectedMods.has(mod.filename)) {
-        selectedMods.delete(mod.filename);
+        lastClickedMod = mod;
+      } else if (selectedMod) {
+        lastClickedMod = selectedMod;
       } else {
-        selectedMods.add(mod.filename);
+        lastClickedMod = null;
       }
     } else {
       // Normal click: single select
       selectedMods.clear();
       selectedMods.add(mod.filename);
+      selectedMod = mod;
+      lastClickedMod = mod;
     }
-    selectedMod = mod;
-    lastClickedMod = mod;
     detailBackStack.length = 0;
     renderColumns();
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
   });
 
-  // Right-click to assign category (bulk if multi-selected)
+  // Right-click to assign category / enable / disable (bulk if multi-selected)
   card.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -3183,6 +3413,8 @@ function createModCard(mod, catColor, globalOrder) {
       selectedMods.clear();
       selectedMods.add(mod.filename);
       selectedMod = mod;
+      lastClickedMod = mod;
+      renderColumns();
     }
     showModContextMenu(e.clientX, e.clientY, mod);
   });
@@ -6339,7 +6571,24 @@ function clampMenuPosition(menu, x, y) {
 }
 
 function showContextMenu(x, y, catId) {
+  hideContextMenu();
   contextTarget = catId;
+  const vis = window.BeepSelection.getColumnMenuVisibility(catId, UNCATEGORIZED);
+  const toggleAction = (action, show) => {
+    const el = contextMenu.querySelector(`[data-action="${action}"]`);
+    if (el) el.classList.toggle('hidden', !show);
+  };
+  toggleAction('rename', vis.rename);
+  toggleAction('color', vis.color);
+  toggleAction('enable-all', vis.enableAll);
+  toggleAction('disable-all', vis.disableAll);
+  toggleAction('select-all', vis.selectAll);
+  toggleAction('move-earlier', vis.moveEarlier);
+  toggleAction('move-later', vis.moveLater);
+  toggleAction('delete', vis.deleteCat);
+  contextMenu.querySelectorAll('[data-cat-only="1"]').forEach((el) => {
+    el.classList.toggle('hidden', !vis.showCatSeparators);
+  });
   clampMenuPosition(contextMenu, x, y);
 }
 
@@ -6354,6 +6603,27 @@ function hideContextMenu() {
   modContextTarget = null;
 }
 
+document.getElementById('mod-context-enable').addEventListener('click', () => {
+  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  hideContextMenu();
+  setModsActiveBulk(targets, true);
+});
+
+document.getElementById('mod-context-disable').addEventListener('click', () => {
+  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  hideContextMenu();
+  setModsActiveBulk(targets, false);
+});
+
+document.getElementById('mod-context-clear-selection').addEventListener('click', () => {
+  hideContextMenu();
+  clearMultiSelection();
+});
+
 document.getElementById('mod-context-open-folder').addEventListener('click', () => {
   if (modContextTarget && modContextTarget.filePath) {
     window.api.showInFolder(modContextTarget.filePath);
@@ -6362,8 +6632,8 @@ document.getElementById('mod-context-open-folder').addEventListener('click', () 
 });
 
 document.getElementById('mod-context-create-links').addEventListener('click', async () => {
-  const bulkMods = selectedMods.size > 1
-    ? mods.filter(m => selectedMods.has(m.filename))
+  const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
     : (modContextTarget ? [modContextTarget] : []);
   const steamMods = bulkMods.filter(m => m.source === 'steam' && !m.shadowed && !linkedMods.has(m.filename));
   hideContextMenu();
@@ -6382,8 +6652,8 @@ document.getElementById('mod-context-create-links').addEventListener('click', as
 });
 
 document.getElementById('mod-context-remove-links').addEventListener('click', async () => {
-  const bulkMods = selectedMods.size > 1
-    ? mods.filter(m => selectedMods.has(m.filename))
+  const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
     : (modContextTarget ? [modContextTarget] : []);
   const steamMods = bulkMods.filter(m => m.source === 'steam' && !m.shadowed && linkedMods.has(m.filename));
   hideContextMenu();
@@ -6465,10 +6735,40 @@ function showModContextMenu(x, y, mod) {
   hideContextMenu();
   modContextTarget = mod;
 
-  // Get all selected mods for bulk move
-  const bulkMods = selectedMods.size > 1
-    ? mods.filter((m) => selectedMods.has(m.filename))
+  // Get all selected mods for bulk actions
+  const bulkMods = (selectedMods.size > 1 && selectedMods.has(mod.filename))
+    ? getSelectedPrimaryMods()
     : [mod];
+
+  // Enable / Disable / Clear Selection / Single-mod items
+  const menuState = window.BeepSelection.getModMenuState(bulkMods);
+  const enableItem = document.getElementById('mod-context-enable');
+  const disableItem = document.getElementById('mod-context-disable');
+  const toggleSep = document.getElementById('mod-context-toggle-separator');
+  const openFolderItem = document.getElementById('mod-context-open-folder');
+  const sendSep = document.getElementById('mod-context-send-sep');
+  const sendRow = document.getElementById('mod-context-send-row');
+  const clearSep = document.getElementById('mod-context-clear-sep');
+  const clearItem = document.getElementById('mod-context-clear-selection');
+
+  enableItem.classList.toggle('hidden', !menuState.showEnable);
+  if (menuState.showEnable) {
+    enableItem.textContent = menuState.isBulk
+      ? t('context.enableSelectedCount', { count: menuState.enableCount })
+      : t('context.enableMod');
+  }
+  disableItem.classList.toggle('hidden', !menuState.showDisable);
+  if (menuState.showDisable) {
+    disableItem.textContent = menuState.isBulk
+      ? t('context.disableSelectedCount', { count: menuState.disableCount })
+      : t('context.disableMod');
+  }
+  toggleSep.classList.toggle('hidden', !menuState.showEnable && !menuState.showDisable);
+  openFolderItem.classList.toggle('hidden', !menuState.showSingleActions);
+  sendSep.classList.toggle('hidden', !menuState.showSingleActions);
+  sendRow.classList.toggle('hidden', !menuState.showSingleActions);
+  clearSep.classList.toggle('hidden', !menuState.showClearSelection);
+  clearItem.classList.toggle('hidden', !menuState.showClearSelection);
 
   // Show/hide symlink options based on selection
   const linkSep = document.getElementById('mod-context-link-separator');
@@ -6537,14 +6837,7 @@ function showModContextMenu(x, y, mod) {
     item.appendChild(dot);
     item.appendChild(document.createTextNode(categoryLabel(cat)));
     item.addEventListener('click', () => {
-      pushUndo();
-      for (const m of bulkMods) {
-        moveMod(m, cat.id, null, true);
-      }
-      syncModCategories();
-      persistConfig();
-      renderColumns();
-      selectedMods.clear();
+      moveModsBulkToCategory(bulkMods, cat.id);
       hideContextMenu();
     });
     modContextCategories.appendChild(item);
@@ -6564,6 +6857,19 @@ contextMenu.addEventListener('click', async (e) => {
   const action = e.target.dataset.action;
   if (!action || !contextTarget) return;
 
+  if (action === 'enable-all' || action === 'disable-all') {
+    const turnOn = action === 'enable-all';
+    const colMods = mods.filter((m) => m.category === contextTarget);
+    hideContextMenu();
+    setModsActiveBulk(colMods, turnOn);
+    return;
+  } else if (action === 'select-all') {
+    const targetCat = contextTarget;
+    hideContextMenu();
+    selectAllVisibleInCategory(targetCat);
+    return;
+  }
+
   const cat = categories.find((c) => c.id === contextTarget);
   if (!cat) return;
 
@@ -6581,17 +6887,6 @@ contextMenu.addEventListener('click', async (e) => {
     colorPicker.value = cat.color;
     colorPicker.dataset.catId = cat.id;
     colorPicker.click();
-  } else if (action === 'enable-all' || action === 'disable-all') {
-    const turnOn = action === 'enable-all';
-    pushUndo();
-    for (const mod of mods) {
-      if (mod.category === cat.id) mod.active = turnOn;
-    }
-    hideContextMenu();
-    syncModCategories();
-    persistConfig();
-    renderColumns();
-    return;
   } else if (action === 'move-earlier' || action === 'move-later') {
     const sorted = [...categories].sort((a, b) => a.order - b.order);
     const idx = sorted.findIndex((c) => c.id === cat.id);
