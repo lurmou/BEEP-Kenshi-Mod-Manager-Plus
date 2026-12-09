@@ -7187,7 +7187,7 @@ function renderCollectionResult() {
 
   if (missing.length > 0 && typeof window.api?.subscribeWorkshopItems === 'function') {
     const subAllBtn = document.createElement('button');
-    subAllBtn.className = installed.length === 0 ? 'btn btn-primary' : 'btn btn-primary';
+    subAllBtn.className = 'btn btn-primary';
     subAllBtn.title = t('collection.ugcHint');
     subAllBtn.textContent = t('collection.subscribeAllMissing', { count: missing.length });
     subAllBtn.addEventListener('click', async () => {

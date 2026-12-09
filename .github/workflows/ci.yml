@@ -73,7 +73,7 @@ jobs:
           command: check advisories licenses sources
 
       - name: Tauri security config audit
-        run: npx --yes tauri-audit@0.1.1 .
+        run: npx --yes --ignore-scripts tauri-audit@0.1.1 .
         continue-on-error: true
 
   build:
