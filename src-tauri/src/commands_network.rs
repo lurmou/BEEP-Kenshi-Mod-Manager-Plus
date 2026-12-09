@@ -30,7 +30,7 @@ fn build_client(app: &tauri::AppHandle) -> Result<reqwest::Client, String> {
 pub async fn test_proxy(proxy: String) -> Value {
     let proxy = proxy.trim().to_string();
     if proxy.is_empty() {
-        return json!({ "ok": false, "error": "No proxy configured" });
+        return json!({ "ok": false, "errorCode": "no_proxy", "error": "No proxy configured" });
     }
     let builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -76,6 +76,7 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
     let Some(collection_id) = parse_steam_collection_id(&input) else {
         return json!({
             "ok": false,
+            "errorCode": "invalid_url",
             "error": "Invalid Steam Workshop collection URL or ID"
         });
     };
@@ -94,12 +95,26 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
         .await
     {
         Ok(r) => r,
-        Err(e) => return json!({ "ok": false, "error": format!("Steam request failed: {e}") }),
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "errorCode": "request_failed",
+                "errorDetail": e.to_string(),
+                "error": format!("Steam request failed: {e}")
+            })
+        }
     };
 
     let col_json: Value = match col_resp.json().await {
         Ok(v) => v,
-        Err(e) => return json!({ "ok": false, "error": format!("Invalid Steam response: {e}") }),
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "errorCode": "invalid_response",
+                "errorDetail": e.to_string(),
+                "error": format!("Invalid Steam response: {e}")
+            })
+        }
     };
 
     let Some(details) = col_json
@@ -108,6 +123,7 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
     else {
         return json!({
             "ok": false,
+            "errorCode": "not_found_or_private",
             "error": "Collection not found or is private"
         });
     };
@@ -127,6 +143,7 @@ pub async fn fetch_steam_collection(app: tauri::AppHandle, input: String) -> Val
     if child_ids.is_empty() {
         return json!({
             "ok": false,
+            "errorCode": "empty_collection",
             "error": "Collection contains no Workshop items"
         });
     }

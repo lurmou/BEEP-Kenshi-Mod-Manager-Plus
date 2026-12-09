@@ -61,6 +61,8 @@ pub struct UgcBatchResult {
     pub failed_ids: Vec<String>,
     pub elapsed_ms: u64,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
 }
 
 /// Locate the game's own bundled Steamworks library (`steam_api64.dll` / `libsteam_api.so`).
@@ -185,6 +187,7 @@ pub fn spawn_steam_ugc_worker(
             failed_ids: vec![],
             elapsed_ms: 0,
             message: "No Workshop IDs to process.".into(),
+            error_code: None,
         });
     }
 
@@ -253,7 +256,7 @@ pub fn run_steam_ugc_in_process(
 ) -> UgcBatchResult {
     let started = Instant::now();
     let lib_str = steam_api_path.to_string_lossy().into_owned();
-    let make_err = |msg: String| UgcBatchResult {
+    let make_err = |code: &str, msg: String| UgcBatchResult {
         ok: false,
         action: action.as_str().into(),
         app_id,
@@ -262,16 +265,25 @@ pub fn run_steam_ugc_in_process(
         failed_ids: workshop_ids.iter().map(|id| id.to_string()).collect(),
         elapsed_ms: started.elapsed().as_millis() as u64,
         message: msg,
+        error_code: Some(code.to_string()),
     };
 
     if !steam_api_path.is_file() {
-        return make_err(format!("Steamworks library not found: {lib_str}"));
+        return make_err(
+            "steam_api_not_found",
+            format!("Steamworks library not found: {lib_str}"),
+        );
     }
 
     unsafe {
         let lib = match libloading::Library::new(steam_api_path) {
             Ok(l) => l,
-            Err(e) => return make_err(format!("Failed to load {lib_str}: {e}")),
+            Err(e) => {
+                return make_err(
+                    "steam_api_load_failed",
+                    format!("Failed to load {lib_str}: {e}"),
+                )
+            }
         };
 
         // 1. Initialize SteamAPI (SDK >= 1.59 InitFlat, fallback to classic SteamAPI_Init).
@@ -282,21 +294,30 @@ pub fn run_steam_ugc_in_process(
             let rc = init_flat(err_buf.as_mut_ptr());
             if rc != 0 {
                 let err_msg = CStr::from_ptr(err_buf.as_ptr()).to_string_lossy();
-                return make_err(format!(
-                    "SteamAPI_InitFlat failed (code={rc}): {err_msg}. Ensure Steam is running and owns AppID {app_id}."
-                ));
+                return make_err(
+                    "steam_init_failed",
+                    format!(
+                        "SteamAPI_InitFlat failed (code={rc}): {err_msg}. Ensure Steam is running and owns AppID {app_id}."
+                    ),
+                );
             }
             true
         } else if let Ok(init_fn) = lib.get::<unsafe extern "C" fn() -> bool>(b"SteamAPI_Init\0") {
             init_fn()
         } else {
-            return make_err("Library exports neither SteamAPI_InitFlat nor SteamAPI_Init.".into());
+            return make_err(
+                "steam_api_load_failed",
+                "Library exports neither SteamAPI_InitFlat nor SteamAPI_Init.".into(),
+            );
         };
 
         if !init_ok {
-            return make_err(format!(
-                "SteamAPI_Init returned false. Ensure Steam is running, signed in, and owns Kenshi (AppID {app_id})."
-            ));
+            return make_err(
+                "steam_init_failed",
+                format!(
+                    "SteamAPI_Init returned false. Ensure Steam is running, signed in, and owns Kenshi (AppID {app_id})."
+                ),
+            );
         }
 
         let shutdown_fn = lib
@@ -375,7 +396,10 @@ pub fn run_steam_ugc_in_process(
             if let Some(sh) = shutdown_fn {
                 sh();
             }
-            return make_err("Failed to acquire ISteamUGC interface pointer.".into());
+            return make_err(
+                "ugc_interface_failed",
+                "Failed to acquire ISteamUGC interface pointer.".into(),
+            );
         }
 
         let action_sym: &[u8] = match action {
@@ -390,7 +414,10 @@ pub fn run_steam_ugc_in_process(
                 if let Some(sh) = shutdown_fn {
                     sh();
                 }
-                return make_err(format!("Missing ISteamUGC export: {e}"));
+                return make_err(
+                    "ugc_interface_failed",
+                    format!("Missing ISteamUGC export: {e}"),
+                );
             }
         };
 
@@ -449,6 +476,7 @@ pub fn run_steam_ugc_in_process(
             ),
             submitted_ids,
             failed_ids,
+            error_code: None,
         }
     }
 }

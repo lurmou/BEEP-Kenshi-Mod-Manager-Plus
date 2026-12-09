@@ -2273,7 +2273,10 @@ setProxyTest.addEventListener('click', async () => {
       setStatus(okMsg, 'success');
       setProxyStatusUI(okMsg, 'ok');
     } else {
-      const failMsg = t('settings.proxyFail', { error: result.error });
+      const proxyErr = result.errorCode === 'no_proxy'
+        ? t('settings.proxyEmpty')
+        : (result.error || t('common.unknownError'));
+      const failMsg = t('settings.proxyFail', { error: proxyErr });
       setStatus(failMsg, 'error');
       setProxyStatusUI(failMsg, 'error');
     }
@@ -3475,7 +3478,10 @@ function updateMultiSelectBar() {
   const breakdownSpan = document.createElement('span');
   breakdownSpan.className = 'multi-select-breakdown';
   breakdownSpan.textContent = t('multiSelect.breakdown', { active: activeCount, inactive: inactiveCount });
-  info.append(countSpan, breakdownSpan);
+  const hintSpan = document.createElement('span');
+  hintSpan.className = 'multi-select-hint';
+  hintSpan.textContent = t('multiSelect.rightClickHint');
+  info.append(countSpan, breakdownSpan, hintSpan);
 
   const actions = document.createElement('div');
   actions.className = 'multi-select-actions';
@@ -4968,7 +4974,7 @@ function buildMissingDepCandidatesEl(depFilename) {
             subBtn.textContent = t('collection.subscribedOne');
             setStatus(t('collection.subscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), 'success');
           } else {
-            const err = res?.error || res?.message || 'Unknown error';
+            const err = formatUgcError(res);
             setStatus(t('collection.ugcFailed', { error: err }), 'error');
             subBtn.disabled = false;
             subBtn.textContent = t('collection.subscribeOne');
@@ -7059,6 +7065,40 @@ function formatSubsCount(n) {
   return String(v);
 }
 
+function formatCollectionError(res) {
+  if (!res) return t('collection.fetchFailed');
+  switch (res.errorCode) {
+    case 'invalid_url':
+      return t('collection.errInvalidUrl');
+    case 'not_found_or_private':
+      return t('collection.errNotFoundOrPrivate');
+    case 'empty_collection':
+      return t('collection.errEmpty');
+    case 'request_failed':
+      return t('collection.errRequestFailed', { detail: res.errorDetail || res.error || t('common.unknownError') });
+    case 'invalid_response':
+      return t('collection.errInvalidResponse', { detail: res.errorDetail || res.error || t('common.unknownError') });
+    default:
+      return res.error || t('collection.fetchFailed');
+  }
+}
+
+function formatUgcError(res) {
+  if (!res) return t('common.unknownError');
+  switch (res.errorCode) {
+    case 'steam_api_not_found':
+      return t('collection.ugcErrApiNotFound');
+    case 'steam_api_load_failed':
+      return t('collection.ugcErrApiLoadFailed', { detail: res.message || res.error || t('common.unknownError') });
+    case 'steam_init_failed':
+      return t('collection.ugcErrInitFailed');
+    case 'ugc_interface_failed':
+      return t('collection.ugcErrInterfaceFailed');
+    default:
+      return res.error || res.message || t('common.unknownError');
+  }
+}
+
 function renderCollectionResult() {
   if (!collectionResultEl) return;
   collectionResultEl.innerHTML = '';
@@ -7074,7 +7114,7 @@ function renderCollectionResult() {
   if (!fetchedCollection.ok) {
     const err = document.createElement('div');
     err.className = 'collection-empty';
-    err.textContent = fetchedCollection.error || t('collection.fetchFailed');
+    err.textContent = formatCollectionError(fetchedCollection);
     collectionResultEl.appendChild(err);
     return;
   }
@@ -7109,7 +7149,7 @@ function renderCollectionResult() {
   headerRow.className = 'collection-header-row';
   const titleEl = document.createElement('div');
   titleEl.className = 'collection-title-text';
-  titleEl.textContent = fetchedCollection.title || `Collection #${fetchedCollection.collectionId}`;
+  titleEl.textContent = fetchedCollection.title || t('collection.defaultTitle', { id: fetchedCollection.collectionId });
   const metaSub = document.createElement('div');
   metaSub.className = 'collection-meta-sub';
   const updatedStr = formatUnixDate(fetchedCollection.timeUpdated);
@@ -7202,7 +7242,7 @@ function renderCollectionResult() {
           showUgcBanner(t('collection.subscribeSuccess', { count, ms: res.elapsedMs ?? 0 }), false);
           setStatus(t('collection.subscribeSuccess', { count, ms: res.elapsedMs ?? 0 }));
         } else {
-          const err = res?.error || res?.message || 'Unknown error';
+          const err = formatUgcError(res);
           showUgcBanner(t('collection.ugcFailed', { error: err }), true);
           setStatus(t('collection.ugcFailed', { error: err }), 'error');
         }
@@ -7370,7 +7410,7 @@ function renderCollectionResult() {
               subBtn.textContent = t('collection.subscribedOne');
               showUgcBanner(t('collection.subscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), false);
             } else {
-              const err = res?.error || res?.message || 'Unknown error';
+              const err = formatUgcError(res);
               showUgcBanner(t('collection.ugcFailed', { error: err }), true);
               subBtn.disabled = false;
               subBtn.textContent = t('collection.subscribeOne');
@@ -7399,7 +7439,7 @@ function renderCollectionResult() {
               unsubBtn.textContent = t('collection.unsubscribedOne');
               showUgcBanner(t('collection.unsubscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), false);
             } else {
-              const err = res?.error || res?.message || 'Unknown error';
+              const err = formatUgcError(res);
               showUgcBanner(t('collection.ugcFailed', { error: err }), true);
               unsubBtn.disabled = false;
               unsubBtn.textContent = t('collection.unsubscribeOne');
@@ -7773,7 +7813,7 @@ document.getElementById('mod-context-unsubscribe-workshop')?.addEventListener('c
       const count = Array.isArray(res.submittedIds) ? res.submittedIds.length : ids.length;
       setStatus(t('collection.unsubscribeSuccess', { count, ms: res.elapsedMs ?? 0 }));
     } else {
-      setStatus(t('collection.ugcFailed', { error: res?.error || res?.message || 'Unknown error' }), 'error');
+      setStatus(t('collection.ugcFailed', { error: formatUgcError(res) }), 'error');
     }
   } catch (err) {
     setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');

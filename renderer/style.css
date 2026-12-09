@@ -5061,25 +5061,17 @@ body.kenshi-theme .mod-note-badge {
   text-decoration: underline;
 }
 
-/* Zero-CLS bottom-center floating multi-select dock (sits cleanly below toasts) */
+/* Docked top contextual multi-select bar (sits in-flow above columns, never obscures bottom mods) */
 .multi-select-bar {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 60;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px 12px;
-  padding: 8px 14px;
-  max-width: calc(100% - 28px);
-  border-radius: 10px;
-  background: rgba(24, 28, 40, 0.94);
-  border: 1px solid rgba(96, 165, 250, 0.48);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(8px);
+  gap: 6px 12px;
+  padding: 6px 14px;
+  background: rgba(24, 31, 46, 0.96);
+  border-bottom: 1px solid rgba(96, 165, 250, 0.38);
   color: #dbeafe;
   font-size: 12.5px;
 }
@@ -5154,6 +5146,11 @@ body.kenshi-theme .mod-note-badge {
 .multi-select-breakdown {
   color: #9ca3af;
   font-size: 12px;
+}
+
+.multi-select-hint {
+  color: #7c8aa5;
+  font-size: 11.5px;
 }
 
 .multi-select-actions {
@@ -5444,9 +5441,13 @@ body.kenshi-theme .search-hidden-hint {
 }
 
 body.kenshi-theme .multi-select-bar {
-  background: rgba(54, 45, 37, 0.95);
-  border-color: rgba(212, 168, 98, 0.55);
+  background: rgba(54, 45, 37, 0.96);
+  border-bottom-color: rgba(212, 168, 98, 0.45);
   color: #f4e4c4;
+}
+
+body.kenshi-theme .multi-select-hint {
+  color: #a89578;
 }
 
 body.kenshi-theme .multi-select-count {
