@@ -579,7 +579,6 @@ pub async fn eco_translate_preview(
 }
 
 #[command]
-#[allow(clippy::too_many_arguments)]
 pub async fn eco_translate_sync(
     app: tauri::AppHandle,
     provider_id: String,
@@ -588,7 +587,6 @@ pub async fn eco_translate_sync(
     use_mt: Option<bool>,
     exclude_mods: Option<Vec<String>>,
     target_lang: Option<String>,
-    refresh_patch: Option<bool>,
 ) -> Value {
     let target_lang = canonical_target_lang(target_lang.as_deref().unwrap_or("zh-CN"));
     let Some(card) = find_card(&provider_id) else {
@@ -654,30 +652,9 @@ pub async fn eco_translate_sync(
             });
         }
 
-        let mut inputs = parse_mod_inputs(&mods);
+        let inputs = parse_mod_inputs(&mods);
         let excludes = exclude_mods.unwrap_or_default();
-        let refresh_patch_flag = refresh_patch.unwrap_or(false);
-        if refresh_patch_flag {
-            // Exclude our own managed patch so every Unilang-managed entry is
-            // re-fetched fresh from Unilang's SSOT, while still respecting
-            // third-party localization mods.
-            let managed_patch = patch_filename_for_lang(&target_lang).to_ascii_lowercase();
-            inputs.retain(|m| {
-                let id_match = m.id.to_ascii_lowercase() == managed_patch;
-                let file_match = m
-                    .path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.to_ascii_lowercase() == managed_patch)
-                    .unwrap_or(false);
-                !(id_match || file_match)
-            });
-        }
-        let use_mt_flag = if refresh_patch_flag {
-            false
-        } else {
-            use_mt.unwrap_or(true)
-        };
+        let use_mt_flag = use_mt.unwrap_or(true);
         let job_clone = job_id.clone();
         let lang_clone = target_lang.clone();
         tauri::async_runtime::spawn(async move {
@@ -690,7 +667,6 @@ pub async fn eco_translate_sync(
                 inputs,
                 excludes,
                 use_mt_flag,
-                refresh_patch_flag,
                 cancel_flag,
                 cancel_notify,
             )
@@ -792,10 +768,9 @@ async fn run_units_stream_sync(
     job_id: String,
     game_path: String,
     target_lang: String,
-    inputs: Vec<KenshiModInput>,
+    mut inputs: Vec<KenshiModInput>,
     excludes: Vec<String>,
     use_mt: bool,
-    refresh_patch: bool,
     cancel: Arc<AtomicBool>,
     cancel_notify: Arc<Notify>,
 ) {
@@ -827,6 +802,208 @@ async fn run_units_stream_sync(
             }),
         );
     };
+
+    let client = match local_client(120) {
+        Ok(c) => c,
+        Err(e) => {
+            finish_local_job(&job_id);
+            emit_simple("failed", "failed", 0, 0, e.clone(), None, Some(e), json!({}));
+            return;
+        }
+    };
+
+    // Best-effort seed official Kenshi terminology (with curated false-friend
+    // forbidden lists) and official TM sentence pairs BEFORE QA rescan so newly
+    // updated rules immediately apply to existing translations as well.
+    seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path), &target_lang).await;
+    seed_official_kenshi_tm_once(&client, &ep, Path::new(&game_path), &target_lang).await;
+
+    // Zero-token QA rescan + TM purge + doubt-only retranslation: automatically
+    // catch and retranslate previously mis-translated entries (e.g. forbidden
+    // terms like "猫咪" for "cats") before building/updating the patch.
+    let mut retranslated_doubts = 0usize;
+    let mut tm_purged = 0usize;
+    if use_mt && !cancel.load(Ordering::Relaxed) {
+        emit_simple(
+            "running",
+            "rescanning",
+            0,
+            0,
+            "Checking existing translations against updated rules...".into(),
+            None,
+            None,
+            json!({}),
+        );
+        let mut rescan_req = client
+            .post(format!("{}/api/qa/rescan", ep.base_url))
+            .json(&json!({
+                "game_id": "kenshi",
+                "target_lang": target_lang,
+                "include_term_missing": false,
+                "purge_tm": true,
+            }));
+        if !ep.token.is_empty() {
+            rescan_req = rescan_req.header("Authorization", format!("Bearer {}", ep.token));
+        }
+        if let Ok(resp) = rescan_req.send().await {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.json::<Value>().await {
+                    tm_purged = body
+                        .get("tmPurged")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as usize;
+                }
+            }
+        }
+
+        if !cancel.load(Ordering::Relaxed) {
+            let mut ret_req = client
+                .post(format!("{}/api/games/kenshi/retranslate-doubt", ep.base_url))
+                .json(&json!({}));
+            if !ep.token.is_empty() {
+                ret_req = ret_req.header("Authorization", format!("Bearer {}", ep.token));
+            }
+            if let Ok(resp) = ret_req.send().await {
+                if resp.status().is_success() {
+                    if let Ok(body) = resp.json::<Value>().await {
+                        let doubt_units = body
+                            .get("doubtUnits")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0) as usize;
+                        let job_ids: Vec<u64> = body
+                            .get("jobIds")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| arr.iter().filter_map(|v| v.as_u64()).collect())
+                            .unwrap_or_default();
+                        let total_jobs = job_ids.len();
+                        if total_jobs > 0 {
+                            emit_simple(
+                                "running",
+                                "retranslating_doubt",
+                                0,
+                                total_jobs,
+                                format!("Retranslating {doubt_units} flagged entries ({total_jobs} mods)..."),
+                                None,
+                                None,
+                                json!({
+                                    "doneMods": 0,
+                                    "totalMods": total_jobs,
+                                    "doubtUnits": doubt_units,
+                                }),
+                            );
+                            let mut pending: Vec<u64> = job_ids;
+                            let mut done_jobs = 0usize;
+                            while !pending.is_empty() {
+                                if cancel.load(Ordering::Relaxed) {
+                                    for jid in &pending {
+                                        let mut creq = client.post(format!(
+                                            "{}/api/jobs/{}/cancel",
+                                            ep.base_url, jid
+                                        ));
+                                        if !ep.token.is_empty() {
+                                            creq = creq.header(
+                                                "Authorization",
+                                                format!("Bearer {}", ep.token),
+                                            );
+                                        }
+                                        let _ = creq.send().await;
+                                    }
+                                    finish_local_job(&job_id);
+                                    emit_simple(
+                                        "cancelled",
+                                        "cancelled",
+                                        done_jobs,
+                                        total_jobs,
+                                        format!("Cancelled ({done_jobs}/{total_jobs} mods retranslated)"),
+                                        None,
+                                        None,
+                                        json!({ "done": done_jobs, "total": total_jobs }),
+                                    );
+                                    return;
+                                }
+
+                                let _ = select(
+                                    std::pin::pin!(cancel_notify.notified()),
+                                    std::pin::pin!(tokio::time::sleep(Duration::from_millis(800))),
+                                )
+                                .await;
+                                if cancel.load(Ordering::Relaxed) {
+                                    continue;
+                                }
+
+                                let mut still_pending = Vec::with_capacity(pending.len());
+                                for jid in pending {
+                                    let mut greq =
+                                        client.get(format!("{}/api/jobs/{}", ep.base_url, jid));
+                                    if !ep.token.is_empty() {
+                                        greq = greq.header(
+                                            "Authorization",
+                                            format!("Bearer {}", ep.token),
+                                        );
+                                    }
+                                    let finished = match greq.send().await {
+                                        Ok(r) if r.status().is_success() => r
+                                            .json::<Value>()
+                                            .await
+                                            .ok()
+                                            .and_then(|v| {
+                                                v.get("state")
+                                                    .and_then(|s| s.as_str())
+                                                    .map(|s| {
+                                                        matches!(s, "done" | "failed" | "cancelled")
+                                                    })
+                                            })
+                                            .unwrap_or(true),
+                                        _ => true,
+                                    };
+                                    if finished {
+                                        done_jobs += 1;
+                                    } else {
+                                        still_pending.push(jid);
+                                    }
+                                }
+                                pending = still_pending;
+                                emit_simple(
+                                    "running",
+                                    "retranslating_doubt",
+                                    done_jobs,
+                                    total_jobs,
+                                    format!(
+                                        "Retranslating {doubt_units} flagged entries ({done_jobs}/{total_jobs} mods)..."
+                                    ),
+                                    None,
+                                    None,
+                                    json!({
+                                        "doneMods": done_jobs,
+                                        "totalMods": total_jobs,
+                                        "doubtUnits": doubt_units,
+                                    }),
+                                );
+                            }
+                            retranslated_doubts = doubt_units;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // If any old entries were retranslated or poisoned TM rows purged, exclude
+    // our own managed patch from the covered set so all updated translations in
+    // Unilang DB are pulled fresh (0-token Layer 1 reuse) into the rewritten patch.
+    if retranslated_doubts > 0 || tm_purged > 0 {
+        let managed_patch = patch_filename.to_ascii_lowercase();
+        inputs.retain(|m| {
+            let id_match = m.id.to_ascii_lowercase() == managed_patch;
+            let file_match = m
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.to_ascii_lowercase() == managed_patch)
+                .unwrap_or(false);
+            !(id_match || file_match)
+        });
+    }
 
     emit_simple(
         "running",
@@ -1126,22 +1303,6 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                 });
             }
         }
-    }
-
-    let client = match local_client(120) {
-        Ok(c) => c,
-        Err(e) => {
-            finish_local_job(&job_id);
-            emit_simple("failed", "failed", 0, unique_total, e.clone(), None, Some(e), json!({}));
-            return;
-        }
-    };
-
-    // Best-effort seed official Kenshi terminology (with curated false-friend
-    // forbidden lists) and official TM sentence pairs once per session & target language.
-    if !refresh_patch {
-        seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path), &target_lang).await;
-        seed_official_kenshi_tm_once(&client, &ep, Path::new(&game_path), &target_lang).await;
     }
 
     let shared = Arc::new(Mutex::new(StreamProgressState {
@@ -1681,6 +1842,8 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
             "txtWritten": asset_stats.txt_written,
             "doubtCount": doubt_count,
             "reviewUrl": review_url,
+            "retranslatedDoubts": retranslated_doubts,
+            "tmPurged": tm_purged,
         }),
     );
 }

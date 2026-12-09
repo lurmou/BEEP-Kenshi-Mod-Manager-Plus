@@ -5357,7 +5357,7 @@ async function runTranslatePreview(provider) {
   }
 }
 
-async function runTranslateSync(provider, opts = {}) {
+async function runTranslateSync(provider) {
   if (translateBusy || !provider) return;
   ensureTranslateListener();
   translateBusy = true;
@@ -5366,13 +5366,11 @@ async function runTranslateSync(provider, opts = {}) {
   try {
     const mods = buildOrderedTranslateMods();
     const targetLang = currentTranslateTargetLang();
-    const refreshPatch = !!opts.refreshPatch;
-    const useMt = refreshPatch ? false : (opts.useMt ?? true);
     const res = await window.api.ecoTranslateSync(
       provider.id,
       config.gamePath || '',
       mods,
-      { useMt, excludeMods: [], targetLang, refreshPatch },
+      { useMt: true, excludeMods: [], targetLang },
     );
     if (!res?.ok) {
       translateBusy = false;
@@ -5626,16 +5624,6 @@ function appendTranslateSection(container = healthBody) {
   syncBtn.disabled = translateBusy || (translatePreview && translatePreview.runningGame);
   actions.appendChild(syncBtn);
 
-  if (coveredUnits > 0 || existingPatchMod) {
-    const refreshPatchBtn = healthButton(
-      t('extensions.refreshPatchBtn'),
-      () => runTranslateSync(provider, { useMt: false, refreshPatch: true }),
-    );
-    refreshPatchBtn.title = t('extensions.refreshPatchHint');
-    refreshPatchBtn.disabled = translateBusy || (translatePreview && translatePreview.runningGame);
-    actions.appendChild(refreshPatchBtn);
-  }
-
   footer.appendChild(actions);
   card.appendChild(footer);
   section.appendChild(card);
@@ -5696,6 +5684,14 @@ function formatTranslatePhaseMessage(job, pct) {
   if (!job) return `${pct}%`;
   const d = job.phaseData || {};
   switch (job.phase) {
+    case 'rescanning':
+      return t('health.translatePhaseRescanning');
+    case 'retranslating_doubt':
+      return t('health.translatePhaseRetranslatingDoubt', {
+        units: d.doubtUnits ?? 0,
+        done: d.doneMods ?? job.done ?? 0,
+        total: d.totalMods ?? job.total ?? 0,
+      });
     case 'parsing':
       return t('health.translatePhaseParsing');
     case 'translating':
@@ -5757,6 +5753,10 @@ function formatTranslatePhaseMessage(job, pct) {
       let text = `${prefix}${mainMsg}`;
       if (isOk && translatePreview && translatePreview.totalMissingUnits > 0) {
         text += t('extensions.untranslatedNote', { count: translatePreview.totalMissingUnits });
+      }
+      const retranslatedDoubts = Number(translateJob.phaseData?.retranslatedDoubts || 0);
+      if (isOk && retranslatedDoubts > 0) {
+        text += t('extensions.retranslatedDoubtNote', { count: retranslatedDoubts });
       }
       const doubtCount = Number(translateJob.phaseData?.doubtCount || 0);
       if (isOk && doubtCount > 0) {
