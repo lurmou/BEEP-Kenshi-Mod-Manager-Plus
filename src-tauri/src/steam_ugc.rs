@@ -306,7 +306,8 @@ pub fn run_steam_ugc_in_process(
             .get::<unsafe extern "C" fn()>(b"SteamAPI_RunCallbacks\0")
             .ok();
 
-        // 2. Probe ISteamUGC flat C accessor from newest to oldest SDK versions.
+        // 2. Probe ISteamUGC flat C accessor (SDK >= 1.48), then fall back to classic
+        //    SteamClient() + SteamAPI_ISteamClient_GetISteamUGC (used by Kenshi's SDK).
         const UGC_VERSIONS: &[&[u8]] = &[
             b"SteamAPI_SteamUGC_v021\0",
             b"SteamAPI_SteamUGC_v020\0",
@@ -327,6 +328,45 @@ pub fn run_steam_ugc_in_process(
                 if !ptr.is_null() {
                     ugc_ptr = ptr;
                     break;
+                }
+            }
+        }
+
+        if ugc_ptr.is_null() {
+            if let (Ok(steam_client_fn), Ok(get_user_fn), Ok(get_pipe_fn), Ok(get_ugc_fn)) = (
+                lib.get::<unsafe extern "C" fn() -> *mut c_void>(b"SteamClient\0"),
+                lib.get::<unsafe extern "C" fn() -> c_int>(b"SteamAPI_GetHSteamUser\0"),
+                lib.get::<unsafe extern "C" fn() -> c_int>(b"SteamAPI_GetHSteamPipe\0"),
+                lib.get::<unsafe extern "C" fn(*mut c_void, c_int, c_int, *const c_char) -> *mut c_void>(
+                    b"SteamAPI_ISteamClient_GetISteamUGC\0",
+                ),
+            ) {
+                let client = steam_client_fn();
+                let h_user = get_user_fn();
+                let h_pipe = get_pipe_fn();
+                if !client.is_null() && h_user != 0 && h_pipe != 0 {
+                    // Kenshi's bundled steam_api64.dll (SDK 1.38) uses STEAMUGC_INTERFACE_VERSION008;
+                    // requesting a newer vtable (e.g. 021) from modern steamclient64.dll would mismatch
+                    // the flat C wrapper's compiled vtable slot offsets.
+                    const CLASSIC_UGC_VERSIONS: &[&[u8]] = &[
+                        b"STEAMUGC_INTERFACE_VERSION008\0",
+                        b"STEAMUGC_INTERFACE_VERSION009\0",
+                        b"STEAMUGC_INTERFACE_VERSION010\0",
+                        b"STEAMUGC_INTERFACE_VERSION011\0",
+                        b"STEAMUGC_INTERFACE_VERSION007\0",
+                    ];
+                    for ver_bytes in CLASSIC_UGC_VERSIONS {
+                        let ptr = get_ugc_fn(
+                            client,
+                            h_user,
+                            h_pipe,
+                            ver_bytes.as_ptr() as *const c_char,
+                        );
+                        if !ptr.is_null() {
+                            ugc_ptr = ptr;
+                            break;
+                        }
+                    }
                 }
             }
         }

@@ -4958,6 +4958,31 @@ function buildMissingDepCandidatesEl(depFilename) {
 
     const actions = document.createElement('div');
     actions.className = 'health-inline-actions';
+    if (item.id && typeof window.api?.subscribeWorkshopItems === 'function') {
+      const subBtn = healthButton(t('collection.subscribeOne'), async () => {
+        subBtn.disabled = true;
+        subBtn.textContent = t('collection.subscribing');
+        try {
+          const res = await window.api.subscribeWorkshopItems(config.gamePath, [String(item.id)]);
+          if (res && res.ok) {
+            subBtn.textContent = t('collection.subscribedOne');
+            setStatus(t('collection.subscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), 'success');
+          } else {
+            const err = res?.error || res?.message || 'Unknown error';
+            setStatus(t('collection.ugcFailed', { error: err }), 'error');
+            subBtn.disabled = false;
+            subBtn.textContent = t('collection.subscribeOne');
+          }
+        } catch (err) {
+          setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');
+          subBtn.disabled = false;
+          subBtn.textContent = t('collection.subscribeOne');
+        }
+      });
+      subBtn.classList.add('btn-primary');
+      subBtn.title = t('collection.ugcHint');
+      actions.appendChild(subBtn);
+    }
     actions.appendChild(healthButton(t('health.openInSteam'), () => {
       window.api.openExternal(item.steamUrl).catch(() => {
         window.api.openExternal(item.url).catch(() => {});
