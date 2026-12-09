@@ -831,6 +831,8 @@
   "extensions.enablePatchBtn": "Enable Existing Patch",
   "extensions.patchEnabled": "Enabled and placed translation patch at bottom: {name}",
   "extensions.untranslatedNote": " ({count} entries still untranslated due to empty engine response or rate limit — check engine in Unilang or retry)",
+  "extensions.qaDoubtNote": " · {count} entries flagged for QA review",
+  "extensions.qaReviewBtn": "Review in Unilang ({count})",
   "detail.depCollapse": "Show less ▴",
   "detail.depExpandAll": "Show all ({count}) ▾",
   "toolbar.themeToggle": "Toggle Dark / Kenshi theme",

@@ -831,6 +831,8 @@
   "extensions.enablePatchBtn": "直接启用已有补丁",
   "extensions.patchEnabled": "已启用并置底翻译补丁：{name}",
   "extensions.untranslatedNote": "（仍有 {count} 条因引擎返回空值或限流未写入，可点击「打开界面」检查引擎或重试）",
+  "extensions.qaDoubtNote": " · {count} 条疑似误翻待复核",
+  "extensions.qaReviewBtn": "去 Unilang 复核 ({count})",
   "detail.depCollapse": "收起 ▴",
   "detail.depExpandAll": "展开全部 (共 {count} 项) ▾",
   "toolbar.themeToggle": "切换暗色 / Kenshi 主题",

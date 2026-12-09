@@ -5746,7 +5746,21 @@ function formatTranslatePhaseMessage(job, pct) {
       if (isOk && translatePreview && translatePreview.totalMissingUnits > 0) {
         text += t('extensions.untranslatedNote', { count: translatePreview.totalMissingUnits });
       }
-      banner.textContent = text;
+      const doubtCount = Number(translateJob.phaseData?.doubtCount || 0);
+      if (isOk && doubtCount > 0) {
+        text += t('extensions.qaDoubtNote', { count: doubtCount });
+      }
+      const msgSpan = document.createElement('span');
+      msgSpan.textContent = text;
+      banner.appendChild(msgSpan);
+      if (isOk && doubtCount > 0 && provider.hasUi) {
+        const reviewRoute = translateJob.phaseData?.reviewUrl || '#/?game=kenshi';
+        const reviewBtn = healthButton(t('extensions.qaReviewBtn', { count: doubtCount }), () => {
+          window.api.openTranslateProviderUi(provider.id, reviewRoute).catch(() => {});
+        });
+        reviewBtn.style.marginLeft = '10px';
+        banner.appendChild(reviewBtn);
+      }
       card.appendChild(banner);
     }
 

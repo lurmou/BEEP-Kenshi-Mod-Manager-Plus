@@ -1335,6 +1335,251 @@ pub fn parse_official_kenshi_po_terms_for_lang(
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CuratedKenshiTerm {
+    pub source: &'static str,
+    pub target: &'static str,
+    pub note: &'static str,
+    pub forbidden: &'static [&'static str],
+}
+
+/// Curated high-risk Kenshi false-friend terms with explicit `forbidden`
+/// literal translations so Unilang's `termbase::check` can catch and retry
+/// classic LLM slips (e.g. `2000 'cats` -> `2000 猫咪`, `Skeleton` -> `骷髅`).
+pub fn curated_kenshi_terms_for_lang(target_lang: &str) -> Vec<CuratedKenshiTerm> {
+    match canonical_target_lang(target_lang).as_str() {
+        "zh-CN" => vec![
+            CuratedKenshiTerm {
+                source: "cats",
+                target: "凯特币",
+                note: "curated:kenshi-currency",
+                forbidden: &["猫", "猫咪", "小猫"],
+            },
+            CuratedKenshiTerm {
+                source: "catans",
+                target: "凯特币",
+                note: "curated:kenshi-currency",
+                forbidden: &["猫", "猫咪"],
+            },
+            CuratedKenshiTerm {
+                source: "Skeleton",
+                target: "骨人",
+                note: "curated:kenshi-race",
+                forbidden: &["骷髅", "骨架", "骸骨"],
+            },
+            CuratedKenshiTerm {
+                source: "Hiver",
+                target: "蜂巢族",
+                note: "curated:kenshi-race",
+                forbidden: &["蜂箱", "蜂窝"],
+            },
+            CuratedKenshiTerm {
+                source: "Beak Thing",
+                target: "喙嘴兽",
+                note: "curated:kenshi-creature",
+                forbidden: &["鸟嘴怪", "长喙怪"],
+            },
+        ],
+        "zh-TW" => vec![
+            CuratedKenshiTerm {
+                source: "cats",
+                target: "凱特幣",
+                note: "curated:kenshi-currency",
+                forbidden: &["貓", "貓咪", "小貓"],
+            },
+            CuratedKenshiTerm {
+                source: "catans",
+                target: "凱特幣",
+                note: "curated:kenshi-currency",
+                forbidden: &["貓", "貓咪"],
+            },
+            CuratedKenshiTerm {
+                source: "Skeleton",
+                target: "骨人",
+                note: "curated:kenshi-race",
+                forbidden: &["骷髏", "骨架", "骸骨"],
+            },
+            CuratedKenshiTerm {
+                source: "Hiver",
+                target: "蜂巢族",
+                note: "curated:kenshi-race",
+                forbidden: &["蜂箱", "蜂窩"],
+            },
+            CuratedKenshiTerm {
+                source: "Beak Thing",
+                target: "喙嘴獸",
+                note: "curated:kenshi-creature",
+                forbidden: &["鳥嘴怪", "長喙怪"],
+            },
+        ],
+        "ja" => vec![
+            CuratedKenshiTerm {
+                source: "cats",
+                target: "キャット",
+                note: "curated:kenshi-currency",
+                forbidden: &["猫", "ネコ", "ねこ"],
+            },
+            CuratedKenshiTerm {
+                source: "Skeleton",
+                target: "スケルトン",
+                note: "curated:kenshi-race",
+                forbidden: &["骸骨", "ガイコツ"],
+            },
+        ],
+        "ko" => vec![CuratedKenshiTerm {
+            source: "cats",
+            target: "캣",
+            note: "curated:kenshi-currency",
+            forbidden: &["고양이"],
+        }],
+        _ => Vec::new(),
+    }
+}
+
+/// Extract authoritative bilingual sentence/dialogue/item TM pairs from Kenshi's
+/// official `locale/<lang>/gamedata.po` and `locale/<lang>/LC_MESSAGES/main.po`.
+/// Returns `(content_hash_hex, pairs)` for idempotent `POST /api/v1/tm/import`.
+pub fn extract_official_kenshi_tm_for_lang(
+    game_dir: &Path,
+    target_lang: &str,
+) -> Option<(String, Vec<(String, String)>)> {
+    let locale_dir = official_kenshi_locale_dir(target_lang)?;
+    let base = game_dir.join("locale").join(locale_dir);
+    let candidates = [
+        base.join("gamedata.po"),
+        base.join("LC_MESSAGES").join("main.po"),
+    ];
+    let mut hasher = Sha256::new();
+    hasher.update(canonical_target_lang(target_lang).as_bytes());
+    hasher.update(b"\n");
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut any_file = false;
+
+    for path in &candidates {
+        let Ok(content) = fs::read_to_string(path) else {
+            continue;
+        };
+        any_file = true;
+        hasher.update(
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .as_bytes(),
+        );
+        hasher.update(b"\0");
+        hasher.update(content.as_bytes());
+        hasher.update(b"\0");
+        for (src, tgt) in parse_official_kenshi_po_tm_for_lang(&content, target_lang) {
+            let key = src.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            if seen.insert(key) {
+                pairs.push((src, tgt));
+            }
+        }
+    }
+
+    if !any_file || pairs.is_empty() {
+        return None;
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Some((hex, pairs))
+}
+
+pub fn parse_official_kenshi_po_tm_for_lang(
+    content: &str,
+    target_lang: &str,
+) -> Vec<(String, String)> {
+    let target_lang = canonical_target_lang(target_lang);
+    let non_latin = uses_non_latin_script(&target_lang);
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Field {
+        None,
+        Id,
+        Str,
+    }
+
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cur_field = Field::None;
+    let mut msgid = String::new();
+    let mut msgstr = String::new();
+
+    let flush = |msgid: &mut String,
+                 msgstr: &mut String,
+                 seen: &mut HashSet<String>,
+                 out: &mut Vec<(String, String)>| {
+        let src = msgid.trim();
+        let tgt = msgstr.trim();
+        let src_len = src.chars().count();
+        let script_ok = if non_latin {
+            if target_lang == "ja" {
+                contains_kana(tgt) || contains_cjk(tgt)
+            } else {
+                text_matches_target_script(tgt, &target_lang)
+            }
+        } else {
+            !tgt.eq_ignore_ascii_case(src)
+        };
+        if (3..=600).contains(&src_len)
+            && !tgt.is_empty()
+            && src != tgt
+            && script_ok
+            && src.chars().any(|c| c.is_ascii_alphabetic())
+        {
+            let key = src
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            if seen.insert(key) {
+                out.push((src.to_string(), tgt.to_string()));
+            }
+        }
+        msgid.clear();
+        msgstr.clear();
+    };
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            flush(&mut msgid, &mut msgstr, &mut seen, &mut out);
+            cur_field = Field::None;
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("msgid ") {
+            if let Some(s) = unescape_po_quoted(rest) {
+                msgid.push_str(&s);
+                cur_field = Field::Id;
+            }
+        } else if let Some(rest) = line.strip_prefix("msgstr ") {
+            if let Some(s) = unescape_po_quoted(rest) {
+                msgstr.push_str(&s);
+                cur_field = Field::Str;
+            }
+        } else if line.starts_with("msgctxt ") || line.starts_with("msgid_plural ") || line.starts_with("msgstr[") {
+            cur_field = Field::None;
+        } else if line.starts_with('"') {
+            if let Some(s) = unescape_po_quoted(line) {
+                match cur_field {
+                    Field::Id => msgid.push_str(&s),
+                    Field::Str => msgstr.push_str(&s),
+                    Field::None => {}
+                }
+            }
+        }
+    }
+    flush(&mut msgid, &mut msgstr, &mut seen, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1835,5 +2080,46 @@ msgstr "落日"
         assert!(matches!(after_update.missing[0].field, KenshiField::Prop(_)));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn curated_terms_include_forbidden_false_friends() {
+        let zh = curated_kenshi_terms_for_lang("zh-CN");
+        let cats = zh.iter().find(|t| t.source == "cats").expect("cats term");
+        assert_eq!(cats.target, "凯特币");
+        assert!(cats.forbidden.contains(&"猫咪"));
+        assert!(cats.forbidden.contains(&"猫"));
+
+        let ja = curated_kenshi_terms_for_lang("ja");
+        assert!(ja.iter().any(|t| t.source == "cats" && t.forbidden.contains(&"猫")));
+    }
+
+    #[test]
+    fn parse_official_po_tm_extracts_dialogues_and_descriptions() {
+        let sample = r#"
+msgctxt "DIALOGUE_LINE,Mercenary,"
+msgid "2000 'cats per day. 1 day minimum charge. No refunds."
+msgstr "每天2000凯特币。最低1天起雇。概不退款。"
+
+msgctxt "BUILDING,Skeleton Repair Bed,"
+msgid "Skeleton Repair Bed"
+msgstr "骨人修理床"
+
+msgid "Untranslated line"
+msgstr ""
+"#;
+        let pairs = parse_official_kenshi_po_tm_for_lang(sample, "zh-CN");
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(
+            pairs[0],
+            (
+                "2000 'cats per day. 1 day minimum charge. No refunds.".into(),
+                "每天2000凯特币。最低1天起雇。概不退款。".into()
+            )
+        );
+        assert_eq!(
+            pairs[1],
+            ("Skeleton Repair Bed".into(), "骨人修理床".into())
+        );
     }
 }

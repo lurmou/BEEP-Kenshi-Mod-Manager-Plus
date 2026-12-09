@@ -10,8 +10,9 @@ use crate::kenshi_assets::{
 };
 use crate::kenshi_patch::{
     KenshiField, KenshiModInput, KenshiStringEntry, analyze_load_order_for_lang,
-    canonical_target_lang, extract_official_kenshi_terms_for_lang, is_kenshi_running,
-    patch_filename_for_lang, patch_path_for_lang, write_kenshi_patch_bundle,
+    canonical_target_lang, curated_kenshi_terms_for_lang, extract_official_kenshi_terms_for_lang,
+    extract_official_kenshi_tm_for_lang, is_kenshi_running, patch_filename_for_lang,
+    patch_path_for_lang, write_kenshi_patch_bundle,
 };
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
@@ -743,6 +744,8 @@ struct StreamProgressState {
     reused: usize,
     mt_new: usize,
     dedup_saved: usize,
+    doubt_count: usize,
+    review_url: Option<String>,
     current_limit: usize,
     active_mods: Vec<String>,
     last_sample: Option<(String, String)>,
@@ -917,6 +920,11 @@ fn seeded_official_games() -> &'static Mutex<HashSet<String>> {
     SEEDED.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+fn seeded_official_tm_games() -> &'static Mutex<HashSet<String>> {
+    static SEEDED_TM: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SEEDED_TM.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
 async fn seed_official_kenshi_terms_once(
     client: &reqwest::Client,
     ep: &ResolvedEndpoint,
@@ -935,18 +943,29 @@ async fn seed_official_kenshi_terms_once(
     }
     let dir_owned = game_dir.to_path_buf();
     let lang_owned = target_lang.to_string();
-    let terms = match tokio::task::spawn_blocking(move || {
+    let terms = tokio::task::spawn_blocking(move || {
         extract_official_kenshi_terms_for_lang(&dir_owned, &lang_owned)
     })
     .await
-    {
-        Ok(t) if !t.is_empty() => t,
-        _ => return,
-    };
-    let payload_terms: Vec<Value> = terms
+    .unwrap_or_default();
+
+    let mut payload_terms: Vec<Value> = curated_kenshi_terms_for_lang(target_lang)
         .into_iter()
-        .map(|(source, target, note)| json!({ "source": source, "target": target, "note": note }))
+        .map(|t| {
+            json!({
+                "source": t.source,
+                "target": t.target,
+                "note": t.note,
+                "forbidden": t.forbidden,
+            })
+        })
         .collect();
+    for (source, target, note) in terms {
+        payload_terms.push(json!({ "source": source, "target": target, "note": note }));
+    }
+    if payload_terms.is_empty() {
+        return;
+    }
     let mut req = client
         .post(format!("{}/api/v1/terms/import", ep.base_url))
         .json(&json!({
@@ -960,6 +979,66 @@ async fn seed_official_kenshi_terms_once(
     if let Ok(resp) = req.send().await {
         if resp.status().is_success() {
             if let Ok(mut guard) = seeded_official_games().lock() {
+                guard.insert(key);
+            }
+        }
+    }
+}
+
+async fn seed_official_kenshi_tm_once(
+    client: &reqwest::Client,
+    ep: &ResolvedEndpoint,
+    game_dir: &Path,
+    target_lang: &str,
+) {
+    let key = format!(
+        "{}::{}",
+        game_dir.to_string_lossy().to_ascii_lowercase(),
+        target_lang.to_ascii_lowercase()
+    );
+    if let Ok(guard) = seeded_official_tm_games().lock() {
+        if guard.contains(&key) {
+            return;
+        }
+    }
+    let dir_owned = game_dir.to_path_buf();
+    let lang_owned = target_lang.to_string();
+    let Some((content_hash, pairs)) = tokio::task::spawn_blocking(move || {
+        extract_official_kenshi_tm_for_lang(&dir_owned, &lang_owned)
+    })
+    .await
+    .ok()
+    .flatten() else {
+        return;
+    };
+    let entries: Vec<Value> = pairs
+        .into_iter()
+        .map(|(source, target)| {
+            json!({
+                "source": source,
+                "target": target,
+                "modName": "Kenshi Official",
+                "quality": "reviewed",
+                "origin": "import",
+            })
+        })
+        .collect();
+    let source_key = format!("kenshi:official-po:{}", canonical_target_lang(target_lang));
+    let mut req = client
+        .post(format!("{}/api/v1/tm/import", ep.base_url))
+        .json(&json!({
+            "game": "kenshi",
+            "targetLang": target_lang,
+            "sourceKey": source_key,
+            "contentHash": content_hash,
+            "entries": entries,
+        }));
+    if !ep.token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", ep.token));
+    }
+    if let Ok(resp) = req.send().await {
+        if resp.status().is_success() {
+            if let Ok(mut guard) = seeded_official_tm_games().lock() {
                 guard.insert(key);
             }
         }
@@ -1033,9 +1112,10 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         }
     };
 
-    // Best-effort seed official Kenshi terminology (from locale/<lang>/gamedata.po only)
-    // into Unilang's game:kenshi glossary once per session & target language.
+    // Best-effort seed official Kenshi terminology (with curated false-friend
+    // forbidden lists) and official TM sentence pairs once per session & target language.
     seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path), &target_lang).await;
+    seed_official_kenshi_tm_once(&client, &ep, Path::new(&game_path), &target_lang).await;
 
     let shared = Arc::new(Mutex::new(StreamProgressState {
         dedup_saved,
@@ -1253,8 +1333,17 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                 }
 
                 let mut by_key: HashMap<String, (String, String)> = HashMap::new();
+                let mut batch_doubt_count = body
+                    .get("qaSummary")
+                    .and_then(|q| q.get("doubtCount"))
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as usize);
+                let mut counted_doubts = 0usize;
                 if let Some(arr) = body.get("units").and_then(|v| v.as_array()) {
                     for u in arr {
+                        if u.get("doubt").and_then(|v| v.as_bool()) == Some(true) {
+                            counted_doubts += 1;
+                        }
                         if let (Some(k), Some(t)) = (
                             u.get("key").and_then(|v| v.as_str()),
                             u.get("target").and_then(|v| v.as_str()),
@@ -1270,9 +1359,21 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
                         }
                     }
                 }
+                let batch_doubts = batch_doubt_count.take().unwrap_or(counted_doubts);
+                let batch_review_url = body
+                    .get("reviewUrl")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim_start_matches('/').to_string())
+                    .filter(|s| !s.is_empty());
 
                 if let Ok(mut st_guard) = shared.lock() {
                     remove_active(&mut st_guard, &batch.mod_name);
+                    if batch_doubts > 0 {
+                        st_guard.doubt_count += batch_doubts;
+                        if st_guard.review_url.is_none() {
+                            st_guard.review_url = batch_review_url;
+                        }
+                    }
                     for entry in batch.entries {
                         let k = entry.unit_key();
                         if let Some((zh, origin)) = by_key.get(&k) {
@@ -1347,12 +1448,14 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
         }
     }
 
-    let (done, first_error, translated_by_norm) = {
+    let (done, first_error, translated_by_norm, doubt_count, review_url) = {
         let mut st_guard = shared.lock().unwrap();
         (
             st_guard.done,
             st_guard.first_error.take(),
             std::mem::take(&mut st_guard.translated_by_norm),
+            st_guard.doubt_count,
+            st_guard.review_url.take(),
         )
     };
 
@@ -1549,6 +1652,8 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
             "moWritten": asset_stats.mo_written,
             "layoutWritten": asset_stats.layout_written,
             "txtWritten": asset_stats.txt_written,
+            "doubtCount": doubt_count,
+            "reviewUrl": review_url,
         }),
     );
 }
