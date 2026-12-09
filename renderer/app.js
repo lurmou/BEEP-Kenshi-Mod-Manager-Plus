@@ -7108,9 +7108,49 @@ function renderCollectionResult() {
   // Action buttons bar
   const actionsBar = document.createElement('div');
   actionsBar.className = 'collection-actions-bar';
+  const ugcBanner = document.createElement('div');
+  ugcBanner.className = 'collection-ugc-banner hidden';
+  const showUgcBanner = (msg, isError = false) => {
+    ugcBanner.textContent = msg;
+    ugcBanner.classList.toggle('is-error', isError);
+    ugcBanner.classList.remove('hidden');
+  };
+
+  if (missing.length > 0 && typeof window.api?.subscribeWorkshopItems === 'function') {
+    const subAllBtn = document.createElement('button');
+    subAllBtn.className = installed.length === 0 ? 'btn btn-primary' : 'btn btn-primary';
+    subAllBtn.title = t('collection.ugcHint');
+    subAllBtn.textContent = t('collection.subscribeAllMissing', { count: missing.length });
+    subAllBtn.addEventListener('click', async () => {
+      const ids = missing.map((x) => x.item.workshopId).filter(Boolean);
+      if (ids.length === 0) return;
+      subAllBtn.disabled = true;
+      subAllBtn.textContent = t('collection.subscribing');
+      try {
+        const res = await window.api.subscribeWorkshopItems(config.gamePath, ids);
+        if (res && res.ok) {
+          const count = Array.isArray(res.submittedIds) ? res.submittedIds.length : ids.length;
+          showUgcBanner(t('collection.subscribeSuccess', { count, ms: res.elapsedMs ?? 0 }), false);
+          setStatus(t('collection.subscribeSuccess', { count, ms: res.elapsedMs ?? 0 }));
+        } else {
+          const err = res?.error || res?.message || 'Unknown error';
+          showUgcBanner(t('collection.ugcFailed', { error: err }), true);
+          setStatus(t('collection.ugcFailed', { error: err }), 'error');
+        }
+      } catch (err) {
+        showUgcBanner(t('collection.ugcFailed', { error: err.message || String(err) }), true);
+        setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');
+      } finally {
+        subAllBtn.disabled = false;
+        subAllBtn.textContent = t('collection.subscribeAllMissing', { count: missing.length });
+      }
+    });
+    actionsBar.appendChild(subAllBtn);
+  }
+
   if (installed.length > 0) {
     const newProfBtn = document.createElement('button');
-    newProfBtn.className = 'btn btn-primary';
+    newProfBtn.className = missing.length > 0 ? 'btn' : 'btn btn-primary';
     newProfBtn.textContent = `${t('collection.applyNewProfile')} (${installed.length})`;
     newProfBtn.addEventListener('click', () => applyCollectionAsNewProfile(installed));
     actionsBar.appendChild(newProfBtn);
@@ -7152,6 +7192,7 @@ function renderCollectionResult() {
   });
   actionsBar.appendChild(refreshLocalBtn);
   overview.appendChild(actionsBar);
+  overview.appendChild(ugcBanner);
   collectionResultEl.appendChild(overview);
 
   // 2. Filter tabs & search bar
@@ -7244,12 +7285,70 @@ function renderCollectionResult() {
 
       const rowActions = document.createElement('div');
       rowActions.className = 'collection-row-actions';
+      if (!localMod && item.workshopId && typeof window.api?.subscribeWorkshopItems === 'function') {
+        const subBtn = document.createElement('button');
+        subBtn.className = 'btn btn-primary';
+        subBtn.style.padding = '4px 10px';
+        subBtn.style.fontSize = '12px';
+        subBtn.title = t('collection.ugcHint');
+        subBtn.textContent = t('collection.subscribeOne');
+        subBtn.addEventListener('click', async () => {
+          subBtn.disabled = true;
+          subBtn.textContent = t('collection.subscribing');
+          try {
+            const res = await window.api.subscribeWorkshopItems(config.gamePath, [item.workshopId]);
+            if (res && res.ok) {
+              subBtn.textContent = t('collection.subscribedOne');
+              showUgcBanner(t('collection.subscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), false);
+            } else {
+              const err = res?.error || res?.message || 'Unknown error';
+              showUgcBanner(t('collection.ugcFailed', { error: err }), true);
+              subBtn.disabled = false;
+              subBtn.textContent = t('collection.subscribeOne');
+            }
+          } catch (err) {
+            showUgcBanner(t('collection.ugcFailed', { error: err.message || String(err) }), true);
+            subBtn.disabled = false;
+            subBtn.textContent = t('collection.subscribeOne');
+          }
+        });
+        rowActions.appendChild(subBtn);
+      }
+      if (localMod && item.workshopId && typeof window.api?.unsubscribeWorkshopItems === 'function') {
+        const unsubBtn = document.createElement('button');
+        unsubBtn.className = 'btn';
+        unsubBtn.style.padding = '4px 10px';
+        unsubBtn.style.fontSize = '12px';
+        unsubBtn.textContent = t('collection.unsubscribeOne');
+        unsubBtn.addEventListener('click', async () => {
+          if (!confirm(t('collection.unsubscribeConfirm', { name: item.title || item.workshopId }))) return;
+          unsubBtn.disabled = true;
+          unsubBtn.textContent = t('collection.unsubscribing');
+          try {
+            const res = await window.api.unsubscribeWorkshopItems(config.gamePath, [item.workshopId]);
+            if (res && res.ok) {
+              unsubBtn.textContent = t('collection.unsubscribedOne');
+              showUgcBanner(t('collection.unsubscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), false);
+            } else {
+              const err = res?.error || res?.message || 'Unknown error';
+              showUgcBanner(t('collection.ugcFailed', { error: err }), true);
+              unsubBtn.disabled = false;
+              unsubBtn.textContent = t('collection.unsubscribeOne');
+            }
+          } catch (err) {
+            showUgcBanner(t('collection.ugcFailed', { error: err.message || String(err) }), true);
+            unsubBtn.disabled = false;
+            unsubBtn.textContent = t('collection.unsubscribeOne');
+          }
+        });
+        rowActions.appendChild(unsubBtn);
+      }
       if (item.url) {
         const btn = document.createElement('button');
         btn.className = 'btn';
         btn.style.padding = '4px 10px';
         btn.style.fontSize = '12px';
-        btn.textContent = localMod ? t('collection.workshopBtn') : t('collection.subscribe');
+        btn.textContent = t('collection.workshopBtn');
         btn.addEventListener('click', () => window.api.openExternal(item.url));
         rowActions.appendChild(btn);
       }
@@ -7586,6 +7685,32 @@ document.getElementById('mod-context-open-folder').addEventListener('click', () 
   hideContextMenu();
 });
 
+document.getElementById('mod-context-unsubscribe-workshop')?.addEventListener('click', async () => {
+  const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
+    ? getSelectedPrimaryMods()
+    : (modContextTarget ? [modContextTarget] : []);
+  const targets = bulkMods.filter((m) => m.source === 'steam' && m.workshopId);
+  hideContextMenu();
+  if (targets.length === 0 || typeof window.api?.unsubscribeWorkshopItems !== 'function') return;
+  const label = targets.length === 1
+    ? (targets[0].displayName || targets[0].filename)
+    : `${targets.length} 个 Steam 工坊模组`;
+  if (!confirm(t('collection.unsubscribeConfirm', { name: label }))) return;
+  const ids = targets.map((m) => String(m.workshopId));
+  setStatus(t('collection.unsubscribing'));
+  try {
+    const res = await window.api.unsubscribeWorkshopItems(config.gamePath, ids);
+    if (res && res.ok) {
+      const count = Array.isArray(res.submittedIds) ? res.submittedIds.length : ids.length;
+      setStatus(t('collection.unsubscribeSuccess', { count, ms: res.elapsedMs ?? 0 }));
+    } else {
+      setStatus(t('collection.ugcFailed', { error: res?.error || res?.message || 'Unknown error' }), 'error');
+    }
+  } catch (err) {
+    setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');
+  }
+});
+
 document.getElementById('mod-context-create-links').addEventListener('click', async () => {
   const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
     ? getSelectedPrimaryMods()
@@ -7741,15 +7866,18 @@ function showModContextMenu(x, y, mod) {
   clearSep.classList.toggle('hidden', !menuState.showClearSelection);
   clearItem.classList.toggle('hidden', !menuState.showClearSelection);
 
-  // Show/hide symlink options based on selection
+  // Show/hide symlink & Steam Workshop unsubscribe options based on selection
   const linkSep = document.getElementById('mod-context-link-separator');
   const createLinksItem = document.getElementById('mod-context-create-links');
   const removeLinksItem = document.getElementById('mod-context-remove-links');
+  const unsubWorkshopItem = document.getElementById('mod-context-unsubscribe-workshop');
   const steamInSelection = allIgnored ? [] : bulkMods.filter(m => m.source === 'steam' && !m.shadowed);
   const unlinkedSteam = steamInSelection.filter(m => !linkedMods.has(m.filename));
   const linkedSteam = steamInSelection.filter(m => linkedMods.has(m.filename));
+  const unsubbableSteam = bulkMods.filter(m => m.source === 'steam' && m.workshopId);
+  const canUnsubWorkshop = unsubbableSteam.length > 0 && typeof window.api?.unsubscribeWorkshopItems === 'function';
 
-  if (steamInSelection.length > 0) {
+  if (steamInSelection.length > 0 || canUnsubWorkshop) {
     linkSep.classList.remove('hidden');
     if (unlinkedSteam.length > 0) {
       createLinksItem.classList.remove('hidden');
@@ -7767,10 +7895,21 @@ function showModContextMenu(x, y, mod) {
     } else {
       removeLinksItem.classList.add('hidden');
     }
+    if (unsubWorkshopItem) {
+      if (canUnsubWorkshop) {
+        unsubWorkshopItem.classList.remove('hidden');
+        unsubWorkshopItem.textContent = unsubbableSteam.length > 1
+          ? t('context.unsubscribeWorkshopCount', { count: unsubbableSteam.length })
+          : t('context.unsubscribeWorkshop');
+      } else {
+        unsubWorkshopItem.classList.add('hidden');
+      }
+    }
   } else {
     linkSep.classList.add('hidden');
     createLinksItem.classList.add('hidden');
     removeLinksItem.classList.add('hidden');
+    if (unsubWorkshopItem) unsubWorkshopItem.classList.add('hidden');
   }
 
   // Send to # — show global load order position range
