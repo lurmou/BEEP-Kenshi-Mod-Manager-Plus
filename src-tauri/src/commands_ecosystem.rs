@@ -579,6 +579,7 @@ pub async fn eco_translate_preview(
 }
 
 #[command]
+#[allow(clippy::too_many_arguments)]
 pub async fn eco_translate_sync(
     app: tauri::AppHandle,
     provider_id: String,
@@ -587,6 +588,7 @@ pub async fn eco_translate_sync(
     use_mt: Option<bool>,
     exclude_mods: Option<Vec<String>>,
     target_lang: Option<String>,
+    refresh_patch: Option<bool>,
 ) -> Value {
     let target_lang = canonical_target_lang(target_lang.as_deref().unwrap_or("zh-CN"));
     let Some(card) = find_card(&provider_id) else {
@@ -652,9 +654,30 @@ pub async fn eco_translate_sync(
             });
         }
 
-        let inputs = parse_mod_inputs(&mods);
+        let mut inputs = parse_mod_inputs(&mods);
         let excludes = exclude_mods.unwrap_or_default();
-        let use_mt_flag = use_mt.unwrap_or(true);
+        let refresh_patch_flag = refresh_patch.unwrap_or(false);
+        if refresh_patch_flag {
+            // Exclude our own managed patch so every Unilang-managed entry is
+            // re-fetched fresh from Unilang's SSOT, while still respecting
+            // third-party localization mods.
+            let managed_patch = patch_filename_for_lang(&target_lang).to_ascii_lowercase();
+            inputs.retain(|m| {
+                let id_match = m.id.to_ascii_lowercase() == managed_patch;
+                let file_match = m
+                    .path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.to_ascii_lowercase() == managed_patch)
+                    .unwrap_or(false);
+                !(id_match || file_match)
+            });
+        }
+        let use_mt_flag = if refresh_patch_flag {
+            false
+        } else {
+            use_mt.unwrap_or(true)
+        };
         let job_clone = job_id.clone();
         let lang_clone = target_lang.clone();
         tauri::async_runtime::spawn(async move {
@@ -667,6 +690,7 @@ pub async fn eco_translate_sync(
                 inputs,
                 excludes,
                 use_mt_flag,
+                refresh_patch_flag,
                 cancel_flag,
                 cancel_notify,
             )
@@ -771,6 +795,7 @@ async fn run_units_stream_sync(
     inputs: Vec<KenshiModInput>,
     excludes: Vec<String>,
     use_mt: bool,
+    refresh_patch: bool,
     cancel: Arc<AtomicBool>,
     cancel_notify: Arc<Notify>,
 ) {
@@ -1114,8 +1139,10 @@ fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
 
     // Best-effort seed official Kenshi terminology (with curated false-friend
     // forbidden lists) and official TM sentence pairs once per session & target language.
-    seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path), &target_lang).await;
-    seed_official_kenshi_tm_once(&client, &ep, Path::new(&game_path), &target_lang).await;
+    if !refresh_patch {
+        seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path), &target_lang).await;
+        seed_official_kenshi_tm_once(&client, &ep, Path::new(&game_path), &target_lang).await;
+    }
 
     let shared = Arc::new(Mutex::new(StreamProgressState {
         dedup_saved,

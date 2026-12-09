@@ -5357,7 +5357,7 @@ async function runTranslatePreview(provider) {
   }
 }
 
-async function runTranslateSync(provider) {
+async function runTranslateSync(provider, opts = {}) {
   if (translateBusy || !provider) return;
   ensureTranslateListener();
   translateBusy = true;
@@ -5366,11 +5366,13 @@ async function runTranslateSync(provider) {
   try {
     const mods = buildOrderedTranslateMods();
     const targetLang = currentTranslateTargetLang();
+    const refreshPatch = !!opts.refreshPatch;
+    const useMt = refreshPatch ? false : (opts.useMt ?? true);
     const res = await window.api.ecoTranslateSync(
       provider.id,
       config.gamePath || '',
       mods,
-      { useMt: true, excludeMods: [], targetLang },
+      { useMt, excludeMods: [], targetLang, refreshPatch },
     );
     if (!res?.ok) {
       translateBusy = false;
@@ -5623,6 +5625,16 @@ function appendTranslateSection(container = healthBody) {
     : t('health.translateSyncCreateHint', { patch: patchName });
   syncBtn.disabled = translateBusy || (translatePreview && translatePreview.runningGame);
   actions.appendChild(syncBtn);
+
+  if (coveredUnits > 0 || existingPatchMod) {
+    const refreshPatchBtn = healthButton(
+      t('extensions.refreshPatchBtn'),
+      () => runTranslateSync(provider, { useMt: false, refreshPatch: true }),
+    );
+    refreshPatchBtn.title = t('extensions.refreshPatchHint');
+    refreshPatchBtn.disabled = translateBusy || (translatePreview && translatePreview.runningGame);
+    actions.appendChild(refreshPatchBtn);
+  }
 
   footer.appendChild(actions);
   card.appendChild(footer);

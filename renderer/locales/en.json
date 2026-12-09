@@ -833,6 +833,8 @@
   "extensions.untranslatedNote": " ({count} entries still untranslated due to empty engine response or rate limit — check engine in Unilang or retry)",
   "extensions.qaDoubtNote": " · {count} entries flagged for QA review",
   "extensions.qaReviewBtn": "Review in Unilang ({count})",
+  "extensions.refreshPatchBtn": "Refresh Patch (0 Token)",
+  "extensions.refreshPatchHint": "Re-fetch latest translations from Unilang DB and rewrite the local patch without calling any MT/LLM engine",
   "detail.depCollapse": "Show less ▴",
   "detail.depExpandAll": "Show all ({count}) ▾",
   "toolbar.themeToggle": "Toggle Dark / Kenshi theme",

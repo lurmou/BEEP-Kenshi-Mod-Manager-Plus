@@ -833,6 +833,8 @@
   "extensions.untranslatedNote": "（仍有 {count} 条因引擎返回空值或限流未写入，可点击「打开界面」检查引擎或重试）",
   "extensions.qaDoubtNote": " · {count} 条疑似误翻待复核",
   "extensions.qaReviewBtn": "去 Unilang 复核 ({count})",
+  "extensions.refreshPatchBtn": "刷新补丁（零 Token）",
+  "extensions.refreshPatchHint": "从 Unilang 主库重新拉取最新译文并重写本地补丁（不消耗翻译额度，在 Unilang 批量重翻或精修后点此生效）",
   "detail.depCollapse": "收起 ▴",
   "detail.depExpandAll": "展开全部 (共 {count} 项) ▾",
   "toolbar.themeToggle": "切换暗色 / Kenshi 主题",

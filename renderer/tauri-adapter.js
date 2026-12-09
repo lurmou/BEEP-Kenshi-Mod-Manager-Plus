@@ -110,6 +110,7 @@
       useMt: options?.useMt,
       excludeMods: options?.excludeMods,
       targetLang: options?.targetLang,
+      refreshPatch: options?.refreshPatch,
     }),
     ecoTranslateCancel: (providerId, jobId) => invoke('eco_translate_cancel', { providerId, jobId }),
     checkUnilangUpdate: () => invoke('check_unilang_update'),
