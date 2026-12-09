@@ -470,6 +470,176 @@ async fn probe_has_engine(ep: &ResolvedEndpoint) -> bool {
     true
 }
 
+fn seeded_official_games() -> &'static Mutex<HashSet<String>> {
+    static SEEDED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SEEDED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn seeded_official_tm_games() -> &'static Mutex<HashSet<String>> {
+    static SEEDED_TM: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SEEDED_TM.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+async fn seed_official_kenshi_terms_once(
+    client: &reqwest::Client,
+    ep: &ResolvedEndpoint,
+    game_dir: &Path,
+    target_lang: &str,
+) {
+    let key = format!(
+        "{}::{}",
+        game_dir.to_string_lossy().to_ascii_lowercase(),
+        target_lang.to_ascii_lowercase()
+    );
+    if let Ok(guard) = seeded_official_games().lock() {
+        if guard.contains(&key) {
+            return;
+        }
+    }
+    let dir_owned = game_dir.to_path_buf();
+    let lang_owned = target_lang.to_string();
+    let terms = tokio::task::spawn_blocking(move || {
+        extract_official_kenshi_terms_for_lang(&dir_owned, &lang_owned)
+    })
+    .await
+    .unwrap_or_default();
+
+    let mut payload_terms: Vec<Value> = curated_kenshi_terms_for_lang(target_lang)
+        .into_iter()
+        .map(|t| {
+            json!({
+                "source": t.source,
+                "target": t.target,
+                "note": t.note,
+                "forbidden": t.forbidden,
+            })
+        })
+        .collect();
+    for (source, target, note) in terms {
+        payload_terms.push(json!({ "source": source, "target": target, "note": note }));
+    }
+    if payload_terms.is_empty() {
+        return;
+    }
+    let mut req = client
+        .post(format!("{}/api/v1/terms/import", ep.base_url))
+        .json(&json!({
+            "game": "kenshi",
+            "targetLang": target_lang,
+            "terms": payload_terms,
+        }));
+    if !ep.token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", ep.token));
+    }
+    if let Ok(resp) = req.send().await {
+        if resp.status().is_success() {
+            if let Ok(mut guard) = seeded_official_games().lock() {
+                guard.insert(key);
+            }
+        }
+    }
+}
+
+async fn seed_official_kenshi_tm_once(
+    client: &reqwest::Client,
+    ep: &ResolvedEndpoint,
+    game_dir: &Path,
+    target_lang: &str,
+) {
+    let key = format!(
+        "{}::{}",
+        game_dir.to_string_lossy().to_ascii_lowercase(),
+        target_lang.to_ascii_lowercase()
+    );
+    if let Ok(guard) = seeded_official_tm_games().lock() {
+        if guard.contains(&key) {
+            return;
+        }
+    }
+    let dir_owned = game_dir.to_path_buf();
+    let lang_owned = target_lang.to_string();
+    let Some((content_hash, pairs)) = tokio::task::spawn_blocking(move || {
+        extract_official_kenshi_tm_for_lang(&dir_owned, &lang_owned)
+    })
+    .await
+    .ok()
+    .flatten() else {
+        return;
+    };
+    let entries: Vec<Value> = pairs
+        .into_iter()
+        .map(|(source, target)| {
+            json!({
+                "source": source,
+                "target": target,
+                "modName": "Kenshi Official",
+                "quality": "reviewed",
+                "origin": "import",
+            })
+        })
+        .collect();
+    let source_key = format!("kenshi:official-po:{}", canonical_target_lang(target_lang));
+    let mut req = client
+        .post(format!("{}/api/v1/tm/import", ep.base_url))
+        .json(&json!({
+            "game": "kenshi",
+            "targetLang": target_lang,
+            "sourceKey": source_key,
+            "contentHash": content_hash,
+            "entries": entries,
+        }));
+    if !ep.token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", ep.token));
+    }
+    if let Ok(resp) = req.send().await {
+        if resp.status().is_success() {
+            if let Ok(mut guard) = seeded_official_tm_games().lock() {
+                guard.insert(key);
+            }
+        }
+    }
+}
+
+fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let mut out: String = trimmed.chars().take(max_chars).collect();
+        out.push('…');
+        out
+    }
+}
+
+async fn probe_qa_repair_count(ep: &ResolvedEndpoint, game_dir: &Path, target_lang: &str) -> usize {
+    let Ok(client) = local_client(15) else {
+        return 0;
+    };
+    seed_official_kenshi_terms_once(&client, ep, game_dir, target_lang).await;
+    let mut req = client
+        .post(format!("{}/api/qa/rescan", ep.base_url))
+        .json(&json!({
+            "game_id": "kenshi",
+            "target_lang": target_lang,
+            "include_term_missing": false,
+            "purge_tm": false,
+        }));
+    if !ep.token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", ep.token));
+    }
+    let Ok(resp) = req.send().await else {
+        return 0;
+    };
+    if !resp.status().is_success() {
+        return 0;
+    }
+    resp.json::<Value>()
+        .await
+        .ok()
+        .and_then(|v| v.get("flaggedUnits").and_then(|n| n.as_u64()))
+        .unwrap_or(0) as usize
+}
+
 #[command]
 pub async fn eco_translate_preview(
     provider_id: String,
@@ -504,6 +674,8 @@ pub async fn eco_translate_preview(
             Err(e) => return json!({ "ok": false, "error": e.to_string() }),
         };
         let has_engine = probe_has_engine(&ep).await;
+        let repairable_units =
+            probe_qa_repair_count(&ep, Path::new(&game_path), &target_lang).await;
         let running_game = is_kenshi_running().is_some();
         let mod_rows: Vec<Value> = analysis
             .mods
@@ -534,6 +706,7 @@ pub async fn eco_translate_preview(
                 "patchKeptOriginalUnits": analysis.patch_kept_original_units,
                 "totalMissingUnits": analysis.total_missing_units + asset_scan.missing_units.len(),
                 "missingChars": analysis.missing_chars + asset_scan.missing_chars,
+                "repairableUnits": repairable_units,
                 "assetStats": {
                     "moTargets": asset_scan.mo_targets.len(),
                     "layoutTargets": asset_scan.layout_targets.len(),
@@ -793,7 +966,7 @@ async fn run_units_stream_sync(
                 "phaseData": extra,
                 "done": done,
                 "total": total,
-                "concurrency": UNITS_CONCURRENCY_INIT,
+                "concurrency": 0,
                 "elapsedSecs": started.elapsed().as_secs(),
                 "message": message,
                 "patchFilename": patch_filename,
@@ -1116,147 +1289,6 @@ async fn run_units_stream_sync(
         );
         return;
     }
-
-fn seeded_official_games() -> &'static Mutex<HashSet<String>> {
-    static SEEDED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    SEEDED.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-fn seeded_official_tm_games() -> &'static Mutex<HashSet<String>> {
-    static SEEDED_TM: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    SEEDED_TM.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-async fn seed_official_kenshi_terms_once(
-    client: &reqwest::Client,
-    ep: &ResolvedEndpoint,
-    game_dir: &Path,
-    target_lang: &str,
-) {
-    let key = format!(
-        "{}::{}",
-        game_dir.to_string_lossy().to_ascii_lowercase(),
-        target_lang.to_ascii_lowercase()
-    );
-    if let Ok(guard) = seeded_official_games().lock() {
-        if guard.contains(&key) {
-            return;
-        }
-    }
-    let dir_owned = game_dir.to_path_buf();
-    let lang_owned = target_lang.to_string();
-    let terms = tokio::task::spawn_blocking(move || {
-        extract_official_kenshi_terms_for_lang(&dir_owned, &lang_owned)
-    })
-    .await
-    .unwrap_or_default();
-
-    let mut payload_terms: Vec<Value> = curated_kenshi_terms_for_lang(target_lang)
-        .into_iter()
-        .map(|t| {
-            json!({
-                "source": t.source,
-                "target": t.target,
-                "note": t.note,
-                "forbidden": t.forbidden,
-            })
-        })
-        .collect();
-    for (source, target, note) in terms {
-        payload_terms.push(json!({ "source": source, "target": target, "note": note }));
-    }
-    if payload_terms.is_empty() {
-        return;
-    }
-    let mut req = client
-        .post(format!("{}/api/v1/terms/import", ep.base_url))
-        .json(&json!({
-            "game": "kenshi",
-            "targetLang": target_lang,
-            "terms": payload_terms,
-        }));
-    if !ep.token.is_empty() {
-        req = req.header("Authorization", format!("Bearer {}", ep.token));
-    }
-    if let Ok(resp) = req.send().await {
-        if resp.status().is_success() {
-            if let Ok(mut guard) = seeded_official_games().lock() {
-                guard.insert(key);
-            }
-        }
-    }
-}
-
-async fn seed_official_kenshi_tm_once(
-    client: &reqwest::Client,
-    ep: &ResolvedEndpoint,
-    game_dir: &Path,
-    target_lang: &str,
-) {
-    let key = format!(
-        "{}::{}",
-        game_dir.to_string_lossy().to_ascii_lowercase(),
-        target_lang.to_ascii_lowercase()
-    );
-    if let Ok(guard) = seeded_official_tm_games().lock() {
-        if guard.contains(&key) {
-            return;
-        }
-    }
-    let dir_owned = game_dir.to_path_buf();
-    let lang_owned = target_lang.to_string();
-    let Some((content_hash, pairs)) = tokio::task::spawn_blocking(move || {
-        extract_official_kenshi_tm_for_lang(&dir_owned, &lang_owned)
-    })
-    .await
-    .ok()
-    .flatten() else {
-        return;
-    };
-    let entries: Vec<Value> = pairs
-        .into_iter()
-        .map(|(source, target)| {
-            json!({
-                "source": source,
-                "target": target,
-                "modName": "Kenshi Official",
-                "quality": "reviewed",
-                "origin": "import",
-            })
-        })
-        .collect();
-    let source_key = format!("kenshi:official-po:{}", canonical_target_lang(target_lang));
-    let mut req = client
-        .post(format!("{}/api/v1/tm/import", ep.base_url))
-        .json(&json!({
-            "game": "kenshi",
-            "targetLang": target_lang,
-            "sourceKey": source_key,
-            "contentHash": content_hash,
-            "entries": entries,
-        }));
-    if !ep.token.is_empty() {
-        req = req.header("Authorization", format!("Bearer {}", ep.token));
-    }
-    if let Ok(resp) = req.send().await {
-        if resp.status().is_success() {
-            if let Ok(mut guard) = seeded_official_tm_games().lock() {
-                guard.insert(key);
-            }
-        }
-    }
-}
-
-fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
-    let trimmed = s.trim();
-    if trimmed.chars().count() <= max_chars {
-        trimmed.to_string()
-    } else {
-        let mut out: String = trimmed.chars().take(max_chars).collect();
-        out.push('…');
-        out
-    }
-}
 
     // Cross-mod source deduplication: translate each unique normalized source
     // string once, then fan translations back out to every matching mod entry.

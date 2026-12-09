@@ -5521,21 +5521,29 @@ function appendTranslateSection(container = healthBody) {
     }
     const covered = Number(translatePreview.patchCoveredUnits || 0);
     const keptOriginal = Number(translatePreview.patchKeptOriginalUnits || 0);
+    const repairable = Number(translatePreview.repairableUnits || 0);
     const translatedZh = Math.max(0, covered - keptOriginal);
+    const repairPart = repairable > 0
+      ? t('extensions.previewRepairable', { count: repairable })
+      : '';
     if (translatePreview.totalMissingUnits === 0 && covered > 0) {
-      return keptOriginal > 0
+      const coveredText = keptOriginal > 0
         ? t('health.translateAllCoveredWithKept', { translated: translatedZh, kept: keptOriginal })
         : t('health.translateAllCovered', { covered });
+      return repairPart ? `${repairPart} · ${coveredText}` : coveredText;
     }
     const base = t('health.translatePreviewSummary', {
       units: translatePreview.totalMissingUnits,
       chars: translatePreview.missingChars,
     });
-    if (covered <= 0) return base;
-    const suffix = keptOriginal > 0
-      ? t('health.translatePatchCoveredWithKept', { translated: translatedZh, kept: keptOriginal })
-      : t('health.translatePatchCovered', { covered });
-    return `${base} · ${suffix}`;
+    const parts = [base];
+    if (repairPart) parts.push(repairPart);
+    if (covered > 0) {
+      parts.push(keptOriginal > 0
+        ? t('health.translatePatchCoveredWithKept', { translated: translatedZh, kept: keptOriginal })
+        : t('health.translatePatchCovered', { covered }));
+    }
+    return parts.join(' · ');
   })();
   const card = document.createElement('div');
   card.className = 'ext-card';
@@ -5608,15 +5616,18 @@ function appendTranslateSection(container = healthBody) {
 
   const coveredUnits = Number(translatePreview?.patchCoveredUnits || 0);
   const missingUnits = Number(translatePreview?.totalMissingUnits || 0);
+  const repairableUnits = Number(translatePreview?.repairableUnits || 0);
   const patchName = translatePreview?.patchFilename || patchFilenameForTargetLang(activeLang);
   const existingPatchMod = mods.find(
     (m) => m.filename.toLowerCase() === patchName.toLowerCase() && !m.shadowed,
   );
   const patchExistsDisabled = !!(existingPatchMod && !existingPatchMod.active);
   const langBadge = activeLang.toUpperCase();
-  const baseSyncLabel = !translatePreview || coveredUnits === 0
-    ? t('health.translateSync')
-    : (missingUnits === 0 ? t('health.translateSyncRefresh') : t('health.translateSyncIncremental'));
+  const baseSyncLabel = repairableUnits > 0
+    ? (missingUnits > 0 ? t('extensions.syncUpdateAndRepair') : t('extensions.syncRepairOnly'))
+    : (!translatePreview || coveredUnits === 0
+      ? t('health.translateSync')
+      : (missingUnits === 0 ? t('health.translateSyncRefresh') : t('health.translateSyncIncremental')));
   const syncBtn = healthButton(`${baseSyncLabel} (${langBadge})`, () => runTranslateSync(provider));
   syncBtn.title = coveredUnits > 0
     ? t('health.translateSyncIncrementalHint', { patch: patchName })
@@ -5784,16 +5795,18 @@ function formatTranslatePhaseMessage(job, pct) {
       : 0;
 
     const headParts = [formatTranslatePhaseMessage(translateJob, pct)];
-    if (translateJob.concurrencyLimit > 1) {
-      headParts.push(t('health.translateConcurrency', {
-        cur: translateJob.concurrency || 1,
-        max: translateJob.concurrencyLimit,
-      }));
-    } else if (translateJob.concurrency > 1) {
-      headParts.push(t('health.translateConcurrency', {
-        cur: translateJob.concurrency,
-        max: translateJob.concurrency,
-      }));
+    if (translateJob.phase === 'translating') {
+      if (translateJob.concurrencyLimit > 1) {
+        headParts.push(t('health.translateConcurrency', {
+          cur: translateJob.concurrency || 1,
+          max: translateJob.concurrencyLimit,
+        }));
+      } else if (translateJob.concurrency > 1) {
+        headParts.push(t('health.translateConcurrency', {
+          cur: translateJob.concurrency,
+          max: translateJob.concurrency,
+        }));
+      }
     }
     if (translateJob.speed > 0) headParts.push(t('health.translateSpeed', { speed: translateJob.speed }));
     if (translateJob.etaSecs != null) {
@@ -5844,6 +5857,11 @@ function formatTranslatePhaseMessage(job, pct) {
       sub.textContent = line;
       progRow.appendChild(sub);
     }
+
+    const bgHint = document.createElement('div');
+    bgHint.className = 'health-translate-meta';
+    bgHint.textContent = t('extensions.bgTranslateHint');
+    progRow.appendChild(bgHint);
 
     if (translateJob.jobId) {
       const isCancelling = translateJob.state === 'cancelling';
