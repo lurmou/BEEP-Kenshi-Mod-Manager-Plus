@@ -473,7 +473,17 @@ function buildApiMockScript() {
             '2000000004': { title: 'Universal Animation Patcher', tags: ['Animations'], description: '' },
           };
         },
-        checkForUpdate: async () => null,
+        getAppVersion: async () => '1.6.3',
+        createDesktopShortcut: async () => ({
+          success: true,
+          path: 'C:\\Users\\Test\\Desktop\\BEEP Kenshi Mod Manager Plus.lnk',
+        }),
+        checkForUpdate: async () => ({
+          hasUpdate: false,
+          currentVersion: '1.6.3',
+          latestVersion: '1.6.3',
+          managedBySteam: true,
+        }),
         discoverTranslateProviders: async () => ({
           ok: true,
           providers: [{ id: 'unilang', available: true, runtime: { state: 'ready' } }],
@@ -1423,10 +1433,30 @@ async function run() {
         throw new Error('#extensions-btn should clear busy state after translation ends');
       }
       document.getElementById('tab-details').click();
+
+      // 15. More menu shows current version on update button, Workshop check shows v1.6.3, and Create Desktop Shortcut works
+      const updBtn = document.getElementById('update-btn');
+      if (!updBtn || !updBtn.textContent.includes('v1.6.3')) {
+        throw new Error('#update-btn should include current version v1.6.3, got: ' + (updBtn && updBtn.textContent));
+      }
+      updBtn.click();
+      await new Promise((r) => setTimeout(r, 100));
+      const toastAfterUpd = document.getElementById('toast-container').textContent;
+      if (!toastAfterUpd.includes('v1.6.3')) {
+        throw new Error('Workshop update check should display current version v1.6.3, got: ' + toastAfterUpd);
+      }
+      const scBtn = document.getElementById('create-shortcut-btn');
+      if (!scBtn) throw new Error('#create-shortcut-btn missing');
+      scBtn.click();
+      await new Promise((r) => setTimeout(r, 100));
+      const toastAfterSc = document.getElementById('toast-container').textContent;
+      if (!toastAfterSc.includes('BEEP Kenshi Mod Manager Plus.lnk')) {
+        throw new Error('Create desktop shortcut should report created .lnk path, got: ' + toastAfterSc);
+      }
     `);
 
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (14/14 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (15/15 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

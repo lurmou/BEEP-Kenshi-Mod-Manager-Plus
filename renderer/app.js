@@ -989,6 +989,30 @@ document.getElementById('github-btn').addEventListener('click', () => {
   window.api.openExternal(REPO_URL);
 });
 
+// Create Desktop Shortcut
+const createShortcutBtn = document.getElementById('create-shortcut-btn');
+if (createShortcutBtn) {
+  createShortcutBtn.addEventListener('click', async () => {
+    if (!window.api.createDesktopShortcut) return;
+    createShortcutBtn.disabled = true;
+    try {
+      const res = await window.api.createDesktopShortcut();
+      if (res && res.success) {
+        const msg = t('status.shortcutCreated', { path: res.path || '' });
+        setStatus(msg, 'success');
+      } else {
+        const msg = t('status.shortcutFailed', { error: (res && res.error) || 'Unknown error' });
+        setStatus(msg, 'error');
+      }
+    } catch (err) {
+      const msg = t('status.shortcutFailed', { error: err?.message || String(err) });
+      setStatus(msg, 'error');
+    } finally {
+      createShortcutBtn.disabled = false;
+    }
+  });
+}
+
 // Pin Uncategorized toggle
 const pinUncatBtn = document.getElementById('pin-uncat-btn');
 pinUncatBtn.addEventListener('click', () => {
@@ -2057,7 +2081,8 @@ updateBtn.addEventListener('click', async () => {
   }
 
   if (info.managedBySteam) {
-    setStatus(t('status.updateManagedBySteam'), 'success');
+    const msg = t('status.updateManagedBySteam', { version: info.currentVersion || appVersionTag });
+    setStatus(msg, 'success');
     updateBtn.disabled = false;
     return;
   }
@@ -10761,6 +10786,7 @@ async function changeLanguage(locale) {
   updateCollapseAllBtn();
   updateConflictsTabBadge();
   updateExtensionsButtonState();
+  void syncUpdateBtnVersion();
   if (typeof updateProfileLabel === 'function') updateProfileLabel();
   renderColumns();
   updateDetailPanel();
@@ -10779,6 +10805,22 @@ if (tutorialLangSelect) {
 
 // ===== Init =====
 
+let appVersionTag = '';
+async function syncUpdateBtnVersion() {
+  if (!updateBtn) return;
+  if (!appVersionTag && window.api.getAppVersion) {
+    try {
+      appVersionTag = (await window.api.getAppVersion()) || '';
+    } catch {
+      appVersionTag = '';
+    }
+  }
+  if (appVersionTag) {
+    updateBtn.textContent = `${t('toolbar.update')} (v${appVersionTag})`;
+    updateBtn.title = `v${appVersionTag}`;
+  }
+}
+
 async function init() {
   config = await window.api.getConfig();
 
@@ -10786,6 +10828,7 @@ async function init() {
   const savedLang = (config && config.language) || 'en';
   await initI18n(savedLang);
   syncLangSelects(savedLang);
+  void syncUpdateBtnVersion();
 
   if (config && config.gamePath) {
     categories = config.categories || [];
