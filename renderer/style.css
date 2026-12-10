@@ -5061,25 +5061,6 @@ body.kenshi-theme .mod-note-badge {
   text-decoration: underline;
 }
 
-/* Docked top contextual multi-select bar (sits in-flow above columns, never obscures bottom mods) */
-.multi-select-bar {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 6px 14px;
-  background: rgba(24, 31, 46, 0.96);
-  border-bottom: 1px solid rgba(96, 165, 250, 0.38);
-  color: #dbeafe;
-  font-size: 12.5px;
-}
-
-.multi-select-bar.hidden {
-  display: none;
-}
-
 .quick-sort-row {
   display: flex;
   align-items: center;
@@ -5129,45 +5110,6 @@ body.kenshi-theme .mod-note-badge {
   font-size: 11.5px;
   font-weight: 600;
   color: #fbbf24;
-}
-
-.multi-select-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.multi-select-count {
-  font-weight: 600;
-  color: #93c5fd;
-}
-
-.multi-select-breakdown {
-  color: #9ca3af;
-  font-size: 12px;
-}
-
-.multi-select-hint {
-  color: #7c8aa5;
-  font-size: 11.5px;
-}
-
-.multi-select-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.multi-select-move {
-  background: #22222a;
-  color: #e2e8f0;
-  border: 1px solid #3f3f4e;
-  border-radius: 4px;
-  padding: 3px 8px;
-  font-size: 12px;
-  cursor: pointer;
 }
 
 .search-hidden-hint {
@@ -5438,30 +5380,6 @@ body.kenshi-theme .uncat-warning-popover {
 body.kenshi-theme .search-hidden-hint {
   color: #e0b36a;
   border-color: rgba(212, 168, 98, 0.45);
-}
-
-body.kenshi-theme .multi-select-bar {
-  background: rgba(54, 45, 37, 0.96);
-  border-bottom-color: rgba(212, 168, 98, 0.45);
-  color: #f4e4c4;
-}
-
-body.kenshi-theme .multi-select-hint {
-  color: #a89578;
-}
-
-body.kenshi-theme .multi-select-count {
-  color: #e0b36a;
-}
-
-body.kenshi-theme .multi-select-breakdown {
-  color: #c8b698;
-}
-
-body.kenshi-theme .multi-select-move {
-  background: #3a2f20;
-  color: #e8dcc8;
-  border-color: #7a6a55;
 }
 
 /* ===== Batch 3: Danger Menu Item, Inline Status, Contrast, Tabular-Nums & Responsive Polish ===== */

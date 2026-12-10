@@ -611,23 +611,21 @@ async function run() {
         throw new Error('Opening uncat popover shifted columns');
       }
 
-      // Multi-select 4 uncategorized mods -> floating dock appears with 0px layout shift
+      // Multi-select 4 uncategorized mods -> 0px layout shift (no multi-select bar; bulk actions live in context menu)
       const uncatCards = [...document.querySelectorAll('.category-column[data-category="uncategorized"] .mod-card')].slice(0, 4);
       uncatCards[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
       uncatCards[1].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
       uncatCards[2].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
       uncatCards[3].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
-      const dock = document.getElementById('multi-select-bar');
-      if (dock.classList.contains('hidden')) throw new Error('Floating multi-select dock should be visible');
-      const dockStyle = getComputedStyle(dock);
-      if (dockStyle.position !== 'absolute') throw new Error('Multi-select bar must be floating (position: absolute), got ' + dockStyle.position);
+      if (document.getElementById('multi-select-bar')) throw new Error('Multi-select bar should be removed');
+      if (selectedMods.size !== 4) throw new Error('Expected 4 selected mods, got ' + selectedMods.size);
       if (Math.round(cols.getBoundingClientRect().top) !== baseTop) {
-        throw new Error('Multi-select bar shifted columns! base=' + baseTop + ' now=' + cols.getBoundingClientRect().top);
+        throw new Error('Multi-select shifted columns! base=' + baseTop + ' now=' + cols.getBoundingClientRect().top);
       }
 
       // Clear selection
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      if (!dock.classList.contains('hidden')) throw new Error('Escape should clear multi-select dock');
+      if (selectedMods.size !== 0) throw new Error('Escape should clear multi-selection');
     `);
 
     // 2. Multi-drag dims ALL selected cards + drop-below preserves order + empty column drop

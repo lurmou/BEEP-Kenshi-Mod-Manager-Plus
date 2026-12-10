@@ -3454,82 +3454,6 @@ function selectAllVisibleInCategory(catId) {
   }
 }
 
-function updateMultiSelectBar() {
-  const bar = document.getElementById('multi-select-bar');
-  if (!bar) return;
-  const selected = getSelectedPrimaryMods();
-  if (selected.length <= 1) {
-    bar.classList.add('hidden');
-    bar.innerHTML = '';
-    return;
-  }
-
-  const toggleable = selected.filter((m) => !m.shadowed);
-  const activeCount = toggleable.filter((m) => m.active).length;
-  const inactiveCount = toggleable.filter((m) => !m.active).length;
-
-  bar.innerHTML = '';
-
-  const info = document.createElement('div');
-  info.className = 'multi-select-info';
-  const countSpan = document.createElement('span');
-  countSpan.className = 'multi-select-count';
-  countSpan.textContent = t('multiSelect.selectedCount', { count: selected.length });
-  const breakdownSpan = document.createElement('span');
-  breakdownSpan.className = 'multi-select-breakdown';
-  breakdownSpan.textContent = t('multiSelect.breakdown', { active: activeCount, inactive: inactiveCount });
-  const hintSpan = document.createElement('span');
-  hintSpan.className = 'multi-select-hint';
-  hintSpan.textContent = t('multiSelect.rightClickHint');
-  info.append(countSpan, breakdownSpan, hintSpan);
-
-  const actions = document.createElement('div');
-  actions.className = 'multi-select-actions';
-
-  const enableBtn = document.createElement('button');
-  enableBtn.className = 'btn btn-small btn-primary';
-  enableBtn.textContent = t('multiSelect.enableSelected');
-  enableBtn.disabled = inactiveCount === 0;
-  enableBtn.addEventListener('click', () => setModsActiveBulk(selected, true));
-
-  const disableBtn = document.createElement('button');
-  disableBtn.className = 'btn btn-small';
-  disableBtn.textContent = t('multiSelect.disableSelected');
-  disableBtn.disabled = activeCount === 0;
-  disableBtn.addEventListener('click', () => setModsActiveBulk(selected, false));
-
-  const moveSelect = document.createElement('select');
-  moveSelect.className = 'multi-select-move';
-  const placeholderOpt = document.createElement('option');
-  placeholderOpt.value = '';
-  placeholderOpt.textContent = t('multiSelect.moveTo');
-  placeholderOpt.disabled = true;
-  placeholderOpt.selected = true;
-  moveSelect.appendChild(placeholderOpt);
-  const allCats = [...categories].sort((a, b) => a.order - b.order);
-  allCats.push({ id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' });
-  for (const cat of allCats) {
-    const opt = document.createElement('option');
-    opt.value = cat.id;
-    opt.textContent = categoryLabel(cat);
-    moveSelect.appendChild(opt);
-  }
-  moveSelect.addEventListener('change', () => {
-    if (!moveSelect.value) return;
-    moveModsBulkToCategory(selected, moveSelect.value);
-  });
-
-  const clearBtn = document.createElement('button');
-  clearBtn.className = 'btn btn-small';
-  clearBtn.textContent = t('multiSelect.clear');
-  clearBtn.title = 'Esc';
-  clearBtn.addEventListener('click', clearMultiSelection);
-
-  actions.append(enableBtn, disableBtn, moveSelect, clearBtn);
-  bar.append(info, actions);
-  bar.classList.remove('hidden');
-}
-
 document.addEventListener('keydown', (e) => {
   if (mainScreen?.classList.contains('hidden')) return;
   if (document.querySelector('.modal-overlay:not(.hidden)')) return;
@@ -3705,7 +3629,6 @@ function renderColumns(opts = {}) {
   updateHealthBadge();
   updateActiveOnlyBtn();
   updateUncatWarningBar();
-  updateMultiSelectBar();
   updateSaveStateUI();
   updateUndoRedoButtons();
   updateCollapseAllBtn();

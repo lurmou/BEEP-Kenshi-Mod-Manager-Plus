@@ -445,7 +445,6 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   const zh = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'zh.json'), 'utf8'));
 
   const requiredIds = [
-    'multi-select-bar',
     'mod-context-enable',
     'mod-context-disable',
     'mod-context-toggle-separator',
@@ -534,12 +533,6 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'context.enableSelectedCount',
     'context.disableSelectedCount',
     'context.clearSelection',
-    'multiSelect.selectedCount',
-    'multiSelect.breakdown',
-    'multiSelect.enableSelected',
-    'multiSelect.disableSelected',
-    'multiSelect.moveTo',
-    'multiSelect.clear',
     'status.enabledMods',
     'status.disabledMods',
     'status.movedMods',
