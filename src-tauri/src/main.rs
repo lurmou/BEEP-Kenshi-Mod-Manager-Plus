@@ -18,9 +18,16 @@ mod mirror;
 mod mods;
 mod state;
 mod steam;
+mod steam_ugc;
 mod updater;
 
 fn main() {
+    // Must run before tauri_plugin_single_instance so the short-lived Steamworks
+    // UGC subprocess executes in isolation and exits immediately (~1s).
+    if let Some(code) = steam_ugc::maybe_run_cli_worker() {
+        std::process::exit(code);
+    }
+
     tauri::Builder::default()
         // Must be the first plugin: a second launch should focus the existing
         // window instead of starting another manager on the same mods.cfg.
@@ -93,6 +100,9 @@ fn main() {
             commands_webview::hide_embedded_panel,
             commands_webview::close_embedded_panel,
             steam::detect_steam,
+            steam_ugc::check_steam_ugc_ready,
+            steam_ugc::subscribe_workshop_items,
+            steam_ugc::unsubscribe_workshop_items,
             commands_network::fetch_workshop_details,
             commands_network::fetch_steam_collection,
             commands_network::find_missing_dependencies,

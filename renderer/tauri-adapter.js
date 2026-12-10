@@ -93,6 +93,9 @@
     }),
 
     detectSteam: () => invoke('detect_steam'),
+    checkSteamUgcReady: (gamePath) => invoke('check_steam_ugc_ready', { gamePath }),
+    subscribeWorkshopItems: (gamePath, workshopIds) => invoke('subscribe_workshop_items', { gamePath, workshopIds }),
+    unsubscribeWorkshopItems: (gamePath, workshopIds) => invoke('unsubscribe_workshop_items', { gamePath, workshopIds }),
     fetchWorkshopDetails: (workshopIds) => invoke('fetch_workshop_details', { workshopIds }),
     fetchSteamCollection: (input) => invoke('fetch_steam_collection', { input }),
     findMissingDependencies: (requests) => invoke('find_missing_dependencies', { requests }),

@@ -1369,6 +1369,54 @@ body.kenshi-theme .setting-select {
   color: #fff;
 }
 
+.btn-ai-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: rgba(122, 162, 247, 0.42);
+  background: rgba(122, 162, 247, 0.08);
+}
+
+.btn-ai-sort:hover {
+  border-color: rgba(122, 162, 247, 0.68);
+  background: rgba(122, 162, 247, 0.16);
+}
+
+.ai-sort-spark {
+  color: #7aa2f7;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ai-sort-dropdown {
+  min-width: 245px;
+}
+
+.dropdown-item-rich {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 11px;
+}
+
+.dropdown-item-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.dropdown-item-sub {
+  font-size: 11px;
+  color: #8f94a3;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.dropdown-item-rich:hover .dropdown-item-sub {
+  color: #b7bccb;
+}
+
 /* Marks "Check for updates" when a newer release exists, without a modal on launch. */
 .dropdown-item.has-update::after {
   content: '';
@@ -1399,6 +1447,28 @@ body.kenshi-theme .dropdown-item {
 body.kenshi-theme .dropdown-item:hover {
   background: #4f4334;
   color: #fff;
+}
+
+body.kenshi-theme .btn-ai-sort {
+  border-color: rgba(212, 168, 98, 0.55);
+  background: rgba(212, 168, 98, 0.1);
+}
+
+body.kenshi-theme .btn-ai-sort:hover {
+  border-color: rgba(226, 182, 109, 0.82);
+  background: rgba(212, 168, 98, 0.2);
+}
+
+body.kenshi-theme .ai-sort-spark {
+  color: #e2b66d;
+}
+
+body.kenshi-theme .dropdown-item-sub {
+  color: #b9a78c;
+}
+
+body.kenshi-theme .dropdown-item-rich:hover .dropdown-item-sub {
+  color: #dfd0b8;
 }
 
 body.kenshi-theme .dropdown-sep {
@@ -4689,6 +4759,29 @@ body.kenshi-theme .mod-note-badge {
   align-items: center;
 }
 
+.collection-ugc-banner {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: rgba(74, 222, 128, 0.1);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+  color: #bbf7d0;
+}
+
+.collection-ugc-banner.is-error {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+}
+
+.collection-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .collection-filter-bar {
   flex-shrink: 0;
   display: flex;
@@ -4968,33 +5061,6 @@ body.kenshi-theme .mod-note-badge {
   text-decoration: underline;
 }
 
-/* Zero-CLS bottom-center floating multi-select dock (sits cleanly below toasts) */
-.multi-select-bar {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-  padding: 8px 14px;
-  max-width: calc(100% - 28px);
-  border-radius: 10px;
-  background: rgba(24, 28, 40, 0.94);
-  border: 1px solid rgba(96, 165, 250, 0.48);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(8px);
-  color: #dbeafe;
-  font-size: 12.5px;
-}
-
-.multi-select-bar.hidden {
-  display: none;
-}
-
 .quick-sort-row {
   display: flex;
   align-items: center;
@@ -5044,40 +5110,6 @@ body.kenshi-theme .mod-note-badge {
   font-size: 11.5px;
   font-weight: 600;
   color: #fbbf24;
-}
-
-.multi-select-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.multi-select-count {
-  font-weight: 600;
-  color: #93c5fd;
-}
-
-.multi-select-breakdown {
-  color: #9ca3af;
-  font-size: 12px;
-}
-
-.multi-select-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.multi-select-move {
-  background: #22222a;
-  color: #e2e8f0;
-  border: 1px solid #3f3f4e;
-  border-radius: 4px;
-  padding: 3px 8px;
-  font-size: 12px;
-  cursor: pointer;
 }
 
 .search-hidden-hint {
@@ -5348,26 +5380,6 @@ body.kenshi-theme .uncat-warning-popover {
 body.kenshi-theme .search-hidden-hint {
   color: #e0b36a;
   border-color: rgba(212, 168, 98, 0.45);
-}
-
-body.kenshi-theme .multi-select-bar {
-  background: rgba(54, 45, 37, 0.95);
-  border-color: rgba(212, 168, 98, 0.55);
-  color: #f4e4c4;
-}
-
-body.kenshi-theme .multi-select-count {
-  color: #e0b36a;
-}
-
-body.kenshi-theme .multi-select-breakdown {
-  color: #c8b698;
-}
-
-body.kenshi-theme .multi-select-move {
-  background: #3a2f20;
-  color: #e8dcc8;
-  border-color: #7a6a55;
 }
 
 /* ===== Batch 3: Danger Menu Item, Inline Status, Contrast, Tabular-Nums & Responsive Polish ===== */
