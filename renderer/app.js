@@ -21,6 +21,7 @@ let conflictsStale = false; // load order changed since the last conflict scan
 let selectedMods = new Set(); // multi-select filenames
 let lastClickedMod = null; // for shift-click range select
 let uncategorizedPinned = false;
+let pinnedUncatSide = 'left';
 let activeOnlyFilter = false;
 let boardFilter = 'all';
 let searchScope = 'all';
@@ -989,6 +990,30 @@ document.getElementById('github-btn').addEventListener('click', () => {
   window.api.openExternal(REPO_URL);
 });
 
+// Create Desktop Shortcut
+const createShortcutBtn = document.getElementById('create-shortcut-btn');
+if (createShortcutBtn) {
+  createShortcutBtn.addEventListener('click', async () => {
+    if (!window.api.createDesktopShortcut) return;
+    createShortcutBtn.disabled = true;
+    try {
+      const res = await window.api.createDesktopShortcut();
+      if (res && res.success) {
+        const msg = t('status.shortcutCreated', { path: res.path || '' });
+        setStatus(msg, 'success');
+      } else {
+        const msg = t('status.shortcutFailed', { error: (res && res.error) || 'Unknown error' });
+        setStatus(msg, 'error');
+      }
+    } catch (err) {
+      const msg = t('status.shortcutFailed', { error: err?.message || String(err) });
+      setStatus(msg, 'error');
+    } finally {
+      createShortcutBtn.disabled = false;
+    }
+  });
+}
+
 // Pin Uncategorized toggle
 const pinUncatBtn = document.getElementById('pin-uncat-btn');
 pinUncatBtn.addEventListener('click', () => {
@@ -1165,7 +1190,9 @@ pinnedResizeHandle.addEventListener('mousedown', (e) => {
 document.addEventListener('mousemove', (e) => {
   if (!isPinnedResizing) return;
   const panelRect = pinnedPanel.getBoundingClientRect();
-  let newWidth = e.clientX - panelRect.left;
+  let newWidth = pinnedUncatSide === 'right'
+    ? panelRect.right - e.clientX
+    : e.clientX - panelRect.left;
   if (newWidth < 150) newWidth = 150;
   if (newWidth > 500) newWidth = 500;
   pinnedPanel.style.width = newWidth + 'px';
@@ -2057,7 +2084,8 @@ updateBtn.addEventListener('click', async () => {
   }
 
   if (info.managedBySteam) {
-    setStatus(t('status.updateManagedBySteam'), 'success');
+    const msg = t('status.updateManagedBySteam', { version: info.currentVersion || appVersionTag });
+    setStatus(msg, 'success');
     updateBtn.disabled = false;
     return;
   }
@@ -2167,6 +2195,7 @@ const setColScroll = document.getElementById('set-col-scroll');
 const setColScrollVal = document.getElementById('set-col-scroll-val');
 const setUiScale = document.getElementById('set-ui-scale');
 const setColWidth = document.getElementById('set-col-width');
+const setPinnedUncatSide = document.getElementById('set-pinned-uncat-side');
 const setProxyInput = document.getElementById('set-proxy');
 const setProxyTest = document.getElementById('set-proxy-test');
 const setProxyStatus = document.getElementById('set-proxy-status');
@@ -2180,6 +2209,10 @@ function applyUiScale() {
 
 function applyColumnWidth() {
   document.documentElement.style.setProperty('--col-width', `${columnWidth}px`);
+}
+
+function applyPinnedUncatSide() {
+  document.body.classList.toggle('pinned-uncat-right', pinnedUncatSide === 'right');
 }
 
 function closeSettingsModal() {
@@ -2205,6 +2238,7 @@ function syncSettingsUI() {
   setColScrollVal.textContent = Number(columnScrollSpeed).toFixed(2) + '×';
   setUiScale.value = String(uiScale);
   setColWidth.value = String(columnWidth);
+  if (setPinnedUncatSide) setPinnedUncatSide.value = pinnedUncatSide;
   setProxyInput.value = config.proxyUrl || '';
   if (setShowUncatWarning) setShowUncatWarning.checked = !hideUncatWarning;
   setProxyStatusUI('');
@@ -2253,6 +2287,13 @@ setColWidth.addEventListener('change', () => {
   persistConfig();
 });
 
+setPinnedUncatSide?.addEventListener('change', () => {
+  pinnedUncatSide = setPinnedUncatSide.value === 'right' ? 'right' : 'left';
+  applyPinnedUncatSide();
+  config.pinnedUncatSide = pinnedUncatSide;
+  persistConfig();
+});
+
 // Only HTTPS through an HTTP proxy (CONNECT) is supported — that covers the Clash
 // 7890 and v2rayN 10809 ports people actually use.
 setProxyInput.addEventListener('change', () => {
@@ -2296,15 +2337,18 @@ settingsResetBtn.addEventListener('click', async () => {
   columnScrollSpeed = DEFAULT_COLUMN_SCROLL_SPEED;
   uiScale = 1;
   columnWidth = 175;
+  pinnedUncatSide = 'left';
   hideUncatWarning = false;
   uncatWarningDismissedSession = false;
   config.mapZoomSpeed = mapZoomSpeed;
   config.columnScrollSpeed = columnScrollSpeed;
   config.uiScale = uiScale;
   config.columnWidth = columnWidth;
+  config.pinnedUncatSide = pinnedUncatSide;
   config.hideUncatWarning = false;
   applyUiScale();
   applyColumnWidth();
+  applyPinnedUncatSide();
   syncSettingsUI();
   updateUncatWarningBar();
   persistConfig();
@@ -3186,6 +3230,7 @@ async function persistConfig() {
   config.duplicatePrimary = duplicatePrimary;
   config.duplicateAcknowledged = duplicateAcknowledged;
   config.uncategorizedPinned = uncategorizedPinned;
+  config.pinnedUncatSide = pinnedUncatSide;
   config.kenshiTheme = document.body.classList.contains('kenshi-theme');
   config.tutorialDismissed = tutorialDismissed;
   config.hideUncatWarning = hideUncatWarning;
@@ -10761,6 +10806,7 @@ async function changeLanguage(locale) {
   updateCollapseAllBtn();
   updateConflictsTabBadge();
   updateExtensionsButtonState();
+  void syncUpdateBtnVersion();
   if (typeof updateProfileLabel === 'function') updateProfileLabel();
   renderColumns();
   updateDetailPanel();
@@ -10779,6 +10825,22 @@ if (tutorialLangSelect) {
 
 // ===== Init =====
 
+let appVersionTag = '';
+async function syncUpdateBtnVersion() {
+  if (!updateBtn) return;
+  if (!appVersionTag && window.api.getAppVersion) {
+    try {
+      appVersionTag = (await window.api.getAppVersion()) || '';
+    } catch {
+      appVersionTag = '';
+    }
+  }
+  if (appVersionTag) {
+    updateBtn.textContent = `${t('toolbar.update')} (v${appVersionTag})`;
+    updateBtn.title = `v${appVersionTag}`;
+  }
+}
+
 async function init() {
   config = await window.api.getConfig();
 
@@ -10786,6 +10848,7 @@ async function init() {
   const savedLang = (config && config.language) || 'en';
   await initI18n(savedLang);
   syncLangSelects(savedLang);
+  void syncUpdateBtnVersion();
 
   if (config && config.gamePath) {
     categories = config.categories || [];
@@ -10842,6 +10905,8 @@ async function init() {
       pinnedPanelWidth = config.pinnedPanelWidth;
       pinnedPanel.style.width = `${pinnedPanelWidth}px`;
     }
+    pinnedUncatSide = config.pinnedUncatSide === 'right' ? 'right' : 'left';
+    applyPinnedUncatSide();
     if (!tutorialDismissed) {
       tutorialModal.classList.remove('hidden');
     }
