@@ -20,7 +20,8 @@
     "tauri:build": "tauri build",
     "tauri:zip": "node tools/zip-tauri.js",
     "workshop:stage": "node tools/stage-workshop.js",
-    "manifest": "node tools/make-version-json.js"
+    "manifest": "node tools/make-version-json.js",
+    "check:locales": "node tools/check-locales.js"
   },
   "build": {
     "appId": "com.beepkenshi.modmanagerplus",
