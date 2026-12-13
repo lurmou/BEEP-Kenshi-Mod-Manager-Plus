@@ -11,7 +11,7 @@ const APP_JS_PATH = path.join(ROOT, 'renderer', 'app.js');
 
 function extractPlaceholders(str) {
   const matches = String(str).match(/\{[a-zA-Z0-9_]+\}/g) || [];
-  return [...new Set(matches)].sort();
+  return [...new Set(matches)].sort((a, b) => a.localeCompare(b));
 }
 
 function main() {
@@ -40,7 +40,7 @@ function main() {
   const files = fs
     .readdirSync(LOCALES_DIR)
     .filter((f) => f.endsWith('.json') && f !== 'en.json')
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
 
   for (const file of files) {
     const filePath = path.join(LOCALES_DIR, file);

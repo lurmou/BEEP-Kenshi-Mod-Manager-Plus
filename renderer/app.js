@@ -10812,7 +10812,7 @@ async function changeLanguage(locale) {
   updateDetailPanel();
   if (config) {
     config.language = locale;
-    persistConfig();
+    void persistConfig();
   }
 }
 
