@@ -140,6 +140,8 @@
       }
       return subscribable('translateProgress')(callback);
     },
+    getAppVersion: () => invoke('get_app_version'),
+    createDesktopShortcut: () => invoke('create_desktop_shortcut'),
     checkForUpdate: () => invoke('check_for_update'),
     downloadUpdate: (downloadUrl) => invoke('download_update', { downloadUrl }),
     testProxy: (proxy) => invoke('test_proxy', { proxy }),

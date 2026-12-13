@@ -1502,6 +1502,20 @@ body.kenshi-theme .dropdown-sep {
   min-height: 0;
 }
 
+body.pinned-uncat-right .columns-wrapper {
+  order: 1;
+}
+
+body.pinned-uncat-right #pinned-resize-handle {
+  order: 2;
+}
+
+body.pinned-uncat-right .pinned-uncat-panel {
+  order: 3;
+  border-right: none;
+  border-left: 2px solid #4a6fa5;
+}
+
 .pinned-uncat-panel .category-column {
   min-width: unset;
   flex: 1;
@@ -4166,6 +4180,11 @@ body.kenshi-theme .mod-card.conflict-highlight-yellow {
 body.kenshi-theme .pinned-uncat-panel {
   background: #3e3428;
   border-right-color: #ab5a42;
+}
+
+body.kenshi-theme.pinned-uncat-right .pinned-uncat-panel {
+  border-right: none;
+  border-left-color: #ab5a42;
 }
 
 body.kenshi-theme .toggle-slider {
