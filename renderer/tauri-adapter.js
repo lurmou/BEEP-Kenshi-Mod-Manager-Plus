@@ -171,6 +171,17 @@
     invalidateConflictCache: () => invoke('invalidate_conflict_cache'),
     diffSector: (zonePath, gamePath, zx, zy) => invoke('diff_sector', { zonePath, gamePath, zx, zy }),
     diffSectorConflict: (zonePathsByMod, gamePath, zx, zy) => invoke('diff_sector_conflict', { zonePathsByMod, gamePath, zx, zy }),
+    diagnoseCrashes: (gamePath, mods) => invoke('diagnose_crashes', { gamePath, mods }),
+    detectExternalTools: (gamePath, steamPath, customPatcherPath) => invoke('detect_external_tools', {
+      gamePath,
+      steamPath: steamPath || null,
+      customPatcherPath: customPatcherPath || null,
+    }),
+    runKenshiPatcher: (exePath, action, modFilenames) => invoke('run_kenshi_patcher', {
+      exePath,
+      action,
+      modFilenames: modFilenames || [],
+    }),
     onWorkerProgress: (callback) => {
       workerProgressListeners.add(callback);
       return () => { workerProgressListeners.delete(callback); };

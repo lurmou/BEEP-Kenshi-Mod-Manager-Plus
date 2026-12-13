@@ -254,6 +254,7 @@ version = "1.6.3"
 dependencies = [
  "base64 0.23.1",
  "bincode",
+ "flate2",
  "futures-util",
  "libloading 0.8.9",
  "log",

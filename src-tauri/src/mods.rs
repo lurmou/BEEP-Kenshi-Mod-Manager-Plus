@@ -262,6 +262,9 @@ fn scan_folder(
 
             let is_tool_placeholder =
                 is_tool_placeholder_mod(&dir, &dir_name, &mod_file, source, self_exe_dir_key);
+            let has_patch_rule = dir.join(format!("{base}.patch")).is_file();
+            let has_unpatched_backup = dir.join(format!("{base}.unpatched")).is_file();
+            let is_fixer_patch = mod_file.eq_ignore_ascii_case("KenshiFixer_Generated.mod");
 
             Some(json!({
                 "filename": mod_file,
@@ -279,6 +282,9 @@ fn scan_folder(
                 "order": order_index.map(|i| i as i64).unwrap_or(-1),
                 "parseError": metadata.is_none(),
                 "isToolPlaceholder": is_tool_placeholder,
+                "hasPatchRule": has_patch_rule,
+                "hasUnpatchedBackup": has_unpatched_backup,
+                "isFixerPatch": is_fixer_patch,
             }))
         })
         .collect();

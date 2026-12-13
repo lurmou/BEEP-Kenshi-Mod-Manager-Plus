@@ -4068,10 +4068,20 @@ function createModCard(mod, catColor, globalOrder) {
     });
   }
 
+  // Rule-based KenshiPatcher (.patch) badge.
+  let patchRuleBadge = null;
+  if (mod.hasPatchRule) {
+    patchRuleBadge = document.createElement('span');
+    patchRuleBadge.className = 'patch-rule-badge';
+    patchRuleBadge.textContent = '.patch';
+    patchRuleBadge.title = t('patcher.badgeTooltip');
+  }
+
   // Conflict indicator + highlight
   const cardItems = [handle, cbWrap, name];
   if (duplicateBadge) cardItems.push(duplicateBadge);
   if (updateBadge) cardItems.push(updateBadge);
+  if (patchRuleBadge) cardItems.push(patchRuleBadge);
   // Conflict markers stay out of the main list on purpose: an overlap is not an
   // error, and a number on every card reads as one. The Conflicts tab is the
   // place to review and resolve them.
@@ -5890,15 +5900,246 @@ function appendTranslateHealthShortcut() {
   healthBody.appendChild(section);
 }
 
+let crashReport = null;
+let scanningCrashes = false;
+let externalTools = null;
+let runningPatcher = false;
+let patcherLastOutput = null;
+
+async function runCrashDiagnosis({ silent = false } = {}) {
+  if (!window.api?.diagnoseCrashes || !config?.gamePath || scanningCrashes) return;
+  scanningCrashes = true;
+  renderHealthModal();
+  try {
+    const modInputs = mods.map((m) => ({
+      filename: m.filename,
+      displayName: m.displayName || '',
+      filePath: m.filePath || '',
+      url: m.url || '',
+    }));
+    crashReport = await window.api.diagnoseCrashes(config.gamePath, modInputs);
+    if (!silent && crashReport) {
+      const fatalCount = (crashReport.findings || []).filter((f) => f.severity === 'fatal').length;
+      setStatus(
+        fatalCount > 0
+          ? t('crashDoctor.statusFatal', { count: fatalCount })
+          : t('crashDoctor.statusDone'),
+        fatalCount > 0 ? 'error' : 'success',
+      );
+    }
+  } catch (err) {
+    if (!silent) setStatus(`${t('crashDoctor.scanFailed')}: ${err?.message || err}`, 'error');
+  } finally {
+    scanningCrashes = false;
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+  }
+}
+
+function appendCrashDoctorSection(container) {
+  if (!window.api?.diagnoseCrashes) return;
+  const section = document.createElement('div');
+  section.className = 'health-section';
+
+  const heading = document.createElement('div');
+  heading.className = 'health-section-title';
+  const findings = crashReport?.findings || [];
+  const fatalCount = findings.filter((f) => f.severity === 'fatal').length;
+  heading.textContent = crashReport
+    ? `${t('crashDoctor.title')} (${fatalCount > 0 ? t('crashDoctor.fatalCount', { count: fatalCount }) : findings.length})`
+    : t('crashDoctor.title');
+  section.appendChild(heading);
+
+  if (scanningCrashes) {
+    section.appendChild(healthRow({
+      label: t('crashDoctor.scanning'),
+      detail: t('crashDoctor.scanningDetail'),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  if (!crashReport || !crashReport.hasCrashData) {
+    section.appendChild(healthRow({
+      label: crashReport ? t('crashDoctor.none') : t('crashDoctor.notScanned'),
+      detail: t('crashDoctor.hint'),
+      actionLabel: t('crashDoctor.scan'),
+      onAction: () => runCrashDiagnosis(),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  const metaParts = [];
+  if (crashReport.dumpFile) metaParts.push(crashReport.dumpFile);
+  if (crashReport.dumpModifiedMs) {
+    metaParts.push(new Date(crashReport.dumpModifiedMs).toLocaleString());
+  }
+  if (crashReport.exceptionCode) metaParts.push(crashReport.exceptionCode);
+  if (metaParts.length > 0 || crashReport.ogreException) {
+    section.appendChild(healthRow({
+      label: metaParts.join(' · ') || t('crashDoctor.logSummary'),
+      detail: crashReport.ogreException || '',
+      actionLabel: t('crashDoctor.rescan'),
+      onAction: () => runCrashDiagnosis(),
+    }));
+  }
+
+  for (const finding of findings) {
+    const sevClass = finding.severity === 'fatal'
+      ? 'fatal'
+      : finding.severity === 'warning'
+        ? 'warning'
+        : 'info';
+    const sevText = finding.severity === 'fatal'
+      ? t('crashDoctor.sevFatal')
+      : finding.severity === 'warning'
+        ? t('crashDoctor.sevWarning')
+        : t('crashDoctor.sevInfo');
+
+    const row = healthRow({
+      label: `[${sevText}] ${finding.title}`,
+      detail: `${finding.detail}${finding.sourceLog ? ` (${finding.sourceLog})` : ''}`,
+      onLocate: finding.matchedModFilename
+        ? () => locateFromHealth(finding.matchedModFilename)
+        : null,
+    });
+    const labelEl = row.querySelector('.health-row-label');
+    if (labelEl) {
+      labelEl.textContent = '';
+      const pill = document.createElement('span');
+      pill.className = `crash-severity-pill ${sevClass}`;
+      pill.textContent = sevText;
+      labelEl.appendChild(pill);
+      labelEl.appendChild(document.createTextNode(` ${finding.title}`));
+    }
+    section.appendChild(row);
+  }
+
+  container.appendChild(section);
+}
+
+async function refreshExternalTools() {
+  if (!window.api?.detectExternalTools || !config?.gamePath) return;
+  try {
+    externalTools = await window.api.detectExternalTools(
+      config.gamePath,
+      config.steamPath || null,
+      config.kenshiPatcherPath || null,
+    );
+  } catch {
+    externalTools = null;
+  }
+  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+    renderExtensionsModal();
+  }
+}
+
+async function invokeKenshiPatcher(action, modFilenames = []) {
+  const exePath = externalTools?.kenshiPatcherPath;
+  if (!exePath || !window.api?.runKenshiPatcher || runningPatcher) return;
+  runningPatcher = true;
+  patcherLastOutput = null;
+  renderExtensionsModal();
+  try {
+    const res = await window.api.runKenshiPatcher(exePath, action, modFilenames);
+    const combined = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
+    patcherLastOutput = {
+      ok: Boolean(res.ok),
+      text: combined || (res.ok ? t('patcher.runSuccess') : `Exit code ${res.exitCode}`),
+    };
+    setStatus(res.ok ? t('patcher.runSuccess') : t('patcher.runFailed'), res.ok ? 'success' : 'error');
+    if (res.ok) {
+      await loadMods();
+    }
+  } catch (err) {
+    patcherLastOutput = { ok: false, text: String(err?.message || err) };
+    setStatus(`${t('patcher.runFailed')}: ${err?.message || err}`, 'error');
+  } finally {
+    runningPatcher = false;
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
+    }
+  }
+}
+
+function appendPatcherInteropSection(container) {
+  if (!window.api?.detectExternalTools) return;
+  const section = document.createElement('div');
+  section.className = 'health-section';
+
+  const patchMods = mods.filter((m) => m.hasPatchRule && !m.shadowed);
+  const activePatchMods = patchMods.filter((m) => m.active);
+  const fixerMod = mods.find((m) => m.isFixerPatch && !m.shadowed);
+
+  const heading = document.createElement('div');
+  heading.className = 'health-section-title';
+  heading.textContent = t('patcher.sectionTitle');
+  section.appendChild(heading);
+
+  const patcherPath = externalTools?.kenshiPatcherPath;
+  const patcherRow = healthActionRow({
+    label: patcherPath
+      ? `KenshiPatcher · ${t('patcher.detected')}`
+      : `KenshiPatcher · ${t('patcher.notDetected')}`,
+    detail: patcherPath
+      ? t('patcher.summary', { active: activePatchMods.length, total: patchMods.length, path: patcherPath })
+      : t('patcher.installHint'),
+  });
+  const patcherActions = patcherRow.querySelector('.health-inline-actions');
+  if (patcherPath) {
+    const runBtn = healthButton(
+      runningPatcher ? t('patcher.running') : t('patcher.updateAll'),
+      () => invokeKenshiPatcher('updateall', []),
+    );
+    runBtn.disabled = runningPatcher;
+    patcherActions.appendChild(runBtn);
+  } else {
+    patcherActions.appendChild(healthButton(
+      t('patcher.openWorkshop'),
+      () => window.api.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=3585091348').catch(() => {}),
+    ));
+  }
+  section.appendChild(patcherRow);
+
+  if (patcherLastOutput) {
+    const pre = document.createElement('pre');
+    pre.className = `patcher-log-output${patcherLastOutput.ok ? '' : ' is-error'}`;
+    pre.textContent = patcherLastOutput.text.slice(0, 2000);
+    section.appendChild(pre);
+  }
+
+  const fixerPath = externalTools?.kenshiFixerPath;
+  if (fixerPath || fixerMod) {
+    section.appendChild(healthRow({
+      label: fixerPath
+        ? `KenshiFixer · ${t('patcher.detected')}`
+        : `KenshiFixer · ${t('patcher.fixerModFound')}`,
+      detail: fixerMod
+        ? t('patcher.fixerAnchorHint', { name: fixerMod.filename })
+        : fixerPath,
+      onLocate: fixerMod ? () => {
+        closeExtensionsModal();
+        locateFromHealth(fixerMod.filename);
+      } : null,
+    }));
+  }
+
+  container.appendChild(section);
+}
+
 function renderExtensionsModal() {
   if (!extensionsBody) return;
   extensionsBody.innerHTML = '';
   appendTranslateSection(extensionsBody);
+  appendPatcherInteropSection(extensionsBody);
 }
 
 function openExtensionsModal() {
   renderExtensionsModal();
   refreshTranslateProviders();
+  refreshExternalTools();
   extensionsModal?.classList.remove('hidden');
   document.getElementById('extensions-close-btn')?.focus();
 }
@@ -6128,6 +6369,7 @@ function renderHealthModal() {
   }
 
   // Keep Health Check focused on diagnostics, with a compact jump to Extensions.
+  appendCrashDoctorSection(healthBody);
   appendTranslateHealthShortcut();
 
   const toggle = document.createElement('button');
@@ -6291,6 +6533,7 @@ function openHealthModal() {
   updateHealthBadge();
   renderHealthModal();
   refreshTranslateProviders();
+  if (!crashReport && !scanningCrashes) runCrashDiagnosis({ silent: true });
   healthModal.classList.remove('hidden');
   document.getElementById('health-close-btn')?.focus();
 }
@@ -6309,6 +6552,7 @@ document.getElementById('health-refresh-btn').addEventListener('click', async ()
     if (typeof refreshTranslateProviders === 'function') {
       await refreshTranslateProviders();
     }
+    await runCrashDiagnosis({ silent: true });
     updateHealthBadge();
     renderHealthModal();
   } finally {
