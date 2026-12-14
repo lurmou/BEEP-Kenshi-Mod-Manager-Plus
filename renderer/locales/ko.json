@@ -896,5 +896,11 @@
   "patcher.dotnetInstallFailed": ".NET 9 자동 설치에 실패하여 공식 다운로드를 열었습니다.",
   "patcher.launchFixer": "KenshiFixer 실행",
   "patcher.fixerLaunched": "KenshiFixer를 실행했습니다.",
-  "patcher.waitingSteamDownload": "Steam 다운로드 대기 중…"
+  "patcher.waitingSteamDownload": "Steam 다운로드 대기 중…",
+  "patcher.healthUnpatched": "활성 모드 {count}개에 KenshiPatcher 패치 필요",
+  "patcher.healthUnpatchedDetail": "패치되지 않았거나 업데이트된 .patch 규칙 모드: {mods}",
+  "patcher.healthFixerOrder": "{name}이(가) 비활성화되었거나 로드 순서 맨 아래가 아닙니다",
+  "patcher.healthFixerOrderDetail": "KenshiFixer 생성 패치는 활성화하여 맨 아래(Unilang 패치 바로 위)에 두어야 합니다.",
+  "patcher.healthFixerFixBtn": "활성화 및 맨 아래로 이동",
+  "patcher.healthFixerFixed": "{name}을(를) 활성화하고 로드 순서 맨 아래로 이동했습니다."
 }

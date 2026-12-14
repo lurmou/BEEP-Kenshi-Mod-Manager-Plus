@@ -896,5 +896,11 @@
   "patcher.dotnetInstallFailed": "Automatyczna instalacja .NET 9 nie powiodła się; otwarto pobieranie.",
   "patcher.launchFixer": "Uruchom KenshiFixer",
   "patcher.fixerLaunched": "Uruchomiono KenshiFixer.",
-  "patcher.waitingSteamDownload": "Oczekiwanie na Steam…"
+  "patcher.waitingSteamDownload": "Oczekiwanie na Steam…",
+  "patcher.healthUnpatched": "{count} aktywnych modów wymaga aktualizacji KenshiPatcher",
+  "patcher.healthUnpatchedDetail": "Mody z regułami .patch bez łatki lub po aktualizacji: {mods}",
+  "patcher.healthFixerOrder": "{name} jest wyłączony lub nie znajduje się na końcu listy",
+  "patcher.healthFixerOrderDetail": "Łatka KenshiFixer powinna być włączona na końcu (tuż przed łatką Unilang).",
+  "patcher.healthFixerFixBtn": "Włącz i przenieś na koniec",
+  "patcher.healthFixerFixed": "Włączono i przeniesiono {name} na koniec listy ładowania."
 }

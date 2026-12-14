@@ -896,5 +896,11 @@
   "patcher.dotnetInstallFailed": "Error al instalar .NET 9; se abrió la descarga oficial.",
   "patcher.launchFixer": "Abrir KenshiFixer",
   "patcher.fixerLaunched": "KenshiFixer iniciado.",
-  "patcher.waitingSteamDownload": "Esperando a Steam…"
+  "patcher.waitingSteamDownload": "Esperando a Steam…",
+  "patcher.healthUnpatched": "{count} mod(s) activos necesitan parche de KenshiPatcher",
+  "patcher.healthUnpatchedDetail": "Mods con reglas .patch sin parchear o actualizados: {mods}",
+  "patcher.healthFixerOrder": "{name} está desactivado o no está al final del orden",
+  "patcher.healthFixerOrderDetail": "El parche de KenshiFixer debe estar activo al final (antes del parche Unilang).",
+  "patcher.healthFixerFixBtn": "Activar y mover al final",
+  "patcher.healthFixerFixed": "Se activó y movió {name} al final del orden de carga."
 }

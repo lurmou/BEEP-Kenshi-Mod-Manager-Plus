@@ -896,5 +896,11 @@
   "patcher.dotnetInstallFailed": "Automatic .NET 9 installation failed; opened official download.",
   "patcher.launchFixer": "Launch KenshiFixer",
   "patcher.fixerLaunched": "Launched KenshiFixer.",
-  "patcher.waitingSteamDownload": "Waiting for Steam…"
+  "patcher.waitingSteamDownload": "Waiting for Steam…",
+  "patcher.healthUnpatched": "{count} active mod(s) need KenshiPatcher update",
+  "patcher.healthUnpatchedDetail": "Mods with .patch rules that have not been patched yet or were updated: {mods}",
+  "patcher.healthFixerOrder": "{name} is disabled or not at the bottom of your load order",
+  "patcher.healthFixerOrderDetail": "KenshiFixer generated patches should be enabled at the bottom (just above Unilang translation patches).",
+  "patcher.healthFixerFixBtn": "Enable & Move to Bottom",
+  "patcher.healthFixerFixed": "Enabled and placed {name} at the bottom of your load order."
 }

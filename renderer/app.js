@@ -4724,6 +4724,35 @@ function computeHealth() {
     if (mod.shadowed) group.shadowed.push(mod);
     else group.primary = mod;
   }
+  const activePatchMods = mods.filter(
+    (m) => m.active && !m.shadowed && m.hasPatchRule && !ignoredMods.has(m.filename),
+  );
+  const unpatchedMods = activePatchMods.filter((m) => !m.hasUnpatchedBackup);
+  const updatedPatchIds = new Set(pendingWorkshopUpdates.map((u) => String(u.id)));
+  const updatedPatchMods = activePatchMods.filter(
+    (m) => m.workshopId && updatedPatchIds.has(String(m.workshopId)),
+  );
+  const fixerMod = mods.find(
+    (m) => m.isFixerPatch && !m.shadowed && !ignoredMods.has(m.filename),
+  ) || null;
+  let fixerNeedsFix = false;
+  if (fixerMod) {
+    if (!fixerMod.active) {
+      fixerNeedsFix = true;
+    } else {
+      const activeOrder = computeLoadOrder();
+      const nonTranslationOrder = activeOrder.filter(
+        (f) => !/^unilang_[a-z]+_patch\.mod$/i.test(f),
+      );
+      const lastNonTrans = nonTranslationOrder[nonTranslationOrder.length - 1];
+      if (lastNonTrans && lastNonTrans.toLowerCase() !== fixerMod.filename.toLowerCase()) {
+        fixerNeedsFix = true;
+      }
+    }
+  }
+  const patcherIssueCount = (unpatchedMods.length > 0 || updatedPatchMods.length > 0 ? 1 : 0)
+    + (fixerNeedsFix ? 1 : 0);
+
   return {
     duplicates: [...groups.values()].map((group) => ({
       ...group,
@@ -4734,6 +4763,14 @@ function computeHealth() {
     unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !ignoredMods.has(m.filename) && !linkedMods.has(m.filename)),
     parseErrors: mods.filter((m) => m.parseError && !ignoredMods.has(m.filename)),
     updates: pendingWorkshopUpdates,
+    patcher: {
+      activePatchMods,
+      unpatchedMods,
+      updatedPatchMods,
+      fixerMod,
+      fixerNeedsFix,
+      issueCount: patcherIssueCount,
+    },
     conflicts: conflictData
       ? {
         total: conflictData.totalConflicts || 0,
@@ -4756,7 +4793,8 @@ function updateHealthBadge() {
   const count = duplicateCopies + dependencyIssues
     + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
-    + health.parseErrors.length;
+    + health.parseErrors.length
+    + (health.patcher?.issueCount || 0);
   healthBadge.textContent = count > 99 ? '99+' : String(count);
   healthBadge.classList.toggle('hidden', count === 0);
   healthBtn.classList.toggle('has-issues', count > 0);
@@ -6035,13 +6073,64 @@ async function refreshExternalTools() {
   if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
     renderExtensionsModal();
   }
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
   return externalTools;
+}
+
+async function placeFixerPatchAtAnchor(fixerFilename) {
+  const lower = fixerFilename.toLowerCase();
+  const fixerMod = mods.find((m) => m.filename.toLowerCase() === lower && !m.shadowed);
+  if (!fixerMod) return;
+  setModActive(fixerMod.filename, true);
+  const sortedCats = [...categories].sort((a, b) => a.order - b.order);
+  const lastCat = sortedCats[sortedCats.length - 1];
+  const hasActiveUncat = mods.some(
+    (m) => isActiveSlot(m) && (!m.category || m.category === UNCATEGORIZED) && m.filename.toLowerCase() !== lower,
+  );
+  const targetCatId = (!hasActiveUncat && lastCat) ? lastCat.id : UNCATEGORIZED;
+  for (const m of mods) {
+    if (m.filename.toLowerCase() === lower) m.category = targetCatId;
+  }
+  if (targetCatId === UNCATEGORIZED) delete modCategories[fixerMod.filename];
+  else modCategories[fixerMod.filename] = targetCatId;
+  for (const key of Object.keys(modOrders)) {
+    modOrders[key] = (modOrders[key] || []).filter((f) => f.toLowerCase() !== lower);
+  }
+  const list = modOrders[targetCatId] || [];
+  const firstUnilangIdx = list.findIndex((f) => /^unilang_[a-z]+_patch\.mod$/i.test(f));
+  if (firstUnilangIdx >= 0) list.splice(firstUnilangIdx, 0, fixerMod.filename);
+  else list.push(fixerMod.filename);
+  modOrders[targetCatId] = list;
+  await persistConfig();
+
+  const ordered = computeLoadOrder().filter((f) => f.toLowerCase() !== lower);
+  const unilangIdx = ordered.findIndex((f) => /^unilang_[a-z]+_patch\.mod$/i.test(f));
+  if (unilangIdx >= 0) ordered.splice(unilangIdx, 0, fixerMod.filename);
+  else ordered.push(fixerMod.filename);
+  await window.api.saveLoadOrder({
+    gamePath: config.gamePath,
+    activeModFilenames: ordered,
+  });
+  await loadMods();
+  renderColumns();
+  updateHealthBadge();
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  setStatus(t('patcher.healthFixerFixed', { name: fixerMod.filename }), 'success');
 }
 
 async function installDotnet9Runtime() {
   if (!window.api?.installDotnet9Desktop || installingDotnet9) return;
   installingDotnet9 = true;
-  renderExtensionsModal();
+  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+    renderExtensionsModal();
+  }
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
   setStatus(t('patcher.installingDotnet'), 'info');
   try {
     const res = await window.api.installDotnet9Desktop();
@@ -6060,6 +6149,9 @@ async function installDotnet9Runtime() {
     installingDotnet9 = false;
     if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
       renderExtensionsModal();
+    }
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
     }
   }
 }
@@ -6114,8 +6206,12 @@ async function invokeKenshiPatcher(action, modFilenames = []) {
     }
   } finally {
     runningPatcher = false;
+    updateHealthBadge();
     if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
       renderExtensionsModal();
+    }
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
     }
   }
 }
@@ -6374,7 +6470,8 @@ function renderHealthModal() {
   const count = duplicateCopies + dependencyIssues
     + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
-    + health.parseErrors.length;
+    + health.parseErrors.length
+    + (health.patcher?.issueCount || 0);
 
   const title = document.createElement('div');
   title.className = 'health-summary-title';
@@ -6504,6 +6601,98 @@ function renderHealthModal() {
       () => autoFixHealth(),
     ));
     summary.appendChild(row);
+  }
+
+  // KenshiPatcher / KenshiFixer one-click health check integration
+  const patcherHealth = health.patcher;
+  if (patcherHealth) {
+    const needPatchSet = new Map();
+    for (const m of [...patcherHealth.unpatchedMods, ...patcherHealth.updatedPatchMods]) {
+      needPatchSet.set(m.filename, m);
+    }
+    const needPatchList = [...needPatchSet.values()];
+    if (needPatchList.length > 0) {
+      const preview = needPatchList.slice(0, 3).map((m) => m.displayName || m.filename).join(', ');
+      const suffix = needPatchList.length > 3 ? ` +${needPatchList.length - 3}` : '';
+      const row = healthActionRow({
+        label: t('patcher.healthUnpatched', { count: needPatchList.length }),
+        detail: t('patcher.healthUnpatchedDetail', { mods: `${preview}${suffix}` }),
+      });
+      const actions = row.querySelector('.health-inline-actions');
+      const patcherPath = externalTools?.kenshiPatcherPath;
+      const dotnetReady = externalTools?.dotnet9DesktopInstalled !== false;
+      if (!patcherPath) {
+        if (typeof window.api?.subscribeWorkshopItems === 'function' && config?.gamePath) {
+          const subBtn = healthButton(t('collection.subscribeOne'), async () => {
+            subBtn.disabled = true;
+            subBtn.textContent = t('collection.subscribing');
+            try {
+              const res = await window.api.subscribeWorkshopItems(config.gamePath, ['3585091348']);
+              if (res && res.ok) {
+                subBtn.textContent = t('patcher.waitingSteamDownload');
+                setStatus(t('collection.subscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), 'success');
+                let attempts = 0;
+                const poll = async () => {
+                  attempts += 1;
+                  const tools = await refreshExternalTools();
+                  if (tools?.kenshiPatcherPath || attempts >= 15) return;
+                  setTimeout(poll, 2000);
+                };
+                setTimeout(poll, 2000);
+              } else {
+                setStatus(t('collection.ugcFailed', { error: formatUgcError(res) }), 'error');
+                subBtn.disabled = false;
+                subBtn.textContent = t('collection.subscribeOne');
+              }
+            } catch (err) {
+              setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');
+              subBtn.disabled = false;
+              subBtn.textContent = t('collection.subscribeOne');
+            }
+          });
+          subBtn.classList.add('btn-primary');
+          actions.appendChild(subBtn);
+        } else {
+          actions.appendChild(healthButton(t('patcher.openWorkshop'), () => {
+            window.api.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=3585091348').catch(() => {});
+          }));
+        }
+      } else if (!dotnetReady) {
+        const dnBtn = healthButton(
+          installingDotnet9 ? t('patcher.installingDotnet') : t('patcher.installDotnet'),
+          () => installDotnet9Runtime(),
+        );
+        dnBtn.classList.add('btn-primary');
+        dnBtn.disabled = installingDotnet9;
+        actions.appendChild(dnBtn);
+      } else {
+        const runBtn = healthButton(
+          runningPatcher ? t('patcher.running') : t('patcher.updateAll'),
+          () => invokeKenshiPatcher('updateall', []),
+        );
+        runBtn.classList.add('btn-primary');
+        runBtn.disabled = runningPatcher;
+        actions.appendChild(runBtn);
+      }
+      summary.appendChild(row);
+    }
+
+    if (patcherHealth.fixerNeedsFix && patcherHealth.fixerMod) {
+      const fixerMod = patcherHealth.fixerMod;
+      const row = healthActionRow({
+        label: t('patcher.healthFixerOrder', { name: fixerMod.filename }),
+        detail: t('patcher.healthFixerOrderDetail'),
+        onLocate: () => locateFromHealth(fixerMod.filename),
+      });
+      const actions = row.querySelector('.health-inline-actions');
+      const fixBtn = healthButton(t('patcher.healthFixerFixBtn'), async () => {
+        fixBtn.disabled = true;
+        await placeFixerPatchAtAnchor(fixerMod.filename);
+      });
+      fixBtn.classList.add('btn-primary');
+      actions.appendChild(fixBtn);
+      summary.appendChild(row);
+    }
   }
 
   // Keep Health Check focused on diagnostics, with a compact jump to Extensions.
@@ -6671,6 +6860,7 @@ function openHealthModal() {
   updateHealthBadge();
   renderHealthModal();
   refreshTranslateProviders();
+  refreshExternalTools();
   if (!crashReport && !scanningCrashes) runCrashDiagnosis({ silent: true });
   healthModal.classList.remove('hidden');
   document.getElementById('health-close-btn')?.focus();
@@ -6690,6 +6880,7 @@ document.getElementById('health-refresh-btn').addEventListener('click', async ()
     if (typeof refreshTranslateProviders === 'function') {
       await refreshTranslateProviders();
     }
+    await refreshExternalTools();
     await runCrashDiagnosis({ silent: true });
     updateHealthBadge();
     renderHealthModal();

@@ -896,5 +896,11 @@
   "patcher.dotnetInstallFailed": "自动安装 .NET 9 失败，已打开微软官方下载链接。",
   "patcher.launchFixer": "启动 KenshiFixer",
   "patcher.fixerLaunched": "已启动 KenshiFixer。",
-  "patcher.waitingSteamDownload": "等待 Steam 下载…"
+  "patcher.waitingSteamDownload": "等待 Steam 下载…",
+  "patcher.healthUnpatched": "{count} 个已启用模组需要运行 KenshiPatcher 补丁",
+  "patcher.healthUnpatchedDetail": "以下含 .patch 规则的模组尚未打补丁或刚有更新：{mods}",
+  "patcher.healthFixerOrder": "{name} 未启用或未排在加载顺序末尾",
+  "patcher.healthFixerOrderDetail": "KenshiFixer 生成的修复补丁应启用并置于加载顺序底部（Unilang 翻译补丁之前）。",
+  "patcher.healthFixerFixBtn": "一键启用并移至底部",
+  "patcher.healthFixerFixed": "已启用并将 {name} 移至加载顺序底部。"
 }

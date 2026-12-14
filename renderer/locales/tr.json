@@ -896,5 +896,11 @@
   "patcher.dotnetInstallFailed": "Otomatik .NET 9 kurulumu başarısız oldu; resmi indirme açıldı.",
   "patcher.launchFixer": "KenshiFixer Başlat",
   "patcher.fixerLaunched": "KenshiFixer başlatıldı.",
-  "patcher.waitingSteamDownload": "Steam bekleniyor…"
+  "patcher.waitingSteamDownload": "Steam bekleniyor…",
+  "patcher.healthUnpatched": "{count} etkin mod için KenshiPatcher yaması gerekiyor",
+  "patcher.healthUnpatchedDetail": "Yamalanmamış veya güncellenmiş .patch kurallı modlar: {mods}",
+  "patcher.healthFixerOrder": "{name} devre dışı veya yükleme sırasının en altında değil",
+  "patcher.healthFixerOrderDetail": "KenshiFixer yaması etkinleştirilip en alta (Unilang yamasının hemen üstüne) konmalıdır.",
+  "patcher.healthFixerFixBtn": "Etkinleştir ve Alta Taşı",
+  "patcher.healthFixerFixed": "{name} etkinleştirildi ve yükleme sırasının en altına taşındı."
 }

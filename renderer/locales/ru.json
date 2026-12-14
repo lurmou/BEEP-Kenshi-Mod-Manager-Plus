@@ -896,5 +896,11 @@
   "patcher.dotnetInstallFailed": "Автоустановка .NET 9 не удалась; открыта официальная загрузка.",
   "patcher.launchFixer": "Запустить KenshiFixer",
   "patcher.fixerLaunched": "KenshiFixer запущен.",
-  "patcher.waitingSteamDownload": "Ожидание Steam…"
+  "patcher.waitingSteamDownload": "Ожидание Steam…",
+  "patcher.healthUnpatched": "{count} активных модов требуют патча KenshiPatcher",
+  "patcher.healthUnpatchedDetail": "Моды с правилами .patch без патча или после обновления: {mods}",
+  "patcher.healthFixerOrder": "{name} отключён или не находится в конце списка загрузки",
+  "patcher.healthFixerOrderDetail": "Патч KenshiFixer должен быть включён в самом конце (перед патчем Unilang).",
+  "patcher.healthFixerFixBtn": "Включить и вниз",
+  "patcher.healthFixerFixed": "Патч {name} включён и перемещён в конец списка загрузки."
 }
