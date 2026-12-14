@@ -16,6 +16,7 @@ mod crash_doctor;
 mod kenshi_assets;
 mod kenshi_patch;
 mod mirror;
+mod mod_fixer;
 mod mods;
 mod patcher_interop;
 mod state;
@@ -132,6 +133,8 @@ fn main() {
             patcher_interop::run_kenshi_patcher,
             patcher_interop::launch_kenshi_fixer,
             patcher_interop::install_dotnet9_desktop,
+            mod_fixer::scan_dangling_references,
+            mod_fixer::generate_autofix_patch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BEEP Kenshi Mod Manager Plus");

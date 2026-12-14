@@ -4794,7 +4794,8 @@ function updateHealthBadge() {
     + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
     + health.parseErrors.length
-    + (health.patcher?.issueCount || 0);
+    + (health.patcher?.issueCount || 0)
+    + (autofixReport && autofixReport.totalDanglingRefs > 0 ? 1 : 0);
   healthBadge.textContent = count > 99 ? '99+' : String(count);
   healthBadge.classList.toggle('hidden', count === 0);
   healthBtn.classList.toggle('has-issues', count > 0);
@@ -5940,11 +5941,240 @@ function appendTranslateHealthShortcut() {
 
 let crashReport = null;
 let scanningCrashes = false;
+let autofixReport = null;
+let scanningAutofix = false;
+let generatingAutofix = false;
 let externalTools = null;
 let runningPatcher = false;
 let installingDotnet9 = false;
 let dotnetInstallProgress = null;
 let patcherLastOutput = null;
+
+function activeModFilesForFixer() {
+  const ordered = computeLoadOrder();
+  const byLower = new Map();
+  for (const m of mods) {
+    if (!m.shadowed && m.filePath) {
+      byLower.set(m.filename.toLowerCase(), m);
+    }
+  }
+  const out = [];
+  for (const filename of ordered) {
+    const m = byLower.get(filename.toLowerCase());
+    if (m) {
+      out.push({ filename: m.filename, filePath: m.filePath });
+    }
+  }
+  return out;
+}
+
+async function runAutofixScan({ silent = false } = {}) {
+  if (!window.api?.scanDanglingReferences || !config?.gamePath || scanningAutofix) return null;
+  scanningAutofix = true;
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  try {
+    autofixReport = await window.api.scanDanglingReferences(
+      config.gamePath,
+      activeModFilesForFixer(),
+    );
+    updateHealthBadge();
+    if (!silent && autofixReport) {
+      if (!autofixReport.ok) {
+        setStatus(t('autofix.scanFailed', { error: autofixReport.error || 'Unknown error' }), 'error');
+      } else if (autofixReport.totalDanglingRefs > 0) {
+        setStatus(
+          t('autofix.statusFound', {
+            refs: autofixReport.totalDanglingRefs,
+            mods: (autofixReport.affectedMods || []).length,
+            ms: autofixReport.elapsedMs ?? 0,
+          }),
+          'error',
+        );
+      } else {
+        setStatus(
+          t('autofix.statusClean', {
+            mods: autofixReport.scannedModFiles ?? 0,
+            ms: autofixReport.elapsedMs ?? 0,
+          }),
+          'success',
+        );
+      }
+    }
+    return autofixReport;
+  } catch (err) {
+    if (!silent) setStatus(t('autofix.scanFailed', { error: err?.message || String(err) }), 'error');
+    return null;
+  } finally {
+    scanningAutofix = false;
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+  }
+}
+
+async function runAutofixGenerate() {
+  if (!window.api?.generateAutofixPatch || !config?.gamePath || generatingAutofix) return;
+  generatingAutofix = true;
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  setStatus(t('autofix.generating'), 'info');
+  try {
+    const res = await window.api.generateAutofixPatch(
+      config.gamePath,
+      activeModFilesForFixer(),
+    );
+    if (res && res.ok) {
+      await loadMods();
+      await placeFixerPatchAtAnchor(res.modFilename || 'BEEP_AutoFix_Patch.mod');
+      await runAutofixScan({ silent: true });
+      setStatus(
+        t('autofix.generateSuccess', {
+          name: res.modFilename || 'BEEP_AutoFix_Patch.mod',
+          refs: res.fixedRefs ?? 0,
+          records: res.fixedRecords ?? 0,
+          ms: res.elapsedMs ?? 0,
+        }),
+        'success',
+      );
+    } else {
+      setStatus(t('autofix.generateFailed', { error: res?.error || 'Unknown error' }), 'error');
+    }
+  } catch (err) {
+    setStatus(t('autofix.generateFailed', { error: err?.message || String(err) }), 'error');
+  } finally {
+    generatingAutofix = false;
+    updateHealthBadge();
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+  }
+}
+
+function appendAutofixSection(container) {
+  if (!window.api?.scanDanglingReferences) return;
+  const section = document.createElement('div');
+  section.className = 'health-section';
+
+  const heading = document.createElement('div');
+  heading.className = 'health-section-title';
+  const danglingCount = autofixReport?.totalDanglingRefs || 0;
+  heading.textContent = autofixReport && autofixReport.ok
+    ? (danglingCount > 0
+      ? `${t('autofix.title')} (${t('autofix.countBadge', { count: danglingCount })})`
+      : `${t('autofix.title')} · ${t('autofix.cleanBadge')}`)
+    : t('autofix.title');
+  section.appendChild(heading);
+
+  if (scanningAutofix) {
+    section.appendChild(healthRow({
+      label: t('autofix.scanning'),
+      detail: t('autofix.scanningDetail'),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  if (!autofixReport) {
+    section.appendChild(healthRow({
+      label: t('autofix.notScanned'),
+      detail: t('autofix.hint'),
+      actionLabel: t('autofix.scanBtn'),
+      onAction: () => runAutofixScan(),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  if (!autofixReport.ok) {
+    section.appendChild(healthRow({
+      label: t('autofix.scanFailed', { error: autofixReport.error || '' }),
+      detail: t('autofix.hint'),
+      actionLabel: t('autofix.rescanBtn'),
+      onAction: () => runAutofixScan(),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  if (danglingCount === 0) {
+    const row = healthActionRow({
+      label: autofixReport.autofixPatchActive
+        ? t('autofix.cleanWithPatch')
+        : t('autofix.cleanNoIssues'),
+      detail: t('autofix.scanStats', {
+        base: autofixReport.scannedBaseFiles ?? 0,
+        mods: autofixReport.scannedModFiles ?? 0,
+        records: (autofixReport.totalRecords ?? 0).toLocaleString(),
+        ms: autofixReport.elapsedMs ?? 0,
+      }),
+    });
+    const actions = row.querySelector('.health-inline-actions');
+    if (autofixReport.autofixPatchActive) {
+      const regenBtn = healthButton(
+        generatingAutofix ? t('autofix.generatingShort') : t('autofix.regenerateBtn'),
+        () => runAutofixGenerate(),
+      );
+      regenBtn.disabled = generatingAutofix;
+      actions.appendChild(regenBtn);
+    }
+    actions.appendChild(healthButton(t('autofix.rescanBtn'), () => runAutofixScan()));
+    section.appendChild(row);
+    container.appendChild(section);
+    return;
+  }
+
+  const affectedMods = autofixReport.affectedMods || [];
+  const summaryRow = healthActionRow({
+    label: t('autofix.foundSummary', {
+      refs: danglingCount,
+      mods: affectedMods.length,
+      records: autofixReport.affectedRecords ?? 0,
+    }),
+    detail: t('autofix.foundDetail'),
+  });
+  const summaryActions = summaryRow.querySelector('.health-inline-actions');
+  const fixBtn = healthButton(
+    generatingAutofix ? t('autofix.generatingShort') : t('autofix.generateBtn'),
+    () => runAutofixGenerate(),
+  );
+  fixBtn.classList.add('btn-primary');
+  fixBtn.disabled = generatingAutofix;
+  summaryActions.appendChild(fixBtn);
+  summaryActions.appendChild(healthButton(t('autofix.rescanBtn'), () => runAutofixScan()));
+  section.appendChild(summaryRow);
+
+  const samplesByMod = new Map();
+  for (const s of autofixReport.samples || []) {
+    if (!samplesByMod.has(s.sourceMod)) samplesByMod.set(s.sourceMod, s);
+  }
+
+  for (const item of affectedMods.slice(0, 8)) {
+    const sample = samplesByMod.get(item.modName);
+    const secText = (item.topSections || []).join(', ');
+    const detail = sample
+      ? t('autofix.modDetailWithSample', {
+        sections: secText,
+        record: sample.recordName,
+        target: sample.targetId,
+      })
+      : t('autofix.modDetail', { sections: secText });
+    const row = healthActionRow({
+      label: t('autofix.modRowLabel', {
+        name: item.modName,
+        refs: item.danglingCount,
+        records: item.recordCount,
+      }),
+      detail,
+      onLocate: () => locateFromHealth(item.modName),
+    });
+    section.appendChild(row);
+  }
+
+  container.appendChild(section);
+}
 
 async function runCrashDiagnosis({ silent = false } = {}) {
   if (!window.api?.diagnoseCrashes || !config?.gamePath || scanningCrashes) return;
@@ -6116,11 +6346,18 @@ function appendCrashDoctorSection(container) {
           }
         }
       }
-      if (
-        fixerReady
-        && ['crash_stack', 'shader_interaction', 'ogre_exception'].includes(finding.category)
-      ) {
-        actions.appendChild(healthButton(t('patcher.launchFixer'), () => launchKenshiFixerTool()));
+      if (['crash_stack', 'shader_interaction', 'ogre_exception'].includes(finding.category)) {
+        if (window.api?.generateAutofixPatch) {
+          const autoFixBtn = healthButton(
+            generatingAutofix ? t('autofix.generatingShort') : t('autofix.generateBtn'),
+            () => runAutofixGenerate(),
+          );
+          autoFixBtn.disabled = generatingAutofix;
+          actions.appendChild(autoFixBtn);
+        }
+        if (fixerReady) {
+          actions.appendChild(healthButton(t('patcher.launchFixer'), () => launchKenshiFixerTool()));
+        }
       }
     }
 
@@ -6784,6 +7021,7 @@ function renderHealthModal() {
   }
 
   // Keep Health Check focused on diagnostics, with a compact jump to Extensions.
+  appendAutofixSection(healthBody);
   appendCrashDoctorSection(healthBody);
   appendTranslateHealthShortcut();
 
@@ -6949,6 +7187,7 @@ function openHealthModal() {
   renderHealthModal();
   refreshTranslateProviders();
   refreshExternalTools();
+  if (!autofixReport && !scanningAutofix) runAutofixScan({ silent: true });
   if (!crashReport && !scanningCrashes) runCrashDiagnosis({ silent: true });
   healthModal.classList.remove('hidden');
   document.getElementById('health-close-btn')?.focus();
@@ -6969,6 +7208,7 @@ document.getElementById('health-refresh-btn').addEventListener('click', async ()
       await refreshTranslateProviders();
     }
     await refreshExternalTools();
+    await runAutofixScan({ silent: true });
     await runCrashDiagnosis({ silent: true });
     updateHealthBadge();
     renderHealthModal();

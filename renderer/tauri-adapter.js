@@ -172,6 +172,8 @@
     diffSector: (zonePath, gamePath, zx, zy) => invoke('diff_sector', { zonePath, gamePath, zx, zy }),
     diffSectorConflict: (zonePathsByMod, gamePath, zx, zy) => invoke('diff_sector_conflict', { zonePathsByMod, gamePath, zx, zy }),
     diagnoseCrashes: (gamePath, mods) => invoke('diagnose_crashes', { gamePath, mods }),
+    scanDanglingReferences: (gamePath, activeMods) => invoke('scan_dangling_references', { gamePath, activeMods }),
+    generateAutofixPatch: (gamePath, activeMods) => invoke('generate_autofix_patch', { gamePath, activeMods }),
     detectExternalTools: (gamePath, steamPath, customPatcherPath) => invoke('detect_external_tools', {
       gamePath,
       steamPath: steamPath || null,
