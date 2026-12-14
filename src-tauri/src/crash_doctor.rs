@@ -265,8 +265,10 @@ fn decode_minidump_string(data: &[u8], rva: usize) -> Option<String> {
     let byte_len = read_u32_le(data, rva)? as usize;
     let raw = data.get(rva + 4..rva + 4 + byte_len)?;
     let units: Vec<u16> = raw
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
         .collect();
     Some(String::from_utf16_lossy(&units))
 }
@@ -363,7 +365,8 @@ fn parse_minidump(data: &[u8]) -> Option<MinidumpSummary> {
         modules.iter().find(|m| addr >= m.base && addr < m.end)
     };
 
-    let exception_module = find_mod(exc_addr).map(|m| format!("{}+0x{:X}", m.basename, exc_addr - m.base));
+    let exception_module =
+        find_mod(exc_addr).map(|m| format!("{}+0x{:X}", m.basename, exc_addr - m.base));
 
     let mut stack_hits = Vec::new();
     if let Some(rsp) = rsp_opt {
@@ -376,7 +379,11 @@ fn parse_minidump(data: &[u8]) -> Option<MinidumpSummary> {
                     if let Some(val) = read_u64_le(data, drva + offset_in_seg + pos) {
                         if let Some(m) = find_mod(val) {
                             if !is_system_or_core_module(&m.basename, &m.full_path) {
-                                stack_hits.push((m.basename.clone(), m.full_path.clone(), val - m.base));
+                                stack_hits.push((
+                                    m.basename.clone(),
+                                    m.full_path.clone(),
+                                    val - m.base,
+                                ));
                             }
                         }
                     }
@@ -467,7 +474,9 @@ pub fn run_diagnosis(game_dir: &Path, mods: &[ModLookupInput]) -> CrashDiagnosis
 
     // 2. Inspect latest crashDump*.zip minidump
     if let Some((zip_path, mtime)) = find_latest_crash_zip(game_dir) {
-        dump_file = zip_path.file_name().map(|n| n.to_string_lossy().into_owned());
+        dump_file = zip_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
         dump_modified_ms = Some(mtime);
         if let Ok(zip_bytes) = fs::read(&zip_path) {
             if let Some(dmp_bytes) = extract_dmp_from_zip(&zip_bytes) {
@@ -503,27 +512,23 @@ pub fn run_diagnosis(game_dir: &Path, mods: &[ModLookupInput]) -> CrashDiagnosis
                                 }
                             });
                             let detail = match &ogre_exception {
-                                Some(ogre) => format!(
-                                    "Stack frames: {} · {}",
-                                    frames.join(", "),
-                                    ogre
-                                ),
+                                Some(ogre) => {
+                                    format!("Stack frames: {} · {}", frames.join(", "), ogre)
+                                }
                                 None => format!("Stack frames: {}", frames.join(", ")),
                             };
                             findings.push(CrashFinding {
                                 severity: "fatal".to_string(),
                                 category: "crash_stack".to_string(),
-                                title: format!(
-                                    "{} ({})",
-                                    mod_name.as_deref().unwrap_or(&bn),
-                                    bn
-                                ),
+                                title: format!("{} ({})", mod_name.as_deref().unwrap_or(&bn), bn),
                                 detail,
                                 matched_mod_filename: matched.map(|m| m.filename.clone()),
                                 matched_mod_name: mod_name,
                                 dll_name: Some(bn),
                                 dll_path: Some(key),
-                                source_log: dump_file.clone().unwrap_or_else(|| "crashDump.zip".into()),
+                                source_log: dump_file
+                                    .clone()
+                                    .unwrap_or_else(|| "crashDump.zip".into()),
                                 stack_frames: frames,
                             });
                         }
@@ -590,7 +595,9 @@ pub fn run_diagnosis(game_dir: &Path, mods: &[ModLookupInput]) -> CrashDiagnosis
                 {
                     if let Some(colon) = line.find("Error ") {
                         let msg = line[colon..].trim().to_string();
-                        if seen_conflict.insert(msg.clone()) && dll_to_mods.values().all(|v| v.len() < 2) {
+                        if seen_conflict.insert(msg.clone())
+                            && dll_to_mods.values().all(|v| v.len() < 2)
+                        {
                             findings.push(CrashFinding {
                                 severity: "warning".to_string(),
                                 category: "plugin_conflict".to_string(),
@@ -614,7 +621,10 @@ pub fn run_diagnosis(game_dir: &Path, mods: &[ModLookupInput]) -> CrashDiagnosis
             if let Some(tail) = read_tail_text(&re_log, 64 * 1024) {
                 let tail_lines: Vec<&str> = tail.lines().collect();
                 let recent = &tail_lines[tail_lines.len().saturating_sub(80)..];
-                if recent.iter().any(|l| l.contains("Dust: [Dust] ShaderPatch:")) {
+                if recent
+                    .iter()
+                    .any(|l| l.contains("Dust: [Dust] ShaderPatch:"))
+                {
                     let dust_mod = match_name_to_mod("Dust", mods);
                     findings.push(CrashFinding {
                         severity: "warning".to_string(),
@@ -851,7 +861,10 @@ mod tests {
 
     #[test]
     fn diagnoses_minidump_zip_and_maps_dll_to_workshop_mod() {
-        let uniq = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let dir = std::env::temp_dir().join(format!("beep-crash-doctor-{uniq}"));
         fs::create_dir_all(&dir).unwrap();
 
@@ -877,34 +890,40 @@ mod tests {
             ModLookupInput {
                 filename: "KEO.mod".into(),
                 display_name: "KEO".into(),
-                file_path: r"E:\SteamLibrary\steamapps\workshop\content\233860\3834042449\KEO.mod".into(),
+                file_path: r"E:\SteamLibrary\steamapps\workshop\content\233860\3834042449\KEO.mod"
+                    .into(),
                 url: "https://steamcommunity.com/sharedfiles/filedetails/?id=3834042449".into(),
             },
             ModLookupInput {
                 filename: "Action RPG.mod".into(),
                 display_name: "Action RPG".into(),
-                file_path: r"E:\SteamLibrary\steamapps\workshop\content\233860\3824431439\Action RPG.mod".into(),
+                file_path:
+                    r"E:\SteamLibrary\steamapps\workshop\content\233860\3824431439\Action RPG.mod"
+                        .into(),
                 url: "https://steamcommunity.com/sharedfiles/filedetails/?id=3824431439".into(),
             },
             ModLookupInput {
                 filename: "Dust.mod".into(),
                 display_name: "Dust".into(),
-                file_path: r"E:\SteamLibrary\steamapps\workshop\content\233860\3703458265\Dust.mod".into(),
+                file_path: r"E:\SteamLibrary\steamapps\workshop\content\233860\3703458265\Dust.mod"
+                    .into(),
                 url: "https://steamcommunity.com/sharedfiles/filedetails/?id=3703458265".into(),
             },
         ];
 
         let report = run_diagnosis(&dir, &mods);
         assert!(report.has_crash_data);
-        assert_eq!(report.exception_code.as_deref(), Some("0xE06D7363 (C++ Exception)"));
+        assert_eq!(
+            report.exception_code.as_deref(),
+            Some("0xE06D7363 (C++ Exception)")
+        );
         assert!(report.findings.iter().any(|f| {
             f.severity == "fatal"
                 && f.matched_mod_filename.as_deref() == Some("KEO.mod")
                 && f.stack_frames.iter().any(|s| s == "KEO.dll+0x5A839")
         }));
         assert!(report.findings.iter().any(|f| {
-            f.category == "duplicate_dll"
-                && f.dll_name.as_deref() == Some("wasdcombatplugin.dll")
+            f.category == "duplicate_dll" && f.dll_name.as_deref() == Some("wasdcombatplugin.dll")
         }));
         assert!(report.findings.iter().any(|f| {
             f.category == "shader_interaction"

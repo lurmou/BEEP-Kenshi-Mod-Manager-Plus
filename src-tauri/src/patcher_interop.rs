@@ -71,7 +71,9 @@ fn build_patcher_args(action: &str, mod_filenames: &[String]) -> Result<Vec<Stri
                 .filter(|s| !s.is_empty() && !s.contains(['\r', '\n', '&', '|', ';', '"']))
                 .collect();
             if cleaned.is_empty() {
-                return Err(format!("action --{action} requires at least one mod filename"));
+                return Err(format!(
+                    "action --{action} requires at least one mod filename"
+                ));
             }
             Ok(vec![format!("--{action}"), cleaned.join(",")])
         }
@@ -137,7 +139,6 @@ pub async fn run_kenshi_patcher(
 
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut cmd = Command::new("cmd.exe");
         cmd.arg("/C")
@@ -173,7 +174,10 @@ mod tests {
 
     #[test]
     fn validates_patcher_cli_actions() {
-        assert_eq!(build_patcher_args("updateall", &[]).unwrap(), vec!["--updateall"]);
+        assert_eq!(
+            build_patcher_args("updateall", &[]).unwrap(),
+            vec!["--updateall"]
+        );
         assert_eq!(
             build_patcher_args("freshpatch", &["A.mod".into(), "B.mod".into()]).unwrap(),
             vec!["--freshpatch", "A.mod,B.mod"]
@@ -185,23 +189,43 @@ mod tests {
 
     #[test]
     fn detects_patcher_and_fixer_in_workshop_dirs() {
-        let uniq = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!("beep-ext-tools-{uniq}"));
         let game = root.join("Kenshi");
         let ws = root.join("workshop");
         fs::create_dir_all(&game).unwrap();
         fs::create_dir_all(ws.join(KENSHI_PATCHER_WORKSHOP_ID)).unwrap();
         fs::create_dir_all(ws.join(KENSHI_FIXER_WORKSHOP_ID)).unwrap();
-        fs::write(ws.join(KENSHI_PATCHER_WORKSHOP_ID).join("KenshiPatcher.exe"), b"MZ").unwrap();
-        fs::write(ws.join(KENSHI_FIXER_WORKSHOP_ID).join("KenshiFixer.exe"), b"MZ").unwrap();
+        fs::write(
+            ws.join(KENSHI_PATCHER_WORKSHOP_ID)
+                .join("KenshiPatcher.exe"),
+            b"MZ",
+        )
+        .unwrap();
+        fs::write(
+            ws.join(KENSHI_FIXER_WORKSHOP_ID).join("KenshiFixer.exe"),
+            b"MZ",
+        )
+        .unwrap();
 
         let status = detect_external_tools(
             game.to_string_lossy().into_owned(),
             Some(ws.to_string_lossy().into_owned()),
             None,
         );
-        assert!(status.kenshi_patcher_path.as_deref().unwrap().ends_with("KenshiPatcher.exe"));
-        assert!(status.kenshi_fixer_path.as_deref().unwrap().ends_with("KenshiFixer.exe"));
+        assert!(status
+            .kenshi_patcher_path
+            .as_deref()
+            .unwrap()
+            .ends_with("KenshiPatcher.exe"));
+        assert!(status
+            .kenshi_fixer_path
+            .as_deref()
+            .unwrap()
+            .ends_with("KenshiFixer.exe"));
 
         let _ = fs::remove_dir_all(&root);
     }
