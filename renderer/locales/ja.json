@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name} が無効、またはロード順の最下部にありません",
   "patcher.healthFixerOrderDetail": "KenshiFixer 生成パッチは有効にして最下部（Unilang パッチの直前）に配置してください。",
   "patcher.healthFixerFixBtn": "有効化して最下部へ",
-  "patcher.healthFixerFixed": "{name} を有効化し、ロード順の最下部へ移動しました。"
+  "patcher.healthFixerFixed": "{name} を有効化し、ロード順の最下部へ移動しました。",
+  "crashDoctor.disableMod": "この MOD を無効化",
+  "crashDoctor.alreadyDisabled": "無効化済み",
+  "crashDoctor.disabledMod": "MOD を無効化しロード順を保存しました: {name}",
+  "crashDoctor.adviceCrashStack": "対処案：まずこの MOD を無効化して起動確認してください（シェーダー競合もある場合はどちらか一方を無効化）。",
+  "crashDoctor.adviceShader": "対処案：このシェーダー／描画パッチがクラッシュ元 MOD と競合しています。どちらか一方を無効化してください。",
+  "crashDoctor.adviceDuplicateDll": "対処案：同じ RE_Kenshi プラグイン DLL が複数 MOD から重複読込されています。重複側を無効化してください。",
+  "crashDoctor.advicePluginConflict": "対処案：RE_Kenshi プラグインの互換性を確認するか、該当 MOD を無効化してください。",
+  "crashDoctor.adviceOgre": "対処案：描画／シェーダー／モデル競合です。KenshiFixer を実行するか最近の描画系 MOD を無効化してください。",
+  "crashDoctor.adviceNoise": "補足：Kenshi でよくある非致命的ログであり、通常は無視して問題ありません。"
 }

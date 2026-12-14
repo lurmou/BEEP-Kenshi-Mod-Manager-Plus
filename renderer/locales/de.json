@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name} ist deaktiviert oder nicht am Ende der Ladereihenfolge",
   "patcher.healthFixerOrderDetail": "KenshiFixer-Patches sollten aktiviert und ganz unten (vor Unilang-Patches) stehen.",
   "patcher.healthFixerFixBtn": "Aktivieren & nach unten",
-  "patcher.healthFixerFixed": "{name} wurde aktiviert und ans Ende verschoben."
+  "patcher.healthFixerFixed": "{name} wurde aktiviert und ans Ende verschoben.",
+  "crashDoctor.disableMod": "Mod deaktivieren",
+  "crashDoctor.alreadyDisabled": "Deaktiviert",
+  "crashDoctor.disabledMod": "Mod deaktiviert und Ladereihenfolge gespeichert: {name}",
+  "crashDoctor.adviceCrashStack": "Lösungsvorschlag: Diese Mod zuerst deaktivieren (bei Shader-Konflikt genügt eine der beiden).",
+  "crashDoctor.adviceShader": "Lösungsvorschlag: Shader-/Render-Patch kollidiert mit der abstürzenden Mod; eine davon deaktivieren.",
+  "crashDoctor.adviceDuplicateDll": "Lösungsvorschlag: Dieselbe RE_Kenshi-DLL wird mehrfach geladen; Duplikat deaktivieren.",
+  "crashDoctor.advicePluginConflict": "Lösungsvorschlag: RE_Kenshi-Plugin-Kompatibilität prüfen oder betroffene Mod deaktivieren.",
+  "crashDoctor.adviceOgre": "Lösungsvorschlag: Grafik-/Shader-Konflikt; KenshiFixer ausführen oder neue Grafik-Mods deaktivieren.",
+  "crashDoctor.adviceNoise": "Hinweis: Häufige, nicht fatale Kenshi-Protokollmeldung; meist harmlos."
 }

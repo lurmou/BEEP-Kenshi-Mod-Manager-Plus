@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name} devre dışı veya yükleme sırasının en altında değil",
   "patcher.healthFixerOrderDetail": "KenshiFixer yaması etkinleştirilip en alta (Unilang yamasının hemen üstüne) konmalıdır.",
   "patcher.healthFixerFixBtn": "Etkinleştir ve Alta Taşı",
-  "patcher.healthFixerFixed": "{name} etkinleştirildi ve yükleme sırasının en altına taşındı."
+  "patcher.healthFixerFixed": "{name} etkinleştirildi ve yükleme sırasının en altına taşındı.",
+  "crashDoctor.disableMod": "Modu Devre Dışı Bırak",
+  "crashDoctor.alreadyDisabled": "Devre Dışı",
+  "crashDoctor.disabledMod": "Mod devre dışı bırakıldı ve sıra kaydedildi: {name}",
+  "crashDoctor.adviceCrashStack": "Önerilen çözüm: Önce bu modu kapatıp test edin (gölgelendirici çakışması da varsa ikisinden birini kapatın).",
+  "crashDoctor.adviceShader": "Önerilen çözüm: Bu gölgelendirici yaması çöken modla çakışıyor; ikisinden birini kapatın.",
+  "crashDoctor.adviceDuplicateDll": "Önerilen çözüm: Birden fazla mod aynı RE_Kenshi DLL dosyasını yüklüyor; kopyayı kapatın.",
+  "crashDoctor.advicePluginConflict": "Önerilen çözüm: RE_Kenshi eklenti uyumluluğunu kontrol edin veya bu modu kapatın.",
+  "crashDoctor.adviceOgre": "Önerilen çözüm: Grafik/gölgelendirici çakışması; KenshiFixer çalıştırın veya yeni görsel modları kapatın.",
+  "crashDoctor.adviceNoise": "Not: Kenshi için yaygın ve ölümcül olmayan günlük uyarısı; genelde yok sayılabilir."
 }

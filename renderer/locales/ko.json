@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name}이(가) 비활성화되었거나 로드 순서 맨 아래가 아닙니다",
   "patcher.healthFixerOrderDetail": "KenshiFixer 생성 패치는 활성화하여 맨 아래(Unilang 패치 바로 위)에 두어야 합니다.",
   "patcher.healthFixerFixBtn": "활성화 및 맨 아래로 이동",
-  "patcher.healthFixerFixed": "{name}을(를) 활성화하고 로드 순서 맨 아래로 이동했습니다."
+  "patcher.healthFixerFixed": "{name}을(를) 활성화하고 로드 순서 맨 아래로 이동했습니다.",
+  "crashDoctor.disableMod": "이 모드 비활성화",
+  "crashDoctor.alreadyDisabled": "비활성화됨",
+  "crashDoctor.disabledMod": "모드를 비활성화하고 로드 순서를 저장했습니다: {name}",
+  "crashDoctor.adviceCrashStack": "해결 방법: 먼저 이 모드를 비활성화해 확인하세요(셰이더 충돌이 함께 표시되면 둘 중 하나만 비활성화).",
+  "crashDoctor.adviceShader": "해결 방법: 이 셰이더/렌더 패치가 충돌 모드와 충돌합니다. 둘 중 하나를 비활성화하세요.",
+  "crashDoctor.adviceDuplicateDll": "해결 방법: 여러 모드가 같은 RE_Kenshi DLL을 중복 로드합니다. 중복된 모드를 비활성화하세요.",
+  "crashDoctor.advicePluginConflict": "해결 방법: RE_Kenshi 플러그인 호환성을 확인하거나 해당 모드를 비활성화하세요.",
+  "crashDoctor.adviceOgre": "해결 방법: 그래픽/셰이더/메시 충돌입니다. KenshiFixer를 실행하거나 최근 그래픽 모드를 비활성화하세요.",
+  "crashDoctor.adviceNoise": "참고: Kenshi의 일반적인 비치명적 로그이며 보통 무시해도 됩니다."
 }

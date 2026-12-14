@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name} está desativado ou fora do fim da ordem",
   "patcher.healthFixerOrderDetail": "O patch do KenshiFixer deve ficar ativo no final (antes do patch Unilang).",
   "patcher.healthFixerFixBtn": "Ativar e mover ao fim",
-  "patcher.healthFixerFixed": "{name} ativado e movido para o final da ordem de carga."
+  "patcher.healthFixerFixed": "{name} ativado e movido para o final da ordem de carga.",
+  "crashDoctor.disableMod": "Desativar mod",
+  "crashDoctor.alreadyDisabled": "Desativado",
+  "crashDoctor.disabledMod": "Mod desativado e ordem salva: {name}",
+  "crashDoctor.adviceCrashStack": "Solução sugerida: Desative este mod primeiro para testar (se houver conflito de shader, desative um deles).",
+  "crashDoctor.adviceShader": "Solução sugerida: Este patch de shader conflita com o mod da falha; desative um dos dois.",
+  "crashDoctor.adviceDuplicateDll": "Solução sugerida: Vários mods carregam a mesma DLL do RE_Kenshi; desative a duplicata.",
+  "crashDoctor.advicePluginConflict": "Solução sugerida: Verifique a compatibilidade do plugin RE_Kenshi ou desative este mod.",
+  "crashDoctor.adviceOgre": "Solução sugerida: Conflito gráfico/shader; execute o KenshiFixer ou desative mods visuais recentes.",
+  "crashDoctor.adviceNoise": "Nota: Aviso não fatal comum do Kenshi; geralmente seguro ignorar."
 }

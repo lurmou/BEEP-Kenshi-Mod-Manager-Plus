@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name} 未启用或未排在加载顺序末尾",
   "patcher.healthFixerOrderDetail": "KenshiFixer 生成的修复补丁应启用并置于加载顺序底部（Unilang 翻译补丁之前）。",
   "patcher.healthFixerFixBtn": "一键启用并移至底部",
-  "patcher.healthFixerFixed": "已启用并将 {name} 移至加载顺序底部。"
+  "patcher.healthFixerFixed": "已启用并将 {name} 移至加载顺序底部。",
+  "crashDoctor.disableMod": "一键禁用该模组",
+  "crashDoctor.alreadyDisabled": "已禁用",
+  "crashDoctor.disabledMod": "已禁用模组并保存加载顺序：{name}",
+  "crashDoctor.adviceCrashStack": "建议方案：先一键禁用该涉事模组验证能否正常启动（若同时提示着色器冲突，任选其一禁用即可）。",
+  "crashDoctor.adviceShader": "建议方案：该着色器/渲染补丁与崩溃栈中的模组存在运行时冲突，建议禁用其中一个。",
+  "crashDoctor.adviceDuplicateDll": "建议方案：多个模组重复加载了同一个 RE_Kenshi 插件 DLL，保留一个即可，建议禁用重复项。",
+  "crashDoctor.advicePluginConflict": "建议方案：检查 RE_Kenshi 插件版本与模组兼容性，或先禁用报错插件对应的模组。",
+  "crashDoctor.adviceOgre": "建议方案：多为材质/着色器/模型资源冲突，可用 KenshiFixer 扫描坏引用或禁用最近新增的画质模组。",
+  "crashDoctor.adviceNoise": "说明：属于 Kenshi 常见非致命日志提示，通常无需处理。"
 }

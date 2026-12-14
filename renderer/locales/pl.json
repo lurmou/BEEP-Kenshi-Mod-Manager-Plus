@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name} jest wyłączony lub nie znajduje się na końcu listy",
   "patcher.healthFixerOrderDetail": "Łatka KenshiFixer powinna być włączona na końcu (tuż przed łatką Unilang).",
   "patcher.healthFixerFixBtn": "Włącz i przenieś na koniec",
-  "patcher.healthFixerFixed": "Włączono i przeniesiono {name} na koniec listy ładowania."
+  "patcher.healthFixerFixed": "Włączono i przeniesiono {name} na koniec listy ładowania.",
+  "crashDoctor.disableMod": "Wyłącz mod",
+  "crashDoctor.alreadyDisabled": "Wyłączony",
+  "crashDoctor.disabledMod": "Wyłączono mod i zapisano kolejność: {name}",
+  "crashDoctor.adviceCrashStack": "Zalecane rozwiązanie: Najpierw wyłącz ten mod (przy konflikcie shadera wystarczy wyłączyć jeden z nich).",
+  "crashDoctor.adviceShader": "Zalecane rozwiązanie: Ta łatka shadera koliduje z modem powodującym awarię; wyłącz jeden z nich.",
+  "crashDoctor.adviceDuplicateDll": "Zalecane rozwiązanie: Wiele modów ładuje tę samą DLL RE_Kenshi; wyłącz duplikat.",
+  "crashDoctor.advicePluginConflict": "Zalecane rozwiązanie: Sprawdź zgodność wtyczki RE_Kenshi lub wyłącz problematyczny mod.",
+  "crashDoctor.adviceOgre": "Zalecane rozwiązanie: Konflikt grafiki/shadera; uruchom KenshiFixer lub wyłącz nowe mody wizualne.",
+  "crashDoctor.adviceNoise": "Uwaga: Typowy niekrytyczny wpis w logu Kenshi; zwykle można go zignorować."
 }

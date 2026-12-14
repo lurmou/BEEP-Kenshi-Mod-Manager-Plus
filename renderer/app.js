@@ -5976,6 +5976,36 @@ async function runCrashDiagnosis({ silent = false } = {}) {
   }
 }
 
+async function disableModFromCrashDoctor(filename) {
+  if (!filename) return;
+  const target = mods.find((m) => m.filename.toLowerCase() === filename.toLowerCase() && !m.shadowed);
+  if (!target) return;
+  setModActive(target.filename, false);
+  await persistConfig();
+  await window.api.saveLoadOrder({
+    gamePath: config.gamePath,
+    activeModFilenames: computeLoadOrder(),
+  });
+  renderColumns();
+  updateHealthBadge();
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  setStatus(t('crashDoctor.disabledMod', { name: target.displayName || target.filename }), 'success');
+}
+
+function crashDoctorFixAdvice(category) {
+  switch (category) {
+    case 'crash_stack': return t('crashDoctor.adviceCrashStack');
+    case 'shader_interaction': return t('crashDoctor.adviceShader');
+    case 'duplicate_dll': return t('crashDoctor.adviceDuplicateDll');
+    case 'plugin_conflict': return t('crashDoctor.advicePluginConflict');
+    case 'ogre_exception': return t('crashDoctor.adviceOgre');
+    case 'non_fatal_noise': return t('crashDoctor.adviceNoise');
+    default: return '';
+  }
+}
+
 function appendCrashDoctorSection(container) {
   if (!window.api?.diagnoseCrashes) return;
   const section = document.createElement('div');
@@ -6025,6 +6055,8 @@ function appendCrashDoctorSection(container) {
     }));
   }
 
+  const fixerReady = Boolean(externalTools?.kenshiFixerPath) && externalTools?.dotnet9DesktopInstalled !== false;
+
   for (const finding of findings) {
     const sevClass = finding.severity === 'fatal'
       ? 'fatal'
@@ -6037,7 +6069,7 @@ function appendCrashDoctorSection(container) {
         ? t('crashDoctor.sevWarning')
         : t('crashDoctor.sevInfo');
 
-    const row = healthRow({
+    const row = healthActionRow({
       label: `[${sevText}] ${finding.title}`,
       detail: `${finding.detail}${finding.sourceLog ? ` (${finding.sourceLog})` : ''}`,
       onLocate: finding.matchedModFilename
@@ -6053,6 +6085,44 @@ function appendCrashDoctorSection(container) {
       labelEl.appendChild(pill);
       labelEl.appendChild(document.createTextNode(` ${finding.title}`));
     }
+    const advice = crashDoctorFixAdvice(finding.category);
+    const mainEl = row.querySelector('.health-row-main');
+    if (advice && mainEl) {
+      const adviceEl = document.createElement('div');
+      adviceEl.className = 'crash-fix-advice';
+      adviceEl.textContent = advice;
+      mainEl.appendChild(adviceEl);
+    }
+
+    const actions = row.querySelector('.health-inline-actions');
+    if (actions) {
+      if (finding.matchedModFilename) {
+        const matchedMod = mods.find(
+          (m) => m.filename.toLowerCase() === finding.matchedModFilename.toLowerCase() && !m.shadowed,
+        );
+        if (matchedMod) {
+          if (matchedMod.active) {
+            const disableBtn = healthButton(t('crashDoctor.disableMod'), async () => {
+              disableBtn.disabled = true;
+              await disableModFromCrashDoctor(matchedMod.filename);
+            });
+            disableBtn.classList.add('btn-primary');
+            actions.appendChild(disableBtn);
+          } else {
+            const doneBtn = healthButton(t('crashDoctor.alreadyDisabled'), () => {});
+            doneBtn.disabled = true;
+            actions.appendChild(doneBtn);
+          }
+        }
+      }
+      if (
+        fixerReady
+        && ['crash_stack', 'shader_interaction', 'ogre_exception'].includes(finding.category)
+      ) {
+        actions.appendChild(healthButton(t('patcher.launchFixer'), () => launchKenshiFixerTool()));
+      }
+    }
+
     section.appendChild(row);
   }
 

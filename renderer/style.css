@@ -5777,3 +5777,10 @@ body.kenshi-theme .patch-rule-badge {
   border-color: rgba(248, 81, 73, 0.45);
   color: #ffa198;
 }
+
+.crash-fix-advice {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #8ab4f8;
+}

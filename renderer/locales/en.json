@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name} is disabled or not at the bottom of your load order",
   "patcher.healthFixerOrderDetail": "KenshiFixer generated patches should be enabled at the bottom (just above Unilang translation patches).",
   "patcher.healthFixerFixBtn": "Enable & Move to Bottom",
-  "patcher.healthFixerFixed": "Enabled and placed {name} at the bottom of your load order."
+  "patcher.healthFixerFixed": "Enabled and placed {name} at the bottom of your load order.",
+  "crashDoctor.disableMod": "Disable Mod",
+  "crashDoctor.alreadyDisabled": "Disabled",
+  "crashDoctor.disabledMod": "Disabled mod and saved load order: {name}",
+  "crashDoctor.adviceCrashStack": "Suggested fix: Disable this mod first to verify stability (if a shader conflict is also listed, you can disable either one).",
+  "crashDoctor.adviceShader": "Suggested fix: This shader/render patch conflicts with the crashing mod; disable one of them.",
+  "crashDoctor.adviceDuplicateDll": "Suggested fix: Multiple mods load the same RE_Kenshi plugin DLL; disable one of the duplicates.",
+  "crashDoctor.advicePluginConflict": "Suggested fix: Check RE_Kenshi plugin version compatibility or disable the failing plugin mod.",
+  "crashDoctor.adviceOgre": "Suggested fix: Graphics/shader/mesh conflict; run KenshiFixer or disable recently added visual mods.",
+  "crashDoctor.adviceNoise": "Note: Common non-fatal Kenshi log warning; usually safe to ignore."
 }

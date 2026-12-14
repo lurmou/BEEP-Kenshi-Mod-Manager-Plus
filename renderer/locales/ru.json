@@ -902,5 +902,14 @@
   "patcher.healthFixerOrder": "{name} отключён или не находится в конце списка загрузки",
   "patcher.healthFixerOrderDetail": "Патч KenshiFixer должен быть включён в самом конце (перед патчем Unilang).",
   "patcher.healthFixerFixBtn": "Включить и вниз",
-  "patcher.healthFixerFixed": "Патч {name} включён и перемещён в конец списка загрузки."
+  "patcher.healthFixerFixed": "Патч {name} включён и перемещён в конец списка загрузки.",
+  "crashDoctor.disableMod": "Отключить мод",
+  "crashDoctor.alreadyDisabled": "Отключён",
+  "crashDoctor.disabledMod": "Мод отключён, порядок загрузки сохранён: {name}",
+  "crashDoctor.adviceCrashStack": "Решение: Сначала отключите этот мод для проверки (при конфликте шейдера достаточно отключить один из них).",
+  "crashDoctor.adviceShader": "Решение: Этот шейдер-патч конфликтует с упавшим модом; отключите один из них.",
+  "crashDoctor.adviceDuplicateDll": "Решение: Несколько модов загружают одну и ту же DLL RE_Kenshi; отключите дубликат.",
+  "crashDoctor.advicePluginConflict": "Решение: Проверьте совместимость плагина RE_Kenshi или отключите проблемный мод.",
+  "crashDoctor.adviceOgre": "Решение: Конфликт графики/шейдеров; запустите KenshiFixer или отключите недавние визуальные моды.",
+  "crashDoctor.adviceNoise": "Примечание: Обычное некритичное сообщение Kenshi; обычно можно игнорировать."
 }
