@@ -9,9 +9,17 @@
 //! gives it a hidden parent console so it runs silently and exits cleanly.
 
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::Stdio;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
+#[cfg(windows)]
+use tauri::Emitter;
+#[cfg(windows)]
+use tokio::io::AsyncReadExt;
 #[cfg(windows)]
 use tokio::process::Command;
 
@@ -72,11 +80,7 @@ pub fn has_dotnet9_desktop() -> bool {
     }
 }
 
-fn sync_kenshi_app_config(
-    exe_path: &Path,
-    game_path: Option<&str>,
-    steam_mods_path: Option<&str>,
-) {
+fn sync_kenshi_app_config(exe_path: &Path, game_path: Option<&str>, steam_mods_path: Option<&str>) {
     let Some(dir) = exe_path.parent() else {
         return;
     };
@@ -252,10 +256,8 @@ pub async fn run_kenshi_patcher(
             return Err("DOTNET9_MISSING".to_string());
         }
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut cmd = Command::new("cmd.exe");
-        cmd.arg("/C")
-            .arg(&path)
-            .args(&args)
+        let mut cmd = Command::new(&path);
+        cmd.args(&args)
             .current_dir(work_dir)
             .creation_flags(CREATE_NO_WINDOW);
         let output = cmd
@@ -263,11 +265,14 @@ pub async fn run_kenshi_patcher(
             .await
             .map_err(|e| format!("failed to launch KenshiPatcher: {e}"))?;
         let code = output.status.code().unwrap_or(-1);
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let no_patch_mods = stderr.contains("No mod available for patching selected");
         Ok(PatcherRunResult {
-            ok: output.status.success(),
-            exit_code: code,
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            ok: output.status.success() || no_patch_mods,
+            exit_code: if no_patch_mods { 0 } else { code },
+            stdout,
+            stderr,
         })
     }
 
@@ -319,7 +324,7 @@ pub fn launch_kenshi_fixer(
 }
 
 #[tauri::command]
-pub async fn install_dotnet9_desktop() -> DotnetInstallResult {
+pub async fn install_dotnet9_desktop(app: tauri::AppHandle) -> DotnetInstallResult {
     if has_dotnet9_desktop() {
         return DotnetInstallResult {
             ok: true,
@@ -332,7 +337,17 @@ pub async fn install_dotnet9_desktop() -> DotnetInstallResult {
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let output = Command::new("winget")
+        let started = Instant::now();
+        let _ = app.emit(
+            "dotnet-install-progress",
+            json!({
+                "stage": "starting",
+                "message": "winget: Microsoft.DotNet.DesktopRuntime.9",
+                "elapsedSec": 0
+            }),
+        );
+
+        let mut child = match Command::new("winget")
             .args([
                 "install",
                 "--id",
@@ -342,25 +357,96 @@ pub async fn install_dotnet9_desktop() -> DotnetInstallResult {
                 "--accept-package-agreements",
                 "--accept-source-agreements",
             ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .await;
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                return DotnetInstallResult {
+                    ok: false,
+                    installed: false,
+                    message: format!("winget unavailable: {e}"),
+                    fallback_url: DOTNET9_DESKTOP_URL.to_string(),
+                };
+            }
+        };
 
-        match output {
-            Ok(out) => {
+        let mut stdout_pipe = child.stdout.take();
+        let mut stderr_pipe = child.stderr.take();
+        let app_out = app.clone();
+        let out_task = tokio::spawn(async move {
+            let mut collected = String::new();
+            if let Some(mut reader) = stdout_pipe.take() {
+                let mut buf = [0u8; 512];
+                while let Ok(n) = reader.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    let chunk = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    collected.push_str(&chunk);
+                    if let Some(line) = chunk
+                        .split(['\r', '\n'])
+                        .map(str::trim)
+                        .rev()
+                        .find(|l| !l.is_empty() && l.chars().any(|c| c.is_alphanumeric()))
+                    {
+                        let _ = app_out.emit(
+                            "dotnet-install-progress",
+                            json!({
+                                "stage": "running",
+                                "message": line.chars().take(120).collect::<String>(),
+                                "elapsedSec": started.elapsed().as_secs()
+                            }),
+                        );
+                    }
+                }
+            }
+            collected
+        });
+
+        let err_task = tokio::spawn(async move {
+            let mut collected = String::new();
+            if let Some(mut reader) = stderr_pipe.take() {
+                let _ = reader.read_to_string(&mut collected).await;
+            }
+            collected
+        });
+
+        let app_tick = app.clone();
+        let tick_task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                interval.tick().await;
+                let _ = app_tick.emit(
+                    "dotnet-install-progress",
+                    json!({
+                        "stage": "tick",
+                        "elapsedSec": started.elapsed().as_secs()
+                    }),
+                );
+            }
+        });
+
+        let status = child.wait().await;
+        tick_task.abort();
+        let stdout = out_task.await.unwrap_or_default().trim().to_string();
+        let stderr = err_task.await.unwrap_or_default().trim().to_string();
+
+        match status {
+            Ok(st) => {
                 let installed = has_dotnet9_desktop();
-                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
                 let detail = if !stderr.is_empty() { stderr } else { stdout };
                 DotnetInstallResult {
-                    ok: installed || out.status.success(),
+                    ok: installed || st.success(),
                     installed,
                     message: if installed {
                         ".NET 9.0 Desktop Runtime installed.".to_string()
                     } else if !detail.is_empty() {
                         detail
                     } else {
-                        format!("winget exited with code {}", out.status.code().unwrap_or(-1))
+                        format!("winget exited with code {}", st.code().unwrap_or(-1))
                     },
                     fallback_url: DOTNET9_DESKTOP_URL.to_string(),
                 }
@@ -368,7 +454,7 @@ pub async fn install_dotnet9_desktop() -> DotnetInstallResult {
             Err(e) => DotnetInstallResult {
                 ok: false,
                 installed: false,
-                message: format!("winget unavailable: {e}"),
+                message: format!("winget wait failed: {e}"),
                 fallback_url: DOTNET9_DESKTOP_URL.to_string(),
             },
         }
@@ -376,6 +462,7 @@ pub async fn install_dotnet9_desktop() -> DotnetInstallResult {
 
     #[cfg(not(windows))]
     {
+        let _ = app;
         DotnetInstallResult {
             ok: false,
             installed: false,

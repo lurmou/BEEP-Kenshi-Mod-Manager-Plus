@@ -5943,6 +5943,7 @@ let scanningCrashes = false;
 let externalTools = null;
 let runningPatcher = false;
 let installingDotnet9 = false;
+let dotnetInstallProgress = null;
 let patcherLastOutput = null;
 
 async function runCrashDiagnosis({ silent = false } = {}) {
@@ -6195,13 +6196,27 @@ async function placeFixerPatchAtAnchor(fixerFilename) {
 async function installDotnet9Runtime() {
   if (!window.api?.installDotnet9Desktop || installingDotnet9) return;
   installingDotnet9 = true;
-  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
-    renderExtensionsModal();
-  }
-  if (healthModal && !healthModal.classList.contains('hidden')) {
-    renderHealthModal();
-  }
+  dotnetInstallProgress = { elapsedSec: 0, message: '' };
+  const rerender = () => {
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
+    }
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+  };
+  rerender();
   setStatus(t('patcher.installingDotnet'), 'info');
+  const unlisten = typeof window.api?.onDotnetInstallProgress === 'function'
+    ? window.api.onDotnetInstallProgress((payload) => {
+      if (!payload) return;
+      dotnetInstallProgress = {
+        elapsedSec: payload.elapsedSec ?? dotnetInstallProgress?.elapsedSec ?? 0,
+        message: payload.message || dotnetInstallProgress?.message || '',
+      };
+      rerender();
+    })
+    : () => {};
   try {
     const res = await window.api.installDotnet9Desktop();
     await refreshExternalTools();
@@ -6216,13 +6231,10 @@ async function installDotnet9Runtime() {
   } catch (err) {
     setStatus(`${t('patcher.dotnetInstallFailed')}: ${err?.message || err}`, 'error');
   } finally {
+    unlisten();
     installingDotnet9 = false;
-    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
-      renderExtensionsModal();
-    }
-    if (healthModal && !healthModal.classList.contains('hidden')) {
-      renderHealthModal();
-    }
+    dotnetInstallProgress = null;
+    rerender();
   }
 }
 
@@ -6348,13 +6360,19 @@ function appendPatcherInteropSection(container) {
   const dotnetReady = externalTools?.dotnet9DesktopInstalled !== false;
 
   if ((patcherPath || fixerPath) && externalTools && !dotnetReady) {
+    const elapsedSuffix = installingDotnet9 && dotnetInstallProgress
+      ? ` (${dotnetInstallProgress.elapsedSec || 0}s)`
+      : '';
+    const detailText = installingDotnet9 && dotnetInstallProgress?.message
+      ? `${t('patcher.installingDotnet')}${elapsedSuffix} · ${dotnetInstallProgress.message}`
+      : t('patcher.dotnetMissingDetail');
     const dotnetRow = healthActionRow({
       label: `.NET 9.0 Desktop Runtime · ${t('patcher.dotnetMissing')}`,
-      detail: t('patcher.dotnetMissingDetail'),
+      detail: detailText,
     });
     const dotnetActions = dotnetRow.querySelector('.health-inline-actions');
     const installBtn = healthButton(
-      installingDotnet9 ? t('patcher.installingDotnet') : t('patcher.installDotnet'),
+      installingDotnet9 ? `${t('patcher.installingDotnet')}${elapsedSuffix}` : t('patcher.installDotnet'),
       () => installDotnet9Runtime(),
     );
     installBtn.classList.add('btn-primary');

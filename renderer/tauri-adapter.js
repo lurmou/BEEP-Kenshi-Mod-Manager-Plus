@@ -190,6 +190,16 @@
       steamPath: steamPath || null,
     }),
     installDotnet9Desktop: () => invoke('install_dotnet9_desktop'),
+    onDotnetInstallProgress: (callback) => {
+      const globalTauri = window.__TAURI__;
+      if (globalTauri?.event?.listen) {
+        const unlisten = globalTauri.event.listen('dotnet-install-progress', (event) => {
+          callback(event.payload);
+        });
+        return () => { unlisten.then((fn) => fn()); };
+      }
+      return () => {};
+    },
     onWorkerProgress: (callback) => {
       workerProgressListeners.add(callback);
       return () => { workerProgressListeners.delete(callback); };
