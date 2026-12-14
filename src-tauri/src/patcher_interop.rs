@@ -9,12 +9,16 @@
 //! gives it a hidden parent console so it runs silently and exits cleanly.
 
 use serde::Serialize;
+use serde_json::{Map, Value};
+use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use tokio::process::Command;
 
 pub const KENSHI_PATCHER_WORKSHOP_ID: &str = "3585091348";
 pub const KENSHI_FIXER_WORKSHOP_ID: &str = "3618459884";
+pub const DOTNET9_DESKTOP_URL: &str =
+    "https://aka.ms/dotnet/9.0/windowsdesktop-runtime-win-x64.exe";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +27,96 @@ pub struct ExternalToolsStatus {
     pub kenshi_fixer_path: Option<String>,
     pub kenshi_patcher_workshop_id: String,
     pub kenshi_fixer_workshop_id: String,
+    pub dotnet9_desktop_installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DotnetInstallResult {
+    pub ok: bool,
+    pub installed: bool,
+    pub message: String,
+    pub fallback_url: String,
+}
+
+pub fn has_dotnet9_desktop() -> bool {
+    #[cfg(windows)]
+    {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            roots.push(PathBuf::from(pf));
+        }
+        let default_pf = PathBuf::from(r"C:\Program Files");
+        if !roots.iter().any(|p| p == &default_pf) {
+            roots.push(default_pf);
+        }
+        for root in roots {
+            let shared = root
+                .join("dotnet")
+                .join("shared")
+                .join("Microsoft.WindowsDesktop.App");
+            if let Ok(entries) = fs::read_dir(&shared) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("9.") && entry.path().is_dir() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn sync_kenshi_app_config(
+    exe_path: &Path,
+    game_path: Option<&str>,
+    steam_mods_path: Option<&str>,
+) {
+    let Some(dir) = exe_path.parent() else {
+        return;
+    };
+    let cfg_path = dir.join("kenshiAppConfig.json");
+    let mut obj: Map<String, Value> = fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+
+    let mut changed = false;
+    if let Some(gp) = game_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let missing = obj
+            .get("KenshiPath")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty();
+        if missing {
+            obj.insert("KenshiPath".to_string(), Value::String(gp.to_string()));
+            changed = true;
+        }
+    }
+    if let Some(sp) = steam_mods_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let missing = obj
+            .get("SteamPath")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty();
+        if missing {
+            obj.insert("SteamPath".to_string(), Value::String(sp.to_string()));
+            changed = true;
+        }
+    }
+    if changed {
+        if let Ok(text) = serde_json::to_string_pretty(&Value::Object(obj)) {
+            let _ = fs::write(&cfg_path, text);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +145,17 @@ fn find_tool_exe(
         let candidate = ws.join(workshop_id).join(exe_name);
         if candidate.is_file() {
             return Some(candidate);
+        }
+    }
+    if let Some(steamapps) = game_path.parent().and_then(|p| p.parent()) {
+        let fallback = steamapps
+            .join("workshop")
+            .join("content")
+            .join("233860")
+            .join(workshop_id)
+            .join(exe_name);
+        if fallback.is_file() {
+            return Some(fallback);
         }
     }
     let in_game = game_path.join(exe_name);
@@ -112,6 +217,7 @@ pub fn detect_external_tools(
         kenshi_fixer_path: fixer.map(|p| p.to_string_lossy().into_owned()),
         kenshi_patcher_workshop_id: KENSHI_PATCHER_WORKSHOP_ID.to_string(),
         kenshi_fixer_workshop_id: KENSHI_FIXER_WORKSHOP_ID.to_string(),
+        dotnet9_desktop_installed: has_dotnet9_desktop(),
     }
 }
 
@@ -120,6 +226,8 @@ pub async fn run_kenshi_patcher(
     exe_path: String,
     action: String,
     mod_filenames: Vec<String>,
+    game_path: Option<String>,
+    steam_path: Option<String>,
 ) -> Result<PatcherRunResult, String> {
     let path = PathBuf::from(exe_path.trim());
     if !path.is_file() {
@@ -135,10 +243,14 @@ pub async fn run_kenshi_patcher(
     }
 
     let args = build_patcher_args(action.trim(), &mod_filenames)?;
+    sync_kenshi_app_config(&path, game_path.as_deref(), steam_path.as_deref());
     let work_dir = path.parent().unwrap_or_else(|| Path::new("."));
 
     #[cfg(windows)]
     {
+        if !has_dotnet9_desktop() {
+            return Err("DOTNET9_MISSING".to_string());
+        }
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut cmd = Command::new("cmd.exe");
         cmd.arg("/C")
@@ -163,6 +275,113 @@ pub async fn run_kenshi_patcher(
     {
         let _ = (work_dir, args);
         Err("KenshiPatcher.exe requires Windows".to_string())
+    }
+}
+
+#[tauri::command]
+pub fn launch_kenshi_fixer(
+    exe_path: String,
+    game_path: Option<String>,
+    steam_path: Option<String>,
+) -> Result<(), String> {
+    let path = PathBuf::from(exe_path.trim());
+    if !path.is_file() {
+        return Err("KenshiFixer.exe was not found at the specified path".to_string());
+    }
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if fname != "kenshifixer.exe" {
+        return Err("Executable must be KenshiFixer.exe".to_string());
+    }
+    sync_kenshi_app_config(&path, game_path.as_deref(), steam_path.as_deref());
+    let work_dir = path.parent().unwrap_or_else(|| Path::new("."));
+
+    #[cfg(windows)]
+    {
+        if !has_dotnet9_desktop() {
+            return Err("DOTNET9_MISSING".to_string());
+        }
+        std::process::Command::new(&path)
+            .current_dir(work_dir)
+            .spawn()
+            .map_err(|e| format!("failed to launch KenshiFixer: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = work_dir;
+        Err("KenshiFixer.exe requires Windows".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn install_dotnet9_desktop() -> DotnetInstallResult {
+    if has_dotnet9_desktop() {
+        return DotnetInstallResult {
+            ok: true,
+            installed: true,
+            message: ".NET 9.0 Desktop Runtime is already installed.".to_string(),
+            fallback_url: DOTNET9_DESKTOP_URL.to_string(),
+        };
+    }
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let output = Command::new("winget")
+            .args([
+                "install",
+                "--id",
+                "Microsoft.DotNet.DesktopRuntime.9",
+                "--exact",
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .await;
+
+        match output {
+            Ok(out) => {
+                let installed = has_dotnet9_desktop();
+                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let detail = if !stderr.is_empty() { stderr } else { stdout };
+                DotnetInstallResult {
+                    ok: installed || out.status.success(),
+                    installed,
+                    message: if installed {
+                        ".NET 9.0 Desktop Runtime installed.".to_string()
+                    } else if !detail.is_empty() {
+                        detail
+                    } else {
+                        format!("winget exited with code {}", out.status.code().unwrap_or(-1))
+                    },
+                    fallback_url: DOTNET9_DESKTOP_URL.to_string(),
+                }
+            }
+            Err(e) => DotnetInstallResult {
+                ok: false,
+                installed: false,
+                message: format!("winget unavailable: {e}"),
+                fallback_url: DOTNET9_DESKTOP_URL.to_string(),
+            },
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        DotnetInstallResult {
+            ok: false,
+            installed: false,
+            message: "Automatic .NET 9 installation is only supported on Windows.".to_string(),
+            fallback_url: DOTNET9_DESKTOP_URL.to_string(),
+        }
     }
 }
 

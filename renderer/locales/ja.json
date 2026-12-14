@@ -887,5 +887,14 @@
   "patcher.runSuccess": "KenshiPatcher のパッチ更新が完了しました",
   "patcher.runFailed": "KenshiPatcher がエラーで終了しました",
   "patcher.fixerModFound": "生成パッチを検出",
-  "patcher.fixerAnchorHint": "{name} は通常MODの後、KenshiPatcher パッチの前に配置してください。"
+  "patcher.fixerAnchorHint": "{name} は通常MODの後、KenshiPatcher パッチの前に配置してください。",
+  "patcher.dotnetMissing": "ランタイム不足",
+  "patcher.dotnetMissingDetail": "KenshiPatcher と KenshiFixer には .NET 9.0 Desktop Runtime (x64) が必要です。",
+  "patcher.installDotnet": ".NET 9 をインストール",
+  "patcher.installingDotnet": ".NET 9 をインストール中…",
+  "patcher.dotnetInstalled": ".NET 9.0 Desktop Runtime をインストールしました。",
+  "patcher.dotnetInstallFailed": ".NET 9 の自動インストールに失敗したため公式リンクを開きました。",
+  "patcher.launchFixer": "KenshiFixer を起動",
+  "patcher.fixerLaunched": "KenshiFixer を起動しました。",
+  "patcher.waitingSteamDownload": "Steam ダウンロード待機中…"
 }

@@ -175,7 +175,7 @@ fn is_tool_placeholder_mod(
             return true;
         }
     }
-    if source == "steam" && matches!(dir_name, "3851327721" | "3618459884") {
+    if source == "steam" && matches!(dir_name, "3851327721" | "3618459884" | "3585091348") {
         return true;
     }
     matches!(

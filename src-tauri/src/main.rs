@@ -130,6 +130,8 @@ fn main() {
             crash_doctor::diagnose_crashes,
             patcher_interop::detect_external_tools,
             patcher_interop::run_kenshi_patcher,
+            patcher_interop::launch_kenshi_fixer,
+            patcher_interop::install_dotnet9_desktop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BEEP Kenshi Mod Manager Plus");

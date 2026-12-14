@@ -887,5 +887,14 @@
   "patcher.runSuccess": "KenshiPatcher yamaları başarıyla güncelledi",
   "patcher.runFailed": "KenshiPatcher hata ile sonlandı",
   "patcher.fixerModFound": "Fixer yaması bulundu",
-  "patcher.fixerAnchorHint": "{name} normal modlardan sonra, KenshiPatcher yamalarından önce yer almalıdır."
+  "patcher.fixerAnchorHint": "{name} normal modlardan sonra, KenshiPatcher yamalarından önce yer almalıdır.",
+  "patcher.dotnetMissing": "Çalışma zamanı eksik",
+  "patcher.dotnetMissingDetail": "KenshiPatcher ve KenshiFixer için .NET 9.0 Desktop Runtime (x64) gerekir.",
+  "patcher.installDotnet": ".NET 9 Kur",
+  "patcher.installingDotnet": ".NET 9 kuruluyor…",
+  "patcher.dotnetInstalled": ".NET 9.0 Desktop Runtime kuruldu.",
+  "patcher.dotnetInstallFailed": "Otomatik .NET 9 kurulumu başarısız oldu; resmi indirme açıldı.",
+  "patcher.launchFixer": "KenshiFixer Başlat",
+  "patcher.fixerLaunched": "KenshiFixer başlatıldı.",
+  "patcher.waitingSteamDownload": "Steam bekleniyor…"
 }

@@ -887,5 +887,14 @@
   "patcher.runSuccess": "KenshiPatcher 补丁更新完成",
   "patcher.runFailed": "KenshiPatcher 执行出错",
   "patcher.fixerModFound": "已检测到兜底补丁",
-  "patcher.fixerAnchorHint": "{name} 建议排在普通模组之后、KenshiPatcher 补丁之前。"
+  "patcher.fixerAnchorHint": "{name} 建议排在普通模组之后、KenshiPatcher 补丁之前。",
+  "patcher.dotnetMissing": "缺少运行库",
+  "patcher.dotnetMissingDetail": "运行 KenshiPatcher 与 KenshiFixer 需要 .NET 9.0 Desktop Runtime (x64)。",
+  "patcher.installDotnet": "一键安装 .NET 9",
+  "patcher.installingDotnet": "正在安装 .NET 9…",
+  "patcher.dotnetInstalled": ".NET 9.0 Desktop Runtime 安装完成。",
+  "patcher.dotnetInstallFailed": "自动安装 .NET 9 失败，已打开微软官方下载链接。",
+  "patcher.launchFixer": "启动 KenshiFixer",
+  "patcher.fixerLaunched": "已启动 KenshiFixer。",
+  "patcher.waitingSteamDownload": "等待 Steam 下载…"
 }

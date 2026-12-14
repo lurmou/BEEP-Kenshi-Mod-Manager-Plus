@@ -177,11 +177,19 @@
       steamPath: steamPath || null,
       customPatcherPath: customPatcherPath || null,
     }),
-    runKenshiPatcher: (exePath, action, modFilenames) => invoke('run_kenshi_patcher', {
+    runKenshiPatcher: (exePath, action, modFilenames, gamePath, steamPath) => invoke('run_kenshi_patcher', {
       exePath,
       action,
       modFilenames: modFilenames || [],
+      gamePath: gamePath || null,
+      steamPath: steamPath || null,
     }),
+    launchKenshiFixer: (exePath, gamePath, steamPath) => invoke('launch_kenshi_fixer', {
+      exePath,
+      gamePath: gamePath || null,
+      steamPath: steamPath || null,
+    }),
+    installDotnet9Desktop: () => invoke('install_dotnet9_desktop'),
     onWorkerProgress: (callback) => {
       workerProgressListeners.add(callback);
       return () => { workerProgressListeners.delete(callback); };

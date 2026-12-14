@@ -887,5 +887,14 @@
   "patcher.runSuccess": "KenshiPatcher actualizó los parches correctamente",
   "patcher.runFailed": "KenshiPatcher finalizó con error",
   "patcher.fixerModFound": "Parche Fixer detectado",
-  "patcher.fixerAnchorHint": "{name} debe ir después de los mods normales y antes de los parches de KenshiPatcher."
+  "patcher.fixerAnchorHint": "{name} debe ir después de los mods normales y antes de los parches de KenshiPatcher.",
+  "patcher.dotnetMissing": "Falta entorno",
+  "patcher.dotnetMissingDetail": "KenshiPatcher y KenshiFixer requieren .NET 9.0 Desktop Runtime (x64).",
+  "patcher.installDotnet": "Instalar .NET 9",
+  "patcher.installingDotnet": "Instalando .NET 9…",
+  "patcher.dotnetInstalled": ".NET 9.0 Desktop Runtime instalado.",
+  "patcher.dotnetInstallFailed": "Error al instalar .NET 9; se abrió la descarga oficial.",
+  "patcher.launchFixer": "Abrir KenshiFixer",
+  "patcher.fixerLaunched": "KenshiFixer iniciado.",
+  "patcher.waitingSteamDownload": "Esperando a Steam…"
 }

@@ -887,5 +887,14 @@
   "patcher.runSuccess": "KenshiPatcher 패치 업데이트 완료",
   "patcher.runFailed": "KenshiPatcher 실행 오류",
   "patcher.fixerModFound": "생성된 패치 감지됨",
-  "patcher.fixerAnchorHint": "{name}은 일반 모드 뒤, KenshiPatcher 패치 앞에 배치하세요."
+  "patcher.fixerAnchorHint": "{name}은 일반 모드 뒤, KenshiPatcher 패치 앞에 배치하세요.",
+  "patcher.dotnetMissing": "런타임 없음",
+  "patcher.dotnetMissingDetail": "KenshiPatcher와 KenshiFixer에는 .NET 9.0 Desktop Runtime (x64)가 필요합니다.",
+  "patcher.installDotnet": ".NET 9 설치",
+  "patcher.installingDotnet": ".NET 9 설치 중…",
+  "patcher.dotnetInstalled": ".NET 9.0 Desktop Runtime이 설치되었습니다.",
+  "patcher.dotnetInstallFailed": ".NET 9 자동 설치에 실패하여 공식 다운로드를 열었습니다.",
+  "patcher.launchFixer": "KenshiFixer 실행",
+  "patcher.fixerLaunched": "KenshiFixer를 실행했습니다.",
+  "patcher.waitingSteamDownload": "Steam 다운로드 대기 중…"
 }

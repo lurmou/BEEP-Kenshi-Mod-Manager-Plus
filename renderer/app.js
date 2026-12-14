@@ -5904,6 +5904,7 @@ let crashReport = null;
 let scanningCrashes = false;
 let externalTools = null;
 let runningPatcher = false;
+let installingDotnet9 = false;
 let patcherLastOutput = null;
 
 async function runCrashDiagnosis({ silent = false } = {}) {
@@ -6021,11 +6022,11 @@ function appendCrashDoctorSection(container) {
 }
 
 async function refreshExternalTools() {
-  if (!window.api?.detectExternalTools || !config?.gamePath) return;
+  if (!window.api?.detectExternalTools || !config?.gamePath) return null;
   try {
     externalTools = await window.api.detectExternalTools(
       config.gamePath,
-      config.steamPath || null,
+      config.steamModsPath || null,
       config.kenshiPatcherPath || null,
     );
   } catch {
@@ -6033,6 +6034,49 @@ async function refreshExternalTools() {
   }
   if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
     renderExtensionsModal();
+  }
+  return externalTools;
+}
+
+async function installDotnet9Runtime() {
+  if (!window.api?.installDotnet9Desktop || installingDotnet9) return;
+  installingDotnet9 = true;
+  renderExtensionsModal();
+  setStatus(t('patcher.installingDotnet'), 'info');
+  try {
+    const res = await window.api.installDotnet9Desktop();
+    await refreshExternalTools();
+    if (res?.installed || externalTools?.dotnet9DesktopInstalled) {
+      setStatus(t('patcher.dotnetInstalled'), 'success');
+    } else {
+      setStatus(t('patcher.dotnetInstallFailed'), 'error');
+      if (res?.fallbackUrl) {
+        window.api.openExternal(res.fallbackUrl).catch(() => {});
+      }
+    }
+  } catch (err) {
+    setStatus(`${t('patcher.dotnetInstallFailed')}: ${err?.message || err}`, 'error');
+  } finally {
+    installingDotnet9 = false;
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
+    }
+  }
+}
+
+async function launchKenshiFixerTool() {
+  const exePath = externalTools?.kenshiFixerPath;
+  if (!exePath || !window.api?.launchKenshiFixer) return;
+  try {
+    await window.api.launchKenshiFixer(exePath, config?.gamePath || null, config?.steamModsPath || null);
+    setStatus(t('patcher.fixerLaunched'), 'success');
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (msg.includes('DOTNET9_MISSING')) {
+      setStatus(t('patcher.dotnetMissingDetail'), 'error');
+    } else {
+      setStatus(`${t('patcher.runFailed')}: ${msg}`, 'error');
+    }
   }
 }
 
@@ -6043,7 +6087,13 @@ async function invokeKenshiPatcher(action, modFilenames = []) {
   patcherLastOutput = null;
   renderExtensionsModal();
   try {
-    const res = await window.api.runKenshiPatcher(exePath, action, modFilenames);
+    const res = await window.api.runKenshiPatcher(
+      exePath,
+      action,
+      modFilenames,
+      config?.gamePath || null,
+      config?.steamModsPath || null,
+    );
     const combined = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
     patcherLastOutput = {
       ok: Boolean(res.ok),
@@ -6054,8 +6104,14 @@ async function invokeKenshiPatcher(action, modFilenames = []) {
       await loadMods();
     }
   } catch (err) {
-    patcherLastOutput = { ok: false, text: String(err?.message || err) };
-    setStatus(`${t('patcher.runFailed')}: ${err?.message || err}`, 'error');
+    const msg = String(err?.message || err);
+    if (msg.includes('DOTNET9_MISSING')) {
+      patcherLastOutput = { ok: false, text: t('patcher.dotnetMissingDetail') };
+      setStatus(t('patcher.dotnetMissingDetail'), 'error');
+    } else {
+      patcherLastOutput = { ok: false, text: msg };
+      setStatus(`${t('patcher.runFailed')}: ${msg}`, 'error');
+    }
   } finally {
     runningPatcher = false;
     if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
@@ -6078,7 +6134,69 @@ function appendPatcherInteropSection(container) {
   heading.textContent = t('patcher.sectionTitle');
   section.appendChild(heading);
 
+  const makeSubscribeButton = (workshopId, toolKey) => {
+    if (typeof window.api?.subscribeWorkshopItems !== 'function' || !config?.gamePath) {
+      return null;
+    }
+    const subBtn = healthButton(t('collection.subscribeOne'), async () => {
+      subBtn.disabled = true;
+      subBtn.textContent = t('collection.subscribing');
+      try {
+        const res = await window.api.subscribeWorkshopItems(config.gamePath, [String(workshopId)]);
+        if (res && res.ok) {
+          subBtn.textContent = t('patcher.waitingSteamDownload');
+          setStatus(t('collection.subscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), 'success');
+          // Poll every 2s (up to 30s) until Steam finishes downloading the tool .exe.
+          let attempts = 0;
+          const poll = async () => {
+            attempts += 1;
+            const tools = await refreshExternalTools();
+            if (tools?.[toolKey]) {
+              setStatus(`${t('patcher.detected')}: ${tools[toolKey]}`, 'success');
+              return;
+            }
+            if (attempts < 15) {
+              setTimeout(poll, 2000);
+            }
+          };
+          setTimeout(poll, 2000);
+        } else {
+          const err = formatUgcError(res);
+          setStatus(t('collection.ugcFailed', { error: err }), 'error');
+          subBtn.disabled = false;
+          subBtn.textContent = t('collection.subscribeOne');
+        }
+      } catch (err) {
+        setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');
+        subBtn.disabled = false;
+        subBtn.textContent = t('collection.subscribeOne');
+      }
+    });
+    subBtn.classList.add('btn-primary');
+    subBtn.title = t('collection.ugcHint');
+    return subBtn;
+  };
+
   const patcherPath = externalTools?.kenshiPatcherPath;
+  const fixerPath = externalTools?.kenshiFixerPath;
+  const dotnetReady = externalTools?.dotnet9DesktopInstalled !== false;
+
+  if ((patcherPath || fixerPath) && externalTools && !dotnetReady) {
+    const dotnetRow = healthActionRow({
+      label: `.NET 9.0 Desktop Runtime · ${t('patcher.dotnetMissing')}`,
+      detail: t('patcher.dotnetMissingDetail'),
+    });
+    const dotnetActions = dotnetRow.querySelector('.health-inline-actions');
+    const installBtn = healthButton(
+      installingDotnet9 ? t('patcher.installingDotnet') : t('patcher.installDotnet'),
+      () => installDotnet9Runtime(),
+    );
+    installBtn.classList.add('btn-primary');
+    installBtn.disabled = installingDotnet9;
+    dotnetActions.appendChild(installBtn);
+    section.appendChild(dotnetRow);
+  }
+
   const patcherRow = healthActionRow({
     label: patcherPath
       ? `KenshiPatcher · ${t('patcher.detected')}`
@@ -6093,9 +6211,12 @@ function appendPatcherInteropSection(container) {
       runningPatcher ? t('patcher.running') : t('patcher.updateAll'),
       () => invokeKenshiPatcher('updateall', []),
     );
-    runBtn.disabled = runningPatcher;
+    runBtn.classList.add('btn-primary');
+    runBtn.disabled = runningPatcher || !dotnetReady;
     patcherActions.appendChild(runBtn);
   } else {
+    const subBtn = makeSubscribeButton('3585091348', 'kenshiPatcherPath');
+    if (subBtn) patcherActions.appendChild(subBtn);
     patcherActions.appendChild(healthButton(
       t('patcher.openWorkshop'),
       () => window.api.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=3585091348').catch(() => {}),
@@ -6110,21 +6231,38 @@ function appendPatcherInteropSection(container) {
     section.appendChild(pre);
   }
 
-  const fixerPath = externalTools?.kenshiFixerPath;
-  if (fixerPath || fixerMod) {
-    section.appendChild(healthRow({
-      label: fixerPath
-        ? `KenshiFixer · ${t('patcher.detected')}`
-        : `KenshiFixer · ${t('patcher.fixerModFound')}`,
-      detail: fixerMod
-        ? t('patcher.fixerAnchorHint', { name: fixerMod.filename })
-        : fixerPath,
-      onLocate: fixerMod ? () => {
-        closeExtensionsModal();
-        locateFromHealth(fixerMod.filename);
-      } : null,
+  const fixerRow = healthActionRow({
+    label: fixerPath
+      ? `KenshiFixer · ${t('patcher.detected')}`
+      : fixerMod
+        ? `KenshiFixer · ${t('patcher.fixerModFound')}`
+        : `KenshiFixer · ${t('patcher.notDetected')}`,
+    detail: fixerMod
+      ? t('patcher.fixerAnchorHint', { name: fixerMod.filename })
+      : (fixerPath || 'Steam Workshop #3618459884'),
+  });
+  const fixerActions = fixerRow.querySelector('.health-inline-actions');
+  if (fixerPath) {
+    const launchBtn = healthButton(t('patcher.launchFixer'), () => launchKenshiFixerTool());
+    launchBtn.classList.add('btn-primary');
+    launchBtn.disabled = !dotnetReady;
+    fixerActions.appendChild(launchBtn);
+  }
+  if (fixerMod) {
+    fixerActions.appendChild(healthButton(t('deps.locate'), () => {
+      closeExtensionsModal();
+      locateFromHealth(fixerMod.filename);
     }));
   }
+  if (!fixerPath) {
+    const subFixerBtn = makeSubscribeButton('3618459884', 'kenshiFixerPath');
+    if (subFixerBtn) fixerActions.appendChild(subFixerBtn);
+    fixerActions.appendChild(healthButton(
+      t('patcher.openWorkshop'),
+      () => window.api.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=3618459884').catch(() => {}),
+    ));
+  }
+  section.appendChild(fixerRow);
 
   container.appendChild(section);
 }
@@ -6564,9 +6702,32 @@ healthModal.addEventListener('click', (e) => {
 });
 extensionsBtn?.addEventListener('click', openExtensionsModal);
 document.getElementById('extensions-close-btn')?.addEventListener('click', closeExtensionsModal);
-document.getElementById('extensions-refresh-btn')?.addEventListener('click', () => {
-  refreshTranslateProviders();
-  renderExtensionsModal();
+document.getElementById('extensions-refresh-btn')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  if (btn.disabled) return;
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = `${origText}…`;
+  try {
+    const [, tools] = await Promise.all([
+      refreshTranslateProviders(),
+      refreshExternalTools(),
+    ]);
+    renderExtensionsModal();
+    const detected = [
+      tools?.kenshiPatcherPath ? 'KenshiPatcher' : null,
+      tools?.kenshiFixerPath ? 'KenshiFixer' : null,
+    ].filter(Boolean);
+    setStatus(
+      detected.length > 0
+        ? `${t('patcher.detected')}: ${detected.join(', ')}`
+        : t('extensions.refresh'),
+      'success',
+    );
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
 });
 extensionsModal?.addEventListener('click', (e) => {
   if (e.target === extensionsModal) closeExtensionsModal();

@@ -887,5 +887,14 @@
   "patcher.runSuccess": "KenshiPatcher успешно обновил патчи",
   "patcher.runFailed": "Ошибка выполнения KenshiPatcher",
   "patcher.fixerModFound": "Найден Fixer-мод",
-  "patcher.fixerAnchorHint": "{name} должен стоять после обычных модов и перед патчами KenshiPatcher."
+  "patcher.fixerAnchorHint": "{name} должен стоять после обычных модов и перед патчами KenshiPatcher.",
+  "patcher.dotnetMissing": "Нет среды выполнения",
+  "patcher.dotnetMissingDetail": "Для KenshiPatcher и KenshiFixer требуется .NET 9.0 Desktop Runtime (x64).",
+  "patcher.installDotnet": "Установить .NET 9",
+  "patcher.installingDotnet": "Установка .NET 9…",
+  "patcher.dotnetInstalled": ".NET 9.0 Desktop Runtime установлен.",
+  "patcher.dotnetInstallFailed": "Автоустановка .NET 9 не удалась; открыта официальная загрузка.",
+  "patcher.launchFixer": "Запустить KenshiFixer",
+  "patcher.fixerLaunched": "KenshiFixer запущен.",
+  "patcher.waitingSteamDownload": "Ожидание Steam…"
 }
