@@ -10,9 +10,9 @@ use crate::kenshi_assets::{
 };
 use crate::kenshi_patch::{
     KenshiField, KenshiModInput, KenshiStringEntry, analyze_load_order_for_lang,
-    canonical_target_lang, curated_kenshi_terms_for_lang, extract_official_kenshi_terms_for_lang,
-    extract_official_kenshi_tm_for_lang, is_kenshi_running, patch_filename_for_lang,
-    patch_path_for_lang, write_kenshi_patch_bundle,
+    canonical_target_lang, curated_kenshi_terms_for_lang, extract_community_mod_tm_and_terms,
+    extract_official_kenshi_terms_for_lang, extract_official_kenshi_tm_for_lang,
+    is_kenshi_running, patch_filename_for_lang, patch_path_for_lang, write_kenshi_patch_bundle,
 };
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
@@ -630,6 +630,113 @@ async fn seed_official_kenshi_tm_once(
     }
 }
 
+fn seeded_community_tm_hashes() -> &'static Mutex<HashSet<String>> {
+    static SEEDED_COMMUNITY: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SEEDED_COMMUNITY.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+async fn seed_community_kenshi_tm_and_terms_once(
+    client: &reqwest::Client,
+    ep: &ResolvedEndpoint,
+    inputs: &[KenshiModInput],
+    target_lang: &str,
+) -> (usize, usize) {
+    let inputs_owned = inputs.to_vec();
+    let lang_owned = target_lang.to_string();
+    let Some(extracted) = tokio::task::spawn_blocking(move || {
+        extract_community_mod_tm_and_terms(&inputs_owned, &lang_owned)
+    })
+    .await
+    .ok()
+    .flatten() else {
+        return (0, 0);
+    };
+
+    let cache_key = format!(
+        "{}::{}",
+        canonical_target_lang(target_lang),
+        extracted.content_hash
+    );
+    if let Ok(guard) = seeded_community_tm_hashes().lock() {
+        if guard.contains(&cache_key) {
+            return (extracted.tm_entries.len(), extracted.terms.len());
+        }
+    }
+
+    let tm_count = extracted.tm_entries.len();
+    let terms_count = extracted.terms.len();
+    let source_mods = extracted.source_mod_count;
+
+    let entries: Vec<Value> = extracted
+        .tm_entries
+        .into_iter()
+        .map(|e| {
+            json!({
+                "source": e.source,
+                "target": e.target,
+                "modName": e.mod_name,
+                "quality": e.quality,
+                "origin": "community_mod",
+            })
+        })
+        .collect();
+
+    let source_key = format!("kenshi:community-mods:{}", canonical_target_lang(target_lang));
+    let mut tm_req = client
+        .post(format!("{}/api/v1/tm/import", ep.base_url))
+        .json(&json!({
+            "game": "kenshi",
+            "targetLang": target_lang,
+            "sourceKey": source_key,
+            "contentHash": extracted.content_hash,
+            "entries": entries,
+        }));
+    if !ep.token.is_empty() {
+        tm_req = tm_req.header("Authorization", format!("Bearer {}", ep.token));
+    }
+    let tm_ok = matches!(tm_req.send().await, Ok(r) if r.status().is_success());
+
+    if !extracted.terms.is_empty() {
+        let payload_terms: Vec<Value> = extracted
+            .terms
+            .into_iter()
+            .map(|(source, target, note)| {
+                json!({
+                    "source": source,
+                    "target": target,
+                    "note": note,
+                })
+            })
+            .collect();
+        let mut terms_req = client
+            .post(format!("{}/api/v1/terms/import", ep.base_url))
+            .json(&json!({
+                "game": "kenshi",
+                "targetLang": target_lang,
+                "terms": payload_terms,
+            }));
+        if !ep.token.is_empty() {
+            terms_req = terms_req.header("Authorization", format!("Bearer {}", ep.token));
+        }
+        let _ = terms_req.send().await;
+    }
+
+    if tm_ok {
+        log::info!(
+            "seeded community dictionary into Unilang ({}): {} TM entries, {} entity terms from {} community translation mod(s)",
+            target_lang,
+            tm_count,
+            terms_count,
+            source_mods
+        );
+        if let Ok(mut guard) = seeded_community_tm_hashes().lock() {
+            guard.insert(cache_key);
+        }
+    }
+
+    (tm_count, terms_count)
+}
+
 fn truncate_related_snippet(s: &str, max_chars: usize) -> String {
     let trimmed = s.trim();
     if trimmed.chars().count() <= max_chars {
@@ -1016,10 +1123,11 @@ async fn run_units_stream_sync(
     };
 
     // Best-effort seed official Kenshi terminology (with curated false-friend
-    // forbidden lists) and official TM sentence pairs BEFORE QA rescan so newly
-    // updated rules immediately apply to existing translations as well.
+    // forbidden lists), official TM sentence pairs, and local community
+    // translation `.mod` TM/glossary pairs BEFORE QA rescan.
     seed_official_kenshi_terms_once(&client, &ep, Path::new(&game_path), &target_lang).await;
     seed_official_kenshi_tm_once(&client, &ep, Path::new(&game_path), &target_lang).await;
+    seed_community_kenshi_tm_and_terms_once(&client, &ep, &inputs, &target_lang).await;
 
     // Zero-token QA rescan + TM purge + doubt-only retranslation: automatically
     // catch and retranslate previously mis-translated entries (e.g. forbidden
