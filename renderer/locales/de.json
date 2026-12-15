@@ -940,5 +940,6 @@
   "autofix.modDetailWithSample": "Fields: {sections} · e.g. {record} -> {target}",
   "patcher.noPatchModsHint": "No mods with .patch rule files detected; KenshiPatcher is not needed right now. (For broken references, use Native Auto-Fix above.)",
   "patcher.noPatchModsResult": "No mods with .patch rules needed updating.",
-  "patcher.viewRawLog": "View raw tool output"
+  "patcher.viewRawLog": "View raw tool output",
+  "patcher.fixerOptionalHint": "Optional fallback: Native Auto-Fix above already repairs broken references; usually not needed."
 }

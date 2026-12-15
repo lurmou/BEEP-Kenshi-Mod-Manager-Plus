@@ -6703,13 +6703,13 @@ function appendPatcherInteropSection(container) {
         : `KenshiFixer · ${t('patcher.notDetected')}`,
     detail: fixerMod
       ? t('patcher.fixerAnchorHint', { name: fixerMod.filename })
-      : (fixerPath || 'Steam Workshop #3618459884'),
+      : t('patcher.fixerOptionalHint'),
   });
   const fixerActions = fixerRow.querySelector('.health-inline-actions');
   if (fixerPath) {
     const launchBtn = healthButton(t('patcher.launchFixer'), () => launchKenshiFixerTool());
-    launchBtn.classList.add('btn-primary');
     launchBtn.disabled = !dotnetReady;
+    launchBtn.title = fixerPath;
     fixerActions.appendChild(launchBtn);
   }
   if (fixerMod) {
@@ -6720,7 +6720,10 @@ function appendPatcherInteropSection(container) {
   }
   if (!fixerPath) {
     const subFixerBtn = makeSubscribeButton('3618459884', 'kenshiFixerPath');
-    if (subFixerBtn) fixerActions.appendChild(subFixerBtn);
+    if (subFixerBtn) {
+      subFixerBtn.classList.remove('btn-primary');
+      fixerActions.appendChild(subFixerBtn);
+    }
     fixerActions.appendChild(healthButton(
       t('patcher.openWorkshop'),
       () => window.api.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=3618459884').catch(() => {}),

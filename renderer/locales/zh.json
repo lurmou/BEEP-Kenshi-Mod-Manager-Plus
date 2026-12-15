@@ -875,7 +875,7 @@
   "crashDoctor.statusFatal": "崩溃诊所定位到 {count} 项致命原因",
   "crashDoctor.statusDone": "崩溃日志扫描完成",
   "crashDoctor.scanFailed": "崩溃日志扫描失败",
-  "patcher.sectionTitle": "外部补丁工具联动",
+  "patcher.sectionTitle": "外部补丁工具（可选 / 进阶）",
   "patcher.badgeTooltip": "KenshiPatcher 规则补丁模组（含 .patch 文件）",
   "patcher.detected": "已检测到",
   "patcher.notDetected": "未安装",
@@ -934,11 +934,12 @@
   "autofix.generateSuccess": "已生成 {name}（剔除 {refs} 处悬空引用 / {records} 条记录，耗时 {ms}ms），并已自动启用排到汉化补丁之前",
   "autofix.generateFailed": "生成修复补丁失败：{error}",
   "autofix.foundSummary": "发现 {refs} 处悬空引用（涉及 {mods} 个模组、{records} 条记录）",
-  "autofix.foundDetail": "部分记录引用了未安装或已删除的 ID。点击一键生成无损补丁 BEEP_AutoFix_Patch.mod，在不改动原模组的前提下安全剔除失效引用。",
+  "autofix.foundDetail": "点右侧蓝色按钮即可自动生成无损补丁 BEEP_AutoFix_Patch.mod 并排好顺序，不改动原模组。",
   "autofix.modRowLabel": "{name} · {refs} 处悬空引用（{records} 条记录）",
   "autofix.modDetail": "涉及字段：{sections}",
   "autofix.modDetailWithSample": "涉及字段：{sections} · 例：{record} -> {target}",
-  "patcher.noPatchModsHint": "当前未检测到自带 .patch 规则文件的模组，无需运行 KenshiPatcher（修复悬空引用请使用上方「数据完整性与原生一键修复」）。",
+  "patcher.noPatchModsHint": "仅用于自带 .patch 规则的模组，当前 0 个模组需要，无需点击。",
   "patcher.noPatchModsResult": "当前没有需要更新的 .patch 规则模组，无需生成补丁。",
-  "patcher.viewRawLog": "查看工具原始输出"
+  "patcher.viewRawLog": "查看工具原始输出",
+  "patcher.fixerOptionalHint": "可选备用工具：上方原生一键修复已覆盖悬空引用，一般无需启动。"
 }

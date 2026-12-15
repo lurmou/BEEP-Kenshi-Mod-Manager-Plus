@@ -875,7 +875,7 @@
   "crashDoctor.statusFatal": "Crash Doctor found {count} fatal cause(s)",
   "crashDoctor.statusDone": "Crash log scan complete",
   "crashDoctor.scanFailed": "Crash log scan failed",
-  "patcher.sectionTitle": "External Patcher Interop",
+  "patcher.sectionTitle": "External Patcher Tools (Optional / Advanced)",
   "patcher.badgeTooltip": "KenshiPatcher rule-based patch (.patch)",
   "patcher.detected": "Detected",
   "patcher.notDetected": "Not installed",
@@ -934,11 +934,12 @@
   "autofix.generateSuccess": "Generated {name} (stripped {refs} broken refs across {records} records in {ms} ms) and placed above translation patches",
   "autofix.generateFailed": "Auto-fix patch failed: {error}",
   "autofix.foundSummary": "{refs} dangling references found across {mods} mod(s) ({records} records)",
-  "autofix.foundDetail": "These records point to missing or removed IDs. Generate a non-destructive BEEP_AutoFix_Patch.mod to strip broken references without editing original mods.",
+  "autofix.foundDetail": "Click the blue button to generate BEEP_AutoFix_Patch.mod and auto-sort it without touching original mods.",
   "autofix.modRowLabel": "{name} · {refs} broken refs ({records} records)",
   "autofix.modDetail": "Fields: {sections}",
   "autofix.modDetailWithSample": "Fields: {sections} · e.g. {record} -> {target}",
-  "patcher.noPatchModsHint": "No mods with .patch rule files detected; KenshiPatcher is not needed right now. (For broken references, use Native Auto-Fix above.)",
+  "patcher.noPatchModsHint": "Only for mods shipping .patch rule files — 0 detected, no action needed.",
   "patcher.noPatchModsResult": "No mods with .patch rules needed updating.",
-  "patcher.viewRawLog": "View raw tool output"
+  "patcher.viewRawLog": "View raw tool output",
+  "patcher.fixerOptionalHint": "Optional fallback: Native Auto-Fix above already repairs broken references; usually not needed."
 }
