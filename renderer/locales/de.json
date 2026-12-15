@@ -906,8 +906,8 @@
   "crashDoctor.disableMod": "Mod deaktivieren",
   "crashDoctor.alreadyDisabled": "Deaktiviert",
   "crashDoctor.disabledMod": "Mod deaktiviert und Ladereihenfolge gespeichert: {name}",
-  "crashDoctor.adviceCrashStack": "Lösungsvorschlag: Diese Mod zuerst deaktivieren (bei Shader-Konflikt genügt eine der beiden).",
-  "crashDoctor.adviceShader": "Lösungsvorschlag: Shader-/Render-Patch kollidiert mit der abstürzenden Mod; eine davon deaktivieren.",
+  "crashDoctor.adviceCrashStack": "Empfehlung: Bei einem einmaligen Absturz, nach dem das Spiel wieder normal startet, ist ein Deaktivieren meist unnötig – oben auf „Ignorieren“ klicken. Nur bei wiederholten Abstürzen deaktivieren.",
+  "crashDoctor.adviceShader": "Empfehlung: Dieser Shader-/Render-Patch kollidiert mit einem Mod im Absturz-Stack; bei wiederholten Abstürzen einen deaktivieren, sonst oben ignorieren.",
   "crashDoctor.adviceDuplicateDll": "Lösungsvorschlag: Dieselbe RE_Kenshi-DLL wird mehrfach geladen; Duplikat deaktivieren.",
   "crashDoctor.advicePluginConflict": "Lösungsvorschlag: RE_Kenshi-Plugin-Kompatibilität prüfen oder betroffene Mod deaktivieren.",
   "crashDoctor.adviceOgre": "Lösungsvorschlag: Grafik-/Shader-Konflikt; KenshiFixer ausführen oder neue Grafik-Mods deaktivieren.",
@@ -973,5 +973,8 @@
   "health.badgeAutoFixable": "Auto-fixable",
   "health.depsCleanDetail": "Dependencies, load order, and duplicate copies are all clean.",
   "health.translateOverviewSub": "{provider} ready · default target language {lang}",
-  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang."
+  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang.",
+  "crashDoctor.dismissHistory": "Dieses Log ignorieren",
+  "crashDoctor.restoreHistory": "Warnung wiederherstellen",
+  "crashDoctor.dismissedSummary": "Historisches Absturz-Log ignoriert (meldet sich bei neuen Abstürzen automatisch wieder)"
 }

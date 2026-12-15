@@ -906,8 +906,8 @@
   "crashDoctor.disableMod": "Modu Devre Dışı Bırak",
   "crashDoctor.alreadyDisabled": "Devre Dışı",
   "crashDoctor.disabledMod": "Mod devre dışı bırakıldı ve sıra kaydedildi: {name}",
-  "crashDoctor.adviceCrashStack": "Önerilen çözüm: Önce bu modu kapatıp test edin (gölgelendirici çakışması da varsa ikisinden birini kapatın).",
-  "crashDoctor.adviceShader": "Önerilen çözüm: Bu gölgelendirici yaması çöken modla çakışıyor; ikisinden birini kapatın.",
+  "crashDoctor.adviceCrashStack": "Öneri: Tek seferlik bir çökme olduysa ve yeniden başlattıktan sonra oyun sorunsuz çalışıyorsa modu devre dışı bırakmanız gerekmez — yukarıdan \"Yoksay\"a tıklayın. Yalnızca tekrarlıyorsa devre dışı bırakın.",
+  "crashDoctor.adviceShader": "Öneri: Bu gölgelendirici yaması çökme yığınındaki bir modla çakışıyor; tekrarlıyorsa birini devre dışı bırakın, tek seferlikse yukarıdan yoksayın.",
   "crashDoctor.adviceDuplicateDll": "Önerilen çözüm: Birden fazla mod aynı RE_Kenshi DLL dosyasını yüklüyor; kopyayı kapatın.",
   "crashDoctor.advicePluginConflict": "Önerilen çözüm: RE_Kenshi eklenti uyumluluğunu kontrol edin veya bu modu kapatın.",
   "crashDoctor.adviceOgre": "Önerilen çözüm: Grafik/gölgelendirici çakışması; KenshiFixer çalıştırın veya yeni görsel modları kapatın.",
@@ -973,5 +973,8 @@
   "health.badgeAutoFixable": "Auto-fixable",
   "health.depsCleanDetail": "Dependencies, load order, and duplicate copies are all clean.",
   "health.translateOverviewSub": "{provider} ready · default target language {lang}",
-  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang."
+  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang.",
+  "crashDoctor.dismissHistory": "Bu Günlüğü Yoksay",
+  "crashDoctor.restoreHistory": "Uyarıyı Geri Yükle",
+  "crashDoctor.dismissedSummary": "Eski çökme günlüğü yoksayıldı (yeni bir çökme oluşursa otomatik olarak tekrar uyarır)"
 }

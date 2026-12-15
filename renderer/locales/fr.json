@@ -906,8 +906,8 @@
   "crashDoctor.disableMod": "Désactiver le mod",
   "crashDoctor.alreadyDisabled": "Désactivé",
   "crashDoctor.disabledMod": "Mod désactivé et ordre enregistré : {name}",
-  "crashDoctor.adviceCrashStack": "Solution conseillée : Désactivez d’abord ce mod pour tester (en cas de conflit shader, désactivez l’un des deux).",
-  "crashDoctor.adviceShader": "Solution conseillée : Ce patch shader entre en conflit avec le mod en cause ; désactivez-en un.",
+  "crashDoctor.adviceCrashStack": "Conseil : s’il s’agit d’un crash ponctuel et que le jeu redémarre normalement, inutile de désactiver le mod — cliquez sur « Ignorer » ci-dessus. Ne désactivez qu’en cas de crash répété.",
+  "crashDoctor.adviceShader": "Conseil : ce patch de shader entre en conflit avec un mod de la pile ; désactivez-en un si le crash se répète, sinon ignorez ce journal historique.",
   "crashDoctor.adviceDuplicateDll": "Solution conseillée : Plusieurs mods chargent la même DLL RE_Kenshi ; désactivez le doublon.",
   "crashDoctor.advicePluginConflict": "Solution conseillée : Vérifiez la compatibilité du plugin RE_Kenshi ou désactivez ce mod.",
   "crashDoctor.adviceOgre": "Solution conseillée : Conflit graphique/shader ; lancez KenshiFixer ou désactivez les mods visuels récents.",
@@ -973,5 +973,8 @@
   "health.badgeAutoFixable": "Auto-fixable",
   "health.depsCleanDetail": "Dependencies, load order, and duplicate copies are all clean.",
   "health.translateOverviewSub": "{provider} ready · default target language {lang}",
-  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang."
+  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang.",
+  "crashDoctor.dismissHistory": "Ignorer ce journal",
+  "crashDoctor.restoreHistory": "Rétablir l’alerte",
+  "crashDoctor.dismissedSummary": "Journal de crash historique ignoré (une alerte réapparaîtra automatiquement en cas de nouveau crash)"
 }

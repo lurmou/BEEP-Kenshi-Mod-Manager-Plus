@@ -906,8 +906,8 @@
   "crashDoctor.disableMod": "이 모드 비활성화",
   "crashDoctor.alreadyDisabled": "비활성화됨",
   "crashDoctor.disabledMod": "모드를 비활성화하고 로드 순서를 저장했습니다: {name}",
-  "crashDoctor.adviceCrashStack": "해결 방법: 먼저 이 모드를 비활성화해 확인하세요(셰이더 충돌이 함께 표시되면 둘 중 하나만 비활성화).",
-  "crashDoctor.adviceShader": "해결 방법: 이 셰이더/렌더 패치가 충돌 모드와 충돌합니다. 둘 중 하나를 비활성화하세요.",
+  "crashDoctor.adviceCrashStack": "권장 조치: 일시적인 충돌이며 재실행 후 정상 작동한다면 보통 비활성화할 필요가 없습니다(위 「이번 로그 무시」 클릭). 반복되거나 실행이 안 될 때만 비활성화해 확인하세요.",
+  "crashDoctor.adviceShader": "권장 조치: 이 셰이더/렌더 패치가 충돌 스택의 모드와 충돌합니다. 반복되면 하나를 비활성화하고, 일시적인 과거 로그라면 위에서 무시하세요.",
   "crashDoctor.adviceDuplicateDll": "해결 방법: 여러 모드가 같은 RE_Kenshi DLL을 중복 로드합니다. 중복된 모드를 비활성화하세요.",
   "crashDoctor.advicePluginConflict": "해결 방법: RE_Kenshi 플러그인 호환성을 확인하거나 해당 모드를 비활성화하세요.",
   "crashDoctor.adviceOgre": "해결 방법: 그래픽/셰이더/메시 충돌입니다. KenshiFixer를 실행하거나 최근 그래픽 모드를 비활성화하세요.",
@@ -973,5 +973,8 @@
   "health.badgeAutoFixable": "Auto-fixable",
   "health.depsCleanDetail": "Dependencies, load order, and duplicate copies are all clean.",
   "health.translateOverviewSub": "{provider} ready · default target language {lang}",
-  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang."
+  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang.",
+  "crashDoctor.dismissHistory": "이번 로그 무시",
+  "crashDoctor.restoreHistory": "알림 복원",
+  "crashDoctor.dismissedSummary": "이전 충돌 로그를 무시했습니다(새 충돌 로그가 생성되면 자동으로 다시 알립니다)"
 }

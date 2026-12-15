@@ -906,8 +906,8 @@
   "crashDoctor.disableMod": "Отключить мод",
   "crashDoctor.alreadyDisabled": "Отключён",
   "crashDoctor.disabledMod": "Мод отключён, порядок загрузки сохранён: {name}",
-  "crashDoctor.adviceCrashStack": "Решение: Сначала отключите этот мод для проверки (при конфликте шейдера достаточно отключить один из них).",
-  "crashDoctor.adviceShader": "Решение: Этот шейдер-патч конфликтует с упавшим модом; отключите один из них.",
+  "crashDoctor.adviceCrashStack": "Совет: если это разовый вылет и после перезапуска игра работает нормально, отключать мод обычно не нужно — нажмите «Скрыть» выше. Отключайте только при повторяющихся вылетах.",
+  "crashDoctor.adviceShader": "Совет: этот шейдерный патч конфликтует с модом из стека вылета; отключите один при повторении или скройте старый лог выше.",
   "crashDoctor.adviceDuplicateDll": "Решение: Несколько модов загружают одну и ту же DLL RE_Kenshi; отключите дубликат.",
   "crashDoctor.advicePluginConflict": "Решение: Проверьте совместимость плагина RE_Kenshi или отключите проблемный мод.",
   "crashDoctor.adviceOgre": "Решение: Конфликт графики/шейдеров; запустите KenshiFixer или отключите недавние визуальные моды.",
@@ -973,5 +973,8 @@
   "health.badgeAutoFixable": "Auto-fixable",
   "health.depsCleanDetail": "Dependencies, load order, and duplicate copies are all clean.",
   "health.translateOverviewSub": "{provider} ready · default target language {lang}",
-  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang."
+  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang.",
+  "crashDoctor.dismissHistory": "Скрыть этот лог",
+  "crashDoctor.restoreHistory": "Вернуть предупреждение",
+  "crashDoctor.dismissedSummary": "Старый лог вылета скрыт (при новом вылете предупреждение появится снова)"
 }

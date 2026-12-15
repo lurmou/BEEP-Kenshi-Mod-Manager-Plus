@@ -906,8 +906,8 @@
   "crashDoctor.disableMod": "Desactivar mod",
   "crashDoctor.alreadyDisabled": "Desactivado",
   "crashDoctor.disabledMod": "Mod desactivado y orden guardado: {name}",
-  "crashDoctor.adviceCrashStack": "Solución sugerida: Desactiva este mod primero para probar estabilidad (si hay conflicto de shader, desactiva uno).",
-  "crashDoctor.adviceShader": "Solución sugerida: Este parche de shader choca con el mod del fallo; desactiva uno de los dos.",
+  "crashDoctor.adviceCrashStack": "Sugerencia: Si fue un fallo puntual y el juego funciona tras reiniciar, normalmente no hace falta desactivar el mod; pulsa «Ignorar» arriba. Desactívalo solo si se repite o impide iniciar.",
+  "crashDoctor.adviceShader": "Sugerencia: Este parche de shaders entra en conflicto con un mod del volcado; desactiva uno si el fallo se repite, o ignora el registro histórico arriba.",
   "crashDoctor.adviceDuplicateDll": "Solución sugerida: Varios mods cargan la misma DLL de RE_Kenshi; desactiva el duplicado.",
   "crashDoctor.advicePluginConflict": "Solución sugerida: Comprueba compatibilidad del plugin RE_Kenshi o desactiva ese mod.",
   "crashDoctor.adviceOgre": "Solución sugerida: Conflicto gráfico/shader; ejecuta KenshiFixer o desactiva mods visuales recientes.",
@@ -973,5 +973,8 @@
   "health.badgeAutoFixable": "Auto-fixable",
   "health.depsCleanDetail": "Dependencies, load order, and duplicate copies are all clean.",
   "health.translateOverviewSub": "{provider} ready · default target language {lang}",
-  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang."
+  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang.",
+  "crashDoctor.dismissHistory": "Ignorar este registro",
+  "crashDoctor.restoreHistory": "Restaurar aviso",
+  "crashDoctor.dismissedSummary": "Registro de fallo histórico ignorado (volverá a avisar automáticamente si ocurre un nuevo fallo)"
 }

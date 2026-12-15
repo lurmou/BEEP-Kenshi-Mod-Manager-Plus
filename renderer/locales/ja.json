@@ -906,8 +906,8 @@
   "crashDoctor.disableMod": "この MOD を無効化",
   "crashDoctor.alreadyDisabled": "無効化済み",
   "crashDoctor.disabledMod": "MOD を無効化しロード順を保存しました: {name}",
-  "crashDoctor.adviceCrashStack": "対処案：まずこの MOD を無効化して起動確認してください（シェーダー競合もある場合はどちらか一方を無効化）。",
-  "crashDoctor.adviceShader": "対処案：このシェーダー／描画パッチがクラッシュ元 MOD と競合しています。どちらか一方を無効化してください。",
+  "crashDoctor.adviceCrashStack": "推奨対応：一度きりのクラッシュで再起動後に問題ない場合は通常無効化不要です（上の「今回を無視」をクリック）。繰り返し発生または起動不可の場合のみ無効化して切り分けてください。",
+  "crashDoctor.adviceShader": "推奨対応：このシェーダー／描画パッチとクラッシュスタック内のMODが競合しています。再発する場合は片方を無効化し、偶発的な過去ログなら上で無視してください。",
   "crashDoctor.adviceDuplicateDll": "対処案：同じ RE_Kenshi プラグイン DLL が複数 MOD から重複読込されています。重複側を無効化してください。",
   "crashDoctor.advicePluginConflict": "対処案：RE_Kenshi プラグインの互換性を確認するか、該当 MOD を無効化してください。",
   "crashDoctor.adviceOgre": "対処案：描画／シェーダー／モデル競合です。KenshiFixer を実行するか最近の描画系 MOD を無効化してください。",
@@ -973,5 +973,8 @@
   "health.badgeAutoFixable": "Auto-fixable",
   "health.depsCleanDetail": "Dependencies, load order, and duplicate copies are all clean.",
   "health.translateOverviewSub": "{provider} ready · default target language {lang}",
-  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang."
+  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang.",
+  "crashDoctor.dismissHistory": "今回を無視",
+  "crashDoctor.restoreHistory": "無視を解除",
+  "crashDoctor.dismissedSummary": "過去のクラッシュログを無視しました（新しいクラッシュが発生すると自動的に再通知されます）"
 }

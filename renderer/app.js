@@ -4844,8 +4844,12 @@ function healthRow({ label, detail, actionLabel, onAction, onLocate }) {
   if (onLocate) {
     row.classList.add('health-row-clickable');
     row.tabIndex = 0;
-    row.addEventListener('click', onLocate);
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('details, summary, pre, button, a, input, label')) return;
+      onLocate();
+    });
     row.addEventListener('keydown', (e) => {
+      if (e.target.closest('details, summary, pre, button, a, input, label')) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         onLocate();
@@ -6258,6 +6262,49 @@ async function disableModFromCrashDoctor(filename) {
   setStatus(t('crashDoctor.disabledMod', { name: target.displayName || target.filename }), 'success');
 }
 
+const healthExpandedDetails = new Set();
+
+function crashReportSignature(report) {
+  if (!report || !report.hasCrashData) return '';
+  if (report.dumpFile) return `${report.dumpFile}|${report.dumpModifiedMs || 0}`;
+  const keys = (report.findings || [])
+    .filter((f) => f.severity !== 'info')
+    .map((f) => `${f.category}:${f.title}`)
+    .sort()
+    .join('|');
+  return keys ? `logs|${keys}` : '';
+}
+
+function isCrashReportDismissed(report) {
+  const sig = crashReportSignature(report);
+  return Boolean(sig && config?.dismissedCrashSignature === sig);
+}
+
+function getActiveCrashFindings(report) {
+  if (!report || !report.hasCrashData || isCrashReportDismissed(report)) return [];
+  return (report.findings || []).filter((f) => {
+    if (f.severity === 'info') return false;
+    if (!f.matchedModFilename) return true;
+    const m = mods.find((x) => x.filename.toLowerCase() === f.matchedModFilename.toLowerCase() && !x.shadowed);
+    return !m || m.active;
+  });
+}
+
+function toggleDismissCrashReport() {
+  const sig = crashReportSignature(crashReport);
+  if (!sig) return;
+  if (config.dismissedCrashSignature === sig) {
+    delete config.dismissedCrashSignature;
+  } else {
+    config.dismissedCrashSignature = sig;
+  }
+  persistConfig();
+  updateHealthBadge();
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+}
+
 function crashDoctorFixAdvice(category) {
   switch (category) {
     case 'crash_stack': return t('crashDoctor.adviceCrashStack');
@@ -6310,13 +6357,28 @@ function appendCrashDoctorSection(container) {
     metaParts.push(new Date(crashReport.dumpModifiedMs).toLocaleString());
   }
   if (crashReport.exceptionCode) metaParts.push(crashReport.exceptionCode);
-  if (metaParts.length > 0 || crashReport.ogreException) {
-    section.appendChild(healthRow({
+  const crashDismissed = isCrashReportDismissed(crashReport);
+  const crashSig = crashReportSignature(crashReport);
+  if (metaParts.length > 0 || crashReport.ogreException || crashSig) {
+    const metaRow = healthActionRow({
       label: metaParts.join(' · ') || t('crashDoctor.logSummary'),
-      detail: crashReport.ogreException || '',
-      actionLabel: t('crashDoctor.rescan'),
-      onAction: () => runCrashDiagnosis(),
-    }));
+      detail: crashDismissed
+        ? t('crashDoctor.dismissedSummary')
+        : (crashReport.ogreException || ''),
+    });
+    const metaActions = metaRow.querySelector('.health-inline-actions');
+    if (metaActions) {
+      if (crashSig) {
+        const dismissBtn = healthButton(
+          crashDismissed ? t('crashDoctor.restoreHistory') : t('crashDoctor.dismissHistory'),
+          () => toggleDismissCrashReport(),
+        );
+        dismissBtn.dataset.crashDismissBtn = 'true';
+        metaActions.appendChild(dismissBtn);
+      }
+      metaActions.appendChild(healthButton(t('crashDoctor.rescan'), () => runCrashDiagnosis()));
+    }
+    section.appendChild(metaRow);
   }
 
   for (const finding of findings) {
@@ -6358,6 +6420,14 @@ function appendCrashDoctorSection(container) {
     if (mainEl && finding.detail) {
       const tech = document.createElement('details');
       tech.className = 'hc-tech-details';
+      const detailKey = `crash:${finding.category || ''}:${finding.title || ''}:${finding.sourceLog || ''}`;
+      if (healthExpandedDetails.has(detailKey)) {
+        tech.open = true;
+      }
+      tech.addEventListener('toggle', () => {
+        if (tech.open) healthExpandedDetails.add(detailKey);
+        else healthExpandedDetails.delete(detailKey);
+      });
       const sum = document.createElement('summary');
       sum.textContent = t('health.viewTechDetail');
       const pre = document.createElement('pre');
@@ -6946,7 +7016,7 @@ async function runHealthFixAllParallel() {
       pct: null,
       detail: t('health.taskRunning'),
     });
-    runners.push((async () => {
+    runners.push(async () => {
       try {
         if (hasDangling) {
           await runAutofixGenerate();
@@ -6961,7 +7031,7 @@ async function runHealthFixAllParallel() {
           detail: err?.message || String(err),
         });
       }
-    })());
+    });
   }
 
   if (autoDepsCount > 0 || hasJunctions) {
@@ -6972,7 +7042,7 @@ async function runHealthFixAllParallel() {
       pct: null,
       detail: t('health.taskRunning'),
     });
-    runners.push((async () => {
+    runners.push(async () => {
       try {
         if (hasJunctions) {
           await removeConflictingReKenshiJunctions(health.reKenshiJunctions);
@@ -6988,7 +7058,7 @@ async function runHealthFixAllParallel() {
           detail: err?.message || String(err),
         });
       }
-    })());
+    });
   }
 
   if (canRunPatcher) {
@@ -6999,7 +7069,7 @@ async function runHealthFixAllParallel() {
       pct: null,
       detail: t('health.taskRunning'),
     });
-    runners.push((async () => {
+    runners.push(async () => {
       try {
         await invokeKenshiPatcher('updateall', []);
         updateParallelTask('patcher', { status: 'done', pct: 100, detail: t('health.taskDone') });
@@ -7010,7 +7080,7 @@ async function runHealthFixAllParallel() {
           detail: err?.message || String(err),
         });
       }
-    })());
+    });
   }
 
   if (canTranslate) {
@@ -7022,7 +7092,7 @@ async function runHealthFixAllParallel() {
       pct: null,
       detail: t('health.translateStarting'),
     });
-    runners.push((async () => {
+    runners.push(async () => {
       try {
         await runTranslateSync(provider);
       } catch (err) {
@@ -7032,7 +7102,7 @@ async function runHealthFixAllParallel() {
           detail: err?.message || String(err),
         });
       }
-    })());
+    });
   }
 
   if (tasks.length === 0) return;
@@ -7042,7 +7112,7 @@ async function runHealthFixAllParallel() {
   renderHealthModal();
 
   try {
-    await Promise.allSettled(runners);
+    await Promise.allSettled(runners.map((run) => run()));
   } finally {
     healthFixAllRunning = false;
     updateHealthBadge();
@@ -7390,6 +7460,7 @@ function renderHealthDepsContent(container, health) {
 
 function renderHealthModal() {
   if (!healthBody) return;
+  const prevScrollTop = healthBody.querySelector('.hc-content')?.scrollTop || 0;
   syncTranslateTaskFromJob();
   healthBody.innerHTML = '';
 
@@ -7407,12 +7478,9 @@ function renderHealthModal() {
     + (health.patcher?.issueCount || 0);
 
   const danglingCount = autofixReport?.totalDanglingRefs || 0;
-  const activeCrashFindings = (crashReport?.findings || []).filter((f) => {
-    if (!f.matchedModFilename) return true;
-    const m = mods.find((x) => x.filename.toLowerCase() === f.matchedModFilename.toLowerCase() && !x.shadowed);
-    return !m || m.active;
-  });
+  const activeCrashFindings = getActiveCrashFindings(crashReport);
   const crashCount = activeCrashFindings.length;
+  const crashDismissed = isCrashReportDismissed(crashReport);
   const totalIssues = depsTotalCount + (danglingCount > 0 ? 1 : 0) + crashCount;
 
   const autoFixableItems = (danglingCount > 0 || (health.patcher?.fixerNeedsFix && health.patcher?.fixerMod) ? 1 : 0)
@@ -7478,6 +7546,7 @@ function renderHealthModal() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `hc-nav-item${healthActiveTab === item.id ? ' active' : ''}`;
+    btn.dataset.tab = item.id;
     const lbl = document.createElement('span');
     lbl.className = 'hc-nav-label';
     lbl.textContent = item.label;
@@ -7646,7 +7715,7 @@ function renderHealthModal() {
         sub: scanningAutofix
           ? t('autofix.scanning')
           : danglingCount > 0
-            ? t('autofix.foundSummary', { refs: danglingCount, mods: autofixReport?.affectedMods || 0, records: autofixReport?.affectedRecords || 0 })
+            ? t('autofix.foundSummary', { refs: danglingCount, mods: (autofixReport?.affectedMods || []).length, records: autofixReport?.affectedRecords || 0 })
             : t('autofix.cleanNoIssues'),
         badge: danglingCount > 0 ? t('health.badgeAutoFixable') : 'OK',
         badgeTone: danglingCount > 0 ? 'warning' : 'success',
@@ -7660,7 +7729,9 @@ function renderHealthModal() {
           ? t('crashDoctor.scanning')
           : crashCount > 0
             ? activeCrashFindings.map((f) => f.title).slice(0, 2).join(' · ')
-            : t('crashDoctor.none'),
+            : crashDismissed
+              ? t('crashDoctor.dismissedSummary')
+              : t('crashDoctor.none'),
         badge: crashCount > 0 ? String(crashCount) : 'OK',
         badgeTone: crashCount > 0 ? 'danger' : 'success',
       },
@@ -7708,6 +7779,7 @@ function renderHealthModal() {
     for (const r of summaryRows) {
       const row = document.createElement('div');
       row.className = 'hc-summary-row';
+      row.dataset.tab = r.tab;
       row.tabIndex = 0;
 
       const left = document.createElement('div');
@@ -7776,27 +7848,116 @@ function renderHealthModal() {
     } else if (healthActiveTab === 'conflicts') {
       const conflictSection = document.createElement('div');
       conflictSection.className = 'health-section';
-      conflictSection.appendChild(healthRow({
-        label: health.conflicts
-          ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
-          : t('health.notScanned'),
-        actionLabel: health.conflicts ? t('health.viewConflicts') : t('health.scanConflicts'),
-        onAction: health.conflicts
-          ? () => {
+      const summaryRow = healthActionRow({
+        label: scanInProgress
+          ? t('status.scanning', { count: activeCount })
+          : health.conflicts
+            ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
+            : t('health.notScanned'),
+        detail: health.conflicts ? t('conflicts.overviewHint') : '',
+      });
+      const summaryActions = summaryRow.querySelector('.health-inline-actions');
+      if (summaryActions) {
+        if (health.conflicts) {
+          summaryActions.appendChild(healthButton(t('conflicts.rescan'), () => runConflictCheck({ silent: true })));
+          summaryActions.appendChild(healthButton(t('health.viewConflicts'), () => {
             closeHealthModal();
             switchTab(tabConflicts);
             renderConflictsTab();
-          }
-          : () => {
-            runConflictCheck();
-          },
-      }));
+          }));
+        } else {
+          const scanBtn = healthButton(t('health.scanConflicts'), () => runConflictCheck({ silent: true }));
+          scanBtn.disabled = scanInProgress;
+          summaryActions.appendChild(scanBtn);
+        }
+      }
+      conflictSection.appendChild(summaryRow);
       content.appendChild(conflictSection);
+
+      if (conflictData && conflictData.modConflicts) {
+        const perMod = conflictData.modConflicts;
+        const rows = Object.keys(perMod)
+          .filter((file) => {
+            const mod = mods.find((m) => m.filename === file && !m.shadowed);
+            return mod && isActiveSlot(mod);
+          })
+          .map((file) => ({ file, ...modConflictSeverity(file) }))
+          .sort((a, b) => (Number(b.dead) - Number(a.dead)) || (b.total - a.total));
+
+        const openModConflicts = (file) => {
+          locateFromHealth(file);
+          switchTab(tabConflicts);
+          renderConflictsTab();
+        };
+
+        const addConflictGroup = (headingText, groupRows, dead) => {
+          const sec = document.createElement('div');
+          sec.className = 'health-section';
+          const heading = document.createElement('div');
+          heading.className = 'health-section-title';
+          heading.textContent = headingText;
+          sec.appendChild(heading);
+
+          for (const item of groupRows) {
+            const el = document.createElement('div');
+            el.className = 'conflict-overview-row' + (dead ? ' conflict-overview-dead' : '');
+            const name = document.createElement('span');
+            name.className = 'conflict-dropdown-name';
+            name.textContent = item.file.replace(/\.mod$/i, '');
+            el.appendChild(name);
+            if (dead) {
+              const chip = document.createElement('span');
+              chip.className = 'conflict-dead-chip';
+              chip.textContent = t('conflicts.deadChip');
+              el.appendChild(chip);
+            }
+            const count = document.createElement('span');
+            count.className = 'conflict-count-badge' + (dead ? ' conflict-dead' : ' conflict-partial');
+            count.textContent = item.total;
+            el.appendChild(count);
+            el.addEventListener('click', () => openModConflicts(item.file));
+            if (dead) {
+              const disable = document.createElement('button');
+              disable.className = 'btn btn-small';
+              disable.textContent = t('conflicts.disableMod');
+              disable.addEventListener('click', (e) => {
+                e.stopPropagation();
+                pushUndo();
+                setModActive(item.file, false);
+                conflictsStale = true;
+                syncModCategories();
+                persistConfig();
+                renderColumns();
+                updateHealthBadge();
+                renderHealthModal();
+                setStatus(t('status.conflictModDisabled', {
+                  name: item.file.replace(/\.mod$/i, ''),
+                }), 'success');
+              });
+              el.appendChild(disable);
+            }
+            sec.appendChild(el);
+          }
+          content.appendChild(sec);
+        };
+
+        const deadRows = rows.filter((r) => r.dead);
+        const partialRows = rows.filter((r) => !r.dead);
+        if (deadRows.length > 0) {
+          addConflictGroup(t('conflicts.needsAction', { count: deadRows.length }), deadRows, true);
+        }
+        if (partialRows.length > 0) {
+          addConflictGroup(t('conflicts.partialOnly', { count: partialRows.length }), partialRows, false);
+        }
+      }
     }
   }
 
   shell.appendChild(content);
   healthBody.appendChild(shell);
+  if (prevScrollTop > 0) {
+    content.scrollTop = prevScrollTop;
+  }
 }
 
 function locateFromHealth(filename) {
@@ -7818,7 +7979,7 @@ function locateFromHealth(filename) {
 }
 
 function openHealthModal() {
-  healthActiveTab = 'overview';
+  if (!healthActiveTab) healthActiveTab = 'overview';
   if (!healthFixAllRunning && !(translateJob && ['queued', 'running', 'cancelling'].includes(translateJob.state))) {
     healthParallelTasks = [];
   }

@@ -906,8 +906,8 @@
   "crashDoctor.disableMod": "Wyłącz mod",
   "crashDoctor.alreadyDisabled": "Wyłączony",
   "crashDoctor.disabledMod": "Wyłączono mod i zapisano kolejność: {name}",
-  "crashDoctor.adviceCrashStack": "Zalecane rozwiązanie: Najpierw wyłącz ten mod (przy konflikcie shadera wystarczy wyłączyć jeden z nich).",
-  "crashDoctor.adviceShader": "Zalecane rozwiązanie: Ta łatka shadera koliduje z modem powodującym awarię; wyłącz jeden z nich.",
+  "crashDoctor.adviceCrashStack": "Zalecenie: Jeśli był to jednorazowy crash i gra działa po ponownym uruchomieniu, zwykle nie trzeba wyłączać moda — kliknij „Ignoruj” powyżej. Wyłącz dopiero, gdy problem się powtarza.",
+  "crashDoctor.adviceShader": "Zalecenie: Ten patch shaderów koliduje z modem ze stosu; wyłącz jeden z nich przy powtarzających się crashach albo zignoruj stary log powyżej.",
   "crashDoctor.adviceDuplicateDll": "Zalecane rozwiązanie: Wiele modów ładuje tę samą DLL RE_Kenshi; wyłącz duplikat.",
   "crashDoctor.advicePluginConflict": "Zalecane rozwiązanie: Sprawdź zgodność wtyczki RE_Kenshi lub wyłącz problematyczny mod.",
   "crashDoctor.adviceOgre": "Zalecane rozwiązanie: Konflikt grafiki/shadera; uruchom KenshiFixer lub wyłącz nowe mody wizualne.",
@@ -973,5 +973,8 @@
   "health.badgeAutoFixable": "Auto-fixable",
   "health.depsCleanDetail": "Dependencies, load order, and duplicate copies are all clean.",
   "health.translateOverviewSub": "{provider} ready · default target language {lang}",
-  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang."
+  "health.translateNotInstalledSub": "No translation engine detected. Open to install Unilang.",
+  "crashDoctor.dismissHistory": "Ignoruj ten log",
+  "crashDoctor.restoreHistory": "Przywróć alert",
+  "crashDoctor.dismissedSummary": "Zignorowano archiwalny log crasha (nowy crash ponownie wyświetli ostrzeżenie)"
 }
