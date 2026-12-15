@@ -112,18 +112,6 @@ fn portable_dir(app: &tauri::AppHandle) -> PathBuf {
     state::user_data_dir(app)
 }
 
-fn legacy_pack_filename(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 fn is_windows_reserved_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     matches!(
@@ -174,7 +162,18 @@ fn sanitize_pack_filename(name: &str) -> String {
     if is_windows_reserved_name(trimmed) {
         return format!("_{trimmed}");
     }
-    trimmed.to_string()
+    // Keep room for ".json" plus a collision suffix under the 255-byte
+    // filename limit common to Windows and Linux filesystems.
+    let mut truncated = trimmed.to_string();
+    while truncated.len() > 200 {
+        truncated.pop();
+    }
+    let truncated = truncated.trim_end_matches([' ', '.']);
+    if truncated.is_empty() {
+        "unnamed".to_string()
+    } else {
+        truncated.to_string()
+    }
 }
 
 /// Port of config-store.js loadPacks / savePack / deletePack.
@@ -198,37 +197,69 @@ pub fn get_packs(app: tauri::AppHandle) -> Value {
     json!(packs)
 }
 
-#[tauri::command]
-pub fn save_pack(app: tauri::AppHandle, pack: Value) -> Result<(), String> {
-    let dir = portable_dir(&app).join("modpacks");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+fn stored_pack_name(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let value = serde_json::from_str::<Value>(&text).ok()?;
+    value.get("name")?.as_str().map(str::to_string)
+}
+
+/// A pack's identity is the `name` stored inside its file, not its filename:
+/// sanitizing is lossy, so distinct names ("a:b" vs "a/b", "pack." vs
+/// "pack", "CON" vs "_CON") can map to the same filename, and legacy
+/// ASCII-only filenames do not resemble the name at all.
+fn find_pack_file(dir: &Path, pack_name: &str) -> Option<PathBuf> {
+    let mut matches: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(".json"))
+                && stored_pack_name(path).as_deref() == Some(pack_name)
+        })
+        .collect();
+    matches.sort();
+    matches.into_iter().next()
+}
+
+fn save_pack_in_dir(dir: &Path, pack: &Value) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let raw_name = pack
         .get("name")
         .and_then(|v| v.as_str())
         .unwrap_or("unnamed");
-    let name = sanitize_pack_filename(raw_name);
-    let text = serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?;
-    write_atomic(&dir.join(format!("{}.json", name)), text.as_bytes()).map_err(|e| e.to_string())
+    let text = serde_json::to_string_pretty(pack).map_err(|e| e.to_string())?;
+    // Re-saving the same pack updates its existing file, wherever it lives
+    // (including legacy filenames); a different pack that merely sanitizes
+    // to the same filename gets a suffixed file instead of overwriting it.
+    let path = match find_pack_file(dir, raw_name) {
+        Some(existing) => existing,
+        None => {
+            let base = sanitize_pack_filename(raw_name);
+            let mut candidate = dir.join(format!("{base}.json"));
+            let mut suffix = 2;
+            while candidate.exists() {
+                candidate = dir.join(format!("{base}-{suffix}.json"));
+                suffix += 1;
+            }
+            candidate
+        }
+    };
+    write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_pack(app: tauri::AppHandle, pack: Value) -> Result<(), String> {
+    let dir = portable_dir(&app).join("modpacks");
+    save_pack_in_dir(&dir, &pack)
 }
 
 fn delete_pack_in_dir(dir: &Path, pack_name: &str) -> Result<(), String> {
-    let safe = sanitize_pack_filename(pack_name);
-    let path = dir.join(format!("{}.json", safe));
-    if path.exists() {
+    // Only delete a file whose stored name matches, so deleting one pack
+    // can never remove a sibling that sanitizes to the same filename.
+    if let Some(path) = find_pack_file(dir, pack_name) {
         return fs::remove_file(path).map_err(|e| e.to_string());
-    }
-    // Fall back to legacy ASCII-only filenames created before Unicode support,
-    // but only when the file's stored name matches to avoid deleting a sibling.
-    let legacy = legacy_pack_filename(pack_name);
-    if legacy != safe {
-        let legacy_path = dir.join(format!("{}.json", legacy));
-        if let Ok(text) = fs::read_to_string(&legacy_path) {
-            if let Ok(val) = serde_json::from_str::<Value>(&text) {
-                if val.get("name").and_then(|v| v.as_str()) == Some(pack_name) {
-                    return fs::remove_file(legacy_path).map_err(|e| e.to_string());
-                }
-            }
-        }
     }
     Ok(())
 }
@@ -548,6 +579,66 @@ mod tests {
         delete_pack_in_dir(&dir, "战斗增强").unwrap();
         assert!(!legacy.exists());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn pack_names_in_dir(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| stored_pack_name(&entry.path()))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn save_pack_keeps_names_that_sanitize_to_the_same_filename() {
+        // Every lossy-sanitization collision shape: replaced punctuation,
+        // trimmed trailing dot, reserved-name prefix, replaced symbols.
+        for (first, second) in [
+            ("战斗:增强", "战斗/增强"),
+            ("pack.", "pack"),
+            ("CON", "_CON"),
+            ("a?b", "a*b"),
+        ] {
+            let dir = temp_data_dir("pack-collision");
+            save_pack_in_dir(&dir, &json!({ "name": first, "v": 1 })).unwrap();
+            save_pack_in_dir(&dir, &json!({ "name": second, "v": 2 })).unwrap();
+            let mut expected = vec![first.to_string(), second.to_string()];
+            expected.sort();
+            assert_eq!(pack_names_in_dir(&dir), expected, "{first} vs {second}");
+
+            // Deleting one must leave the other untouched.
+            delete_pack_in_dir(&dir, first).unwrap();
+            assert_eq!(pack_names_in_dir(&dir), vec![second.to_string()]);
+
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn save_pack_updates_same_name_and_delete_ignores_unknown_names() {
+        let dir = temp_data_dir("pack-update");
+        save_pack_in_dir(&dir, &json!({ "name": "战斗/增强", "v": 1 })).unwrap();
+        save_pack_in_dir(&dir, &json!({ "name": "战斗/增强", "v": 2 })).unwrap();
+        assert_eq!(pack_names_in_dir(&dir), vec!["战斗/增强".to_string()]);
+        let path = find_pack_file(&dir, "战斗/增强").unwrap();
+        assert!(fs::read_to_string(path).unwrap().contains("\"v\": 2"));
+
+        // A never-saved name that sanitizes to the same filename deletes nothing.
+        delete_pack_in_dir(&dir, "战斗:增强").unwrap();
+        assert_eq!(pack_names_in_dir(&dir), vec!["战斗/增强".to_string()]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_pack_truncates_overlong_names_instead_of_failing() {
+        let dir = temp_data_dir("pack-long");
+        let long = "战".repeat(150);
+        save_pack_in_dir(&dir, &json!({ "name": long.clone() })).unwrap();
+        assert_eq!(pack_names_in_dir(&dir), vec![long]);
         let _ = fs::remove_dir_all(&dir);
     }
 
