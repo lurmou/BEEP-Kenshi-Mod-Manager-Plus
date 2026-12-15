@@ -50,22 +50,20 @@ let duplicateAcknowledged = {};
 
 const UNCATEGORIZED = 'uncategorized';
 
-// Check if a dependency is satisfied — uses case-insensitive substring matching
-// (same approach as Kenshi Mod Manager). Dep "Hats" matches filename "Hats.mod".
-// Only active mods count as satisfying a dependency.
-function isDepInstalled(dep, activeOnly = true) {
-  const depLower = dep.toLowerCase();
-  return mods.some((m) => {
-    if (activeOnly && !m.active) return false;
-    return m.filename.toLowerCase().includes(depLower);
-  });
+// Resolve a dependency name to an installed mod. Exact filename matches win
+// over substring matches ("Lib.mod" must not resolve to "MyLib.mod"); the
+// substring fallback keeps bare names working (dep "Hats" -> "Hats.mod").
+// See dependencyPool in selection-helpers.js.
+function findDepMod(dep) {
+  return window.BeepSelection.resolveDependencyMod(mods, dep, isActiveSlot);
 }
 
-function findDepMod(dep) {
-  const depLower = dep.toLowerCase();
-  const matches = mods.filter((m) => m.filename.toLowerCase().includes(depLower));
-  // Prefer the copy that is actually enabled/loaded when a filename is duplicated.
-  return matches.find(isActiveSlot) || matches.find((m) => !m.shadowed) || matches[0];
+// Check if a dependency is satisfied. Only the resolved mod counts, and only
+// while active: an unrelated substring match being active does not satisfy it.
+function isDepInstalled(dep, activeOnly = true) {
+  const depMod = findDepMod(dep);
+  if (!depMod) return false;
+  return !activeOnly || Boolean(depMod.active);
 }
 
 // ===== Shared Async Re-entry Guard =====
@@ -4894,8 +4892,9 @@ function healthButton(label, onClick) {
 }
 
 function enableDependenciesForDep(dep) {
-  const depLower = dep.toLowerCase();
-  const targets = mods.filter((m) => m.filename.toLowerCase().includes(depLower));
+  // Exact filename pool when one exists, so enabling "Lib.mod" does not also
+  // enable an unrelated "MyLib.mod".
+  const targets = window.BeepSelection.dependencyPool(mods, dep);
   if (targets.length === 0) return;
   pushUndo();
   for (const mod of targets) setModActive(mod.filename, true);
@@ -11295,21 +11294,8 @@ if (detailNoteInput) {
 const detailBackStack = [];
 
 function resolveInstalledModByDep(depName) {
-  const lower = String(depName || '').toLowerCase();
-  if (!lower) return null;
-  const candidates = mods.filter(
-    (m) => m.filename.toLowerCase() === lower || m.filename.toLowerCase().includes(lower),
-  );
-  if (candidates.length === 0) return null;
-  // Deterministic priority: exact match > substring; active & !shadowed > !shadowed > shadowed.
-  candidates.sort((a, b) => {
-    const exactA = a.filename.toLowerCase() === lower ? 0 : 1;
-    const exactB = b.filename.toLowerCase() === lower ? 0 : 1;
-    if (exactA !== exactB) return exactA - exactB;
-    const score = (m) => (m.active && !m.shadowed ? 0 : !m.shadowed ? 1 : 2);
-    return score(a) - score(b);
-  });
-  return candidates[0];
+  // Same exact-first resolution as the health/dependency views.
+  return findDepMod(depName);
 }
 
 function renderDetailBackBar() {
@@ -11614,10 +11600,11 @@ function updateDetailPanel() {
   // "Needed by" — mods that depend on the selected mod (clickable jump!)
   const neededByRow = document.getElementById('detail-needed-by-row');
   const neededByEl = document.getElementById('detail-needed-by');
-  const selLower = selectedMod.filename.toLowerCase();
   const dependents = mods.filter((m) => {
     const allDeps = (m.dependencies || []).concat(m.references || []);
-    return allDeps.some((d) => selLower.includes(d.toLowerCase()));
+    // Resolve each dep exact-first: a mod depending on "Lib.mod" is not a
+    // dependent of the unrelated "MyLib.mod".
+    return allDeps.some((d) => findDepMod(d)?.filename === selectedMod.filename);
   });
   if (dependents.length > 0) {
     neededByRow.classList.remove('hidden');
