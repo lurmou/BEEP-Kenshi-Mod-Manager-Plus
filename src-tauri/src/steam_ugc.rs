@@ -344,7 +344,7 @@ pub fn run_steam_ugc_in_process(
 
         let mut ugc_ptr: *mut c_void = std::ptr::null_mut();
         for sym_name in UGC_VERSIONS {
-            if let Ok(getter) = lib.get::<unsafe extern "C" fn() -> *mut c_void>(sym_name) {
+            if let Ok(getter) = lib.get::<unsafe extern "C" fn() -> *mut c_void>(*sym_name) {
                 let ptr = getter();
                 if !ptr.is_null() {
                     ugc_ptr = ptr;
