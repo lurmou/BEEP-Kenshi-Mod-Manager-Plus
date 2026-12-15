@@ -26,13 +26,15 @@ The Tauri CLI is declared in `devDependencies`. If the Rust linker fails on the 
 
 ## Verification
 
-Automated coverage is limited to the load-order backup unit tests in `src-tauri/src/commands.rs`. Everything else is verified by running the application and checking the affected flow against a real mod list.
+Automated coverage consists of Rust unit tests across the backend modules in `src-tauri/src/` (load-order backups, mod header parsing, patching, updater, network and link handling, among others) and Node tests for the pure renderer helpers in `tools/test-selection.js`. UI flows are still verified by running the application and checking the affected flow against a real mod list.
 
-Run the unit tests with:
+Run the automated tests with:
 
 ```bash
 cd src-tauri
-cargo test
+cargo test --locked
+cd ..
+node tools/test-selection.js
 ```
 
 Before a release, at minimum:
@@ -48,8 +50,8 @@ Before a release, at minimum:
 
 Every push to `main`, every pull request and every manual run executes `.github/workflows/ci.yml` on `windows-latest`:
 
-- **Rust checks** — `cargo clippy --all-targets -- -D warnings` and `cargo test` in `src-tauri`.
-- **Windows build** — after the checks pass, `npm ci`, JavaScript syntax checks and `npm run tauri:build`.
+- **Rust checks** — `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in `src-tauri`.
+- **Windows build** — after the checks pass, `npm ci`, JavaScript syntax checks, the Node helper tests (`node tools/test-selection.js`) and `npm run tauri:build`.
 - **Artifact** — the unsigned release executable (and `WebView2Loader.dll` when produced by the toolchain) is uploaded as `beep-plus-windows-<sha>` for seven days.
 
 The CI artifact is a build check, not a release. It is not signed and must not be distributed. Publishing a release remains a manual step with the signing key.
