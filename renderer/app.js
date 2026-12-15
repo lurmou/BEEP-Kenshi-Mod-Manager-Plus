@@ -6301,8 +6301,6 @@ function appendCrashDoctorSection(container) {
     }));
   }
 
-  const fixerReady = Boolean(externalTools?.kenshiFixerPath) && externalTools?.dotnet9DesktopInstalled !== false;
-
   for (const finding of findings) {
     const sevClass = finding.severity === 'fatal'
       ? 'fatal'
@@ -6361,18 +6359,17 @@ function appendCrashDoctorSection(container) {
           }
         }
       }
-      if (['crash_stack', 'shader_interaction', 'ogre_exception'].includes(finding.category)) {
-        if (window.api?.generateAutofixPatch) {
-          const autoFixBtn = healthButton(
-            generatingAutofix ? t('autofix.generatingShort') : t('autofix.generateBtn'),
-            () => runAutofixGenerate(),
-          );
-          autoFixBtn.disabled = generatingAutofix;
-          actions.appendChild(autoFixBtn);
-        }
-        if (fixerReady) {
-          actions.appendChild(healthButton(t('patcher.launchFixer'), () => launchKenshiFixerTool()));
-        }
+      if (
+        finding.category === 'ogre_exception'
+        && window.api?.generateAutofixPatch
+        && autofixReport?.totalDanglingRefs > 0
+      ) {
+        const autoFixBtn = healthButton(
+          generatingAutofix ? t('autofix.generatingShort') : t('autofix.generateBtn'),
+          () => runAutofixGenerate(),
+        );
+        autoFixBtn.disabled = generatingAutofix;
+        actions.appendChild(autoFixBtn);
       }
     }
 
