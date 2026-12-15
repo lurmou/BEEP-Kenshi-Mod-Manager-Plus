@@ -937,5 +937,8 @@
   "autofix.foundDetail": "部分记录引用了未安装或已删除的 ID。点击一键生成无损补丁 BEEP_AutoFix_Patch.mod，在不改动原模组的前提下安全剔除失效引用。",
   "autofix.modRowLabel": "{name} · {refs} 处悬空引用（{records} 条记录）",
   "autofix.modDetail": "涉及字段：{sections}",
-  "autofix.modDetailWithSample": "涉及字段：{sections} · 例：{record} -> {target}"
+  "autofix.modDetailWithSample": "涉及字段：{sections} · 例：{record} -> {target}",
+  "patcher.noPatchModsHint": "当前未检测到自带 .patch 规则文件的模组，无需运行 KenshiPatcher（修复悬空引用请使用上方「数据完整性与原生一键修复」）。",
+  "patcher.noPatchModsResult": "当前没有需要更新的 .patch 规则模组，无需生成补丁。",
+  "patcher.viewRawLog": "查看工具原始输出"
 }

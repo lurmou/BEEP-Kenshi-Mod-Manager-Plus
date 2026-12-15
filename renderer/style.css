@@ -5757,8 +5757,56 @@ body.kenshi-theme .patch-rule-badge {
   border: 1px solid rgba(139, 148, 158, 0.35);
 }
 
-.patcher-log-output {
+.patcher-progress-wrap {
   margin: 6px 0 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.patcher-progress-bar {
+  width: 40%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent, #58a6ff);
+  animation: patcher-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes patcher-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+.patcher-result-card {
+  margin: 6px 0 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+  line-height: 1.45;
+  color: #c9d1d9;
+}
+
+.patcher-result-card.is-error {
+  border-color: rgba(248, 81, 73, 0.45);
+  color: #ffa198;
+}
+
+.patcher-log-details {
+  margin-top: 6px;
+}
+
+.patcher-log-details > summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: #8b949e;
+  user-select: none;
+}
+
+.patcher-log-output {
+  margin: 6px 0 0;
   padding: 8px 10px;
   max-height: 140px;
   overflow: auto;

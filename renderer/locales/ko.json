@@ -937,5 +937,8 @@
   "autofix.foundDetail": "These records point to missing or removed IDs. Generate a non-destructive BEEP_AutoFix_Patch.mod to strip broken references without editing original mods.",
   "autofix.modRowLabel": "{name} · {refs} broken refs ({records} records)",
   "autofix.modDetail": "Fields: {sections}",
-  "autofix.modDetailWithSample": "Fields: {sections} · e.g. {record} -> {target}"
+  "autofix.modDetailWithSample": "Fields: {sections} · e.g. {record} -> {target}",
+  "patcher.noPatchModsHint": "No mods with .patch rule files detected; KenshiPatcher is not needed right now. (For broken references, use Native Auto-Fix above.)",
+  "patcher.noPatchModsResult": "No mods with .patch rules needed updating.",
+  "patcher.viewRawLog": "View raw tool output"
 }

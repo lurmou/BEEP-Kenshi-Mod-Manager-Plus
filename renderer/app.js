@@ -5974,6 +5974,9 @@ async function runAutofixScan({ silent = false } = {}) {
   if (healthModal && !healthModal.classList.contains('hidden')) {
     renderHealthModal();
   }
+  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+    renderExtensionsModal();
+  }
   try {
     autofixReport = await window.api.scanDanglingReferences(
       config.gamePath,
@@ -6011,6 +6014,9 @@ async function runAutofixScan({ silent = false } = {}) {
     if (healthModal && !healthModal.classList.contains('hidden')) {
       renderHealthModal();
     }
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
+    }
   }
 }
 
@@ -6019,6 +6025,9 @@ async function runAutofixGenerate() {
   generatingAutofix = true;
   if (healthModal && !healthModal.classList.contains('hidden')) {
     renderHealthModal();
+  }
+  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+    renderExtensionsModal();
   }
   setStatus(t('autofix.generating'), 'info');
   try {
@@ -6049,6 +6058,9 @@ async function runAutofixGenerate() {
     updateHealthBadge();
     if (healthModal && !healthModal.classList.contains('hidden')) {
       renderHealthModal();
+    }
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
     }
   }
 }
@@ -6506,21 +6518,26 @@ async function invokeKenshiPatcher(action, modFilenames = []) {
       config?.steamModsPath || null,
     );
     const combined = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
+    const isNoPatchMods = /no mod available for patching/i.test(combined);
+    const summary = isNoPatchMods
+      ? t('patcher.noPatchModsResult')
+      : (res.ok ? t('patcher.runSuccess') : `${t('patcher.runFailed')} (Exit ${res.exitCode})`);
     patcherLastOutput = {
       ok: Boolean(res.ok),
-      text: combined || (res.ok ? t('patcher.runSuccess') : `Exit code ${res.exitCode}`),
+      summary,
+      raw: combined,
     };
-    setStatus(res.ok ? t('patcher.runSuccess') : t('patcher.runFailed'), res.ok ? 'success' : 'error');
+    setStatus(summary, res.ok ? 'success' : 'error');
     if (res.ok) {
       await loadMods();
     }
   } catch (err) {
     const msg = String(err?.message || err);
     if (msg.includes('DOTNET9_MISSING')) {
-      patcherLastOutput = { ok: false, text: t('patcher.dotnetMissingDetail') };
+      patcherLastOutput = { ok: false, summary: t('patcher.dotnetMissingDetail'), raw: msg };
       setStatus(t('patcher.dotnetMissingDetail'), 'error');
     } else {
-      patcherLastOutput = { ok: false, text: msg };
+      patcherLastOutput = { ok: false, summary: t('patcher.runFailed'), raw: msg };
       setStatus(`${t('patcher.runFailed')}: ${msg}`, 'error');
     }
   } finally {
@@ -6542,7 +6559,9 @@ function appendPatcherInteropSection(container) {
 
   const patchMods = mods.filter((m) => m.hasPatchRule && !m.shadowed);
   const activePatchMods = patchMods.filter((m) => m.active);
-  const fixerMod = mods.find((m) => m.isFixerPatch && !m.shadowed);
+  const fixerMod = mods.find(
+    (m) => m.filename.toLowerCase() === 'kenshifixer_generated.mod' && !m.shadowed,
+  );
 
   const heading = document.createElement('div');
   heading.className = 'health-section-title';
@@ -6623,7 +6642,9 @@ function appendPatcherInteropSection(container) {
       ? `KenshiPatcher · ${t('patcher.detected')}`
       : `KenshiPatcher · ${t('patcher.notDetected')}`,
     detail: patcherPath
-      ? t('patcher.summary', { active: activePatchMods.length, total: patchMods.length, path: patcherPath })
+      ? (patchMods.length === 0
+        ? t('patcher.noPatchModsHint')
+        : t('patcher.summary', { active: activePatchMods.length, total: patchMods.length, path: patcherPath }))
       : t('patcher.installHint'),
   });
   const patcherActions = patcherRow.querySelector('.health-inline-actions');
@@ -6632,8 +6653,9 @@ function appendPatcherInteropSection(container) {
       runningPatcher ? t('patcher.running') : t('patcher.updateAll'),
       () => invokeKenshiPatcher('updateall', []),
     );
-    runBtn.classList.add('btn-primary');
-    runBtn.disabled = runningPatcher || !dotnetReady;
+    if (patchMods.length > 0) runBtn.classList.add('btn-primary');
+    runBtn.disabled = runningPatcher || !dotnetReady || patchMods.length === 0;
+    if (patchMods.length === 0) runBtn.title = t('patcher.noPatchModsHint');
     patcherActions.appendChild(runBtn);
   } else {
     const subBtn = makeSubscribeButton('3585091348', 'kenshiPatcherPath');
@@ -6645,11 +6667,32 @@ function appendPatcherInteropSection(container) {
   }
   section.appendChild(patcherRow);
 
-  if (patcherLastOutput) {
-    const pre = document.createElement('pre');
-    pre.className = `patcher-log-output${patcherLastOutput.ok ? '' : ' is-error'}`;
-    pre.textContent = patcherLastOutput.text.slice(0, 2000);
-    section.appendChild(pre);
+  if (runningPatcher) {
+    const barWrap = document.createElement('div');
+    barWrap.className = 'patcher-progress-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'patcher-progress-bar';
+    barWrap.appendChild(bar);
+    section.appendChild(barWrap);
+  } else if (patcherLastOutput) {
+    const statusCard = document.createElement('div');
+    statusCard.className = `patcher-result-card${patcherLastOutput.ok ? '' : ' is-error'}`;
+    const summaryEl = document.createElement('div');
+    summaryEl.className = 'patcher-result-summary';
+    summaryEl.textContent = patcherLastOutput.summary || '';
+    statusCard.appendChild(summaryEl);
+    if (patcherLastOutput.raw) {
+      const details = document.createElement('details');
+      details.className = 'patcher-log-details';
+      const sum = document.createElement('summary');
+      sum.textContent = t('patcher.viewRawLog');
+      const pre = document.createElement('pre');
+      pre.className = `patcher-log-output${patcherLastOutput.ok ? '' : ' is-error'}`;
+      pre.textContent = patcherLastOutput.raw.slice(0, 2000);
+      details.append(sum, pre);
+      statusCard.appendChild(details);
+    }
+    section.appendChild(statusCard);
   }
 
   const fixerRow = healthActionRow({
@@ -6691,6 +6734,7 @@ function appendPatcherInteropSection(container) {
 function renderExtensionsModal() {
   if (!extensionsBody) return;
   extensionsBody.innerHTML = '';
+  appendAutofixSection(extensionsBody);
   appendTranslateSection(extensionsBody);
   appendPatcherInteropSection(extensionsBody);
 }
@@ -6699,6 +6743,7 @@ function openExtensionsModal() {
   renderExtensionsModal();
   refreshTranslateProviders();
   refreshExternalTools();
+  if (!autofixReport && !scanningAutofix) runAutofixScan({ silent: true });
   extensionsModal?.classList.remove('hidden');
   document.getElementById('extensions-close-btn')?.focus();
 }
