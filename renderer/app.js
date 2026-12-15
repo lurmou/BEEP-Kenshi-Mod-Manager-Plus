@@ -1564,8 +1564,10 @@ function scanPercent(msg) {
   return null;
 }
 
-async function runConflictCheck() {
+async function runConflictCheck(opts = {}) {
+  const silent = Boolean(opts && opts.silent);
   if (scanInProgress) {
+    if (silent) return;
     setStatus(t('status.cancelling'));
     try {
       await window.api.cancelConflicts();
@@ -1586,20 +1588,28 @@ async function runConflictCheck() {
   }).filter(Boolean);
 
   if (activeMods.length === 0) {
-    setStatus(t('status.noActiveMods'), 'error');
+    if (!silent) setStatus(t('status.noActiveMods'), 'error');
     return;
   }
 
   scanInProgress = true;
-  setBusy(t('status.scanning', { count: activeMods.length }));
-  generateConflictsBtn.dataset.scanning = '1';
-  generateConflictsBtn.textContent = t('toolbar.cancelConflicts');
-  setScanProgress(0);
+  if (!silent) {
+    setBusy(t('status.scanning', { count: activeMods.length }));
+    setScanProgress(0);
+  }
+  if (generateConflictsBtn) {
+    generateConflictsBtn.dataset.scanning = '1';
+    generateConflictsBtn.textContent = t('toolbar.cancelConflicts');
+  }
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
 
   // Live progress streamed over a Channel; the scan runs off the command thread
   // so the window stays interactive.
   const unsubscribe = typeof window.api.onWorkerProgress === 'function'
     ? window.api.onWorkerProgress((msg) => {
+      if (silent) return;
       if (msg.phase === 'cache') {
         setStatus(t('status.conflictCache'));
         setScanProgress(100);
@@ -1622,8 +1632,10 @@ async function runConflictCheck() {
   try {
     conflictData = await window.api.generateConflicts(activeMods, config.gamePath);
     if (conflictData && conflictData.cancelled) {
-      setStatus(t('status.scanCancelled'));
-      clearBusy();
+      if (!silent) {
+        setStatus(t('status.scanCancelled'));
+        clearBusy();
+      }
       return;
     }
     conflictsStale = false;
@@ -1633,29 +1645,38 @@ async function runConflictCheck() {
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
     updateConflictsTabBadge();
     // renderColumns() updates the status bar, so set the summary afterwards.
-    if (conflictData.totalConflicts > 0) {
-      // Overlaps are informational: do not present them as errors.
-      setStatus(t('status.conflictsFound', {
-        conflicts: conflictData.totalConflicts,
-        mods: conflictModCount,
-        dead: fullyOverridden,
-      }));
-    } else {
-      setStatus(t('status.noConflicts'), 'success');
+    if (!silent) {
+      if (conflictData.totalConflicts > 0) {
+        // Overlaps are informational: do not present them as errors.
+        setStatus(t('status.conflictsFound', {
+          conflicts: conflictData.totalConflicts,
+          mods: conflictModCount,
+          dead: fullyOverridden,
+        }));
+      } else {
+        setStatus(t('status.noConflicts'), 'success');
+      }
     }
   } catch (err) {
-    setStatus(t('status.conflictError', { error: err.message }), 'error');
+    if (!silent) setStatus(t('status.conflictError', { error: err.message }), 'error');
   } finally {
     scanInProgress = false;
     unsubscribe();
-    delete generateConflictsBtn.dataset.scanning;
-    generateConflictsBtn.textContent = t('toolbar.checkConflicts');
-    hideScanProgress();
-    clearBusy();
+    if (generateConflictsBtn) {
+      delete generateConflictsBtn.dataset.scanning;
+      generateConflictsBtn.textContent = t('toolbar.checkConflicts');
+    }
+    if (!silent) {
+      hideScanProgress();
+      clearBusy();
+    }
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
   }
 }
 
-generateConflictsBtn.addEventListener('click', runConflictCheck);
+generateConflictsBtn?.addEventListener('click', () => runConflictCheck());
 
 // ===== Export / Import Mod List =====
 
@@ -4068,10 +4089,20 @@ function createModCard(mod, catColor, globalOrder) {
     });
   }
 
+  // Rule-based KenshiPatcher (.patch) badge.
+  let patchRuleBadge = null;
+  if (mod.hasPatchRule) {
+    patchRuleBadge = document.createElement('span');
+    patchRuleBadge.className = 'patch-rule-badge';
+    patchRuleBadge.textContent = '.patch';
+    patchRuleBadge.title = t('patcher.badgeTooltip');
+  }
+
   // Conflict indicator + highlight
   const cardItems = [handle, cbWrap, name];
   if (duplicateBadge) cardItems.push(duplicateBadge);
   if (updateBadge) cardItems.push(updateBadge);
+  if (patchRuleBadge) cardItems.push(patchRuleBadge);
   // Conflict markers stay out of the main list on purpose: an overlap is not an
   // error, and a number on every card reads as one. The Conflicts tab is the
   // place to review and resolve them.
@@ -4714,6 +4745,35 @@ function computeHealth() {
     if (mod.shadowed) group.shadowed.push(mod);
     else group.primary = mod;
   }
+  const activePatchMods = mods.filter(
+    (m) => m.active && !m.shadowed && m.hasPatchRule && !ignoredMods.has(m.filename),
+  );
+  const unpatchedMods = activePatchMods.filter((m) => !m.hasUnpatchedBackup);
+  const updatedPatchIds = new Set(pendingWorkshopUpdates.map((u) => String(u.id)));
+  const updatedPatchMods = activePatchMods.filter(
+    (m) => m.workshopId && updatedPatchIds.has(String(m.workshopId)),
+  );
+  const fixerMod = mods.find(
+    (m) => m.isFixerPatch && !m.shadowed && !ignoredMods.has(m.filename),
+  ) || null;
+  let fixerNeedsFix = false;
+  if (fixerMod) {
+    if (!fixerMod.active) {
+      fixerNeedsFix = true;
+    } else {
+      const activeOrder = computeLoadOrder();
+      const nonTranslationOrder = activeOrder.filter(
+        (f) => !/^unilang_[a-z]+_patch\.mod$/i.test(f),
+      );
+      const lastNonTrans = nonTranslationOrder[nonTranslationOrder.length - 1];
+      if (lastNonTrans && lastNonTrans.toLowerCase() !== fixerMod.filename.toLowerCase()) {
+        fixerNeedsFix = true;
+      }
+    }
+  }
+  const patcherIssueCount = (unpatchedMods.length > 0 || updatedPatchMods.length > 0 ? 1 : 0)
+    + (fixerNeedsFix ? 1 : 0);
+
   return {
     duplicates: [...groups.values()].map((group) => ({
       ...group,
@@ -4724,6 +4784,14 @@ function computeHealth() {
     unlinked: mods.filter((m) => m.source === 'steam' && !m.shadowed && !ignoredMods.has(m.filename) && !linkedMods.has(m.filename)),
     parseErrors: mods.filter((m) => m.parseError && !ignoredMods.has(m.filename)),
     updates: pendingWorkshopUpdates,
+    patcher: {
+      activePatchMods,
+      unpatchedMods,
+      updatedPatchMods,
+      fixerMod,
+      fixerNeedsFix,
+      issueCount: patcherIssueCount,
+    },
     conflicts: conflictData
       ? {
         total: conflictData.totalConflicts || 0,
@@ -4746,7 +4814,9 @@ function updateHealthBadge() {
   const count = duplicateCopies + dependencyIssues
     + (health.reKenshiJunctions.length > 0 ? 1 : 0)
     + (health.updates.length > 0 ? 1 : 0)
-    + health.parseErrors.length;
+    + health.parseErrors.length
+    + (health.patcher?.issueCount || 0)
+    + (autofixReport && autofixReport.totalDanglingRefs > 0 ? 1 : 0);
   healthBadge.textContent = count > 99 ? '99+' : String(count);
   healthBadge.classList.toggle('hidden', count === 0);
   healthBtn.classList.toggle('has-issues', count > 0);
@@ -4756,8 +4826,8 @@ function updateHealthBadge() {
   healthBtn.setAttribute('aria-label', title);
 }
 
-function healthSection(title, items, buildRow, totalCount) {
-  if (items.length === 0) return;
+function healthSection(title, items, buildRow, totalCount, container = healthBody) {
+  if (items.length === 0 || !container) return;
   const section = document.createElement('div');
   section.className = 'health-section';
   const heading = document.createElement('div');
@@ -4765,7 +4835,7 @@ function healthSection(title, items, buildRow, totalCount) {
   heading.textContent = `${title} (${totalCount != null ? totalCount : items.length})`;
   section.appendChild(heading);
   for (const item of items) section.appendChild(buildRow(item));
-  healthBody.appendChild(section);
+  container.appendChild(section);
 }
 
 function healthRow({ label, detail, actionLabel, onAction, onLocate }) {
@@ -4774,8 +4844,12 @@ function healthRow({ label, detail, actionLabel, onAction, onLocate }) {
   if (onLocate) {
     row.classList.add('health-row-clickable');
     row.tabIndex = 0;
-    row.addEventListener('click', onLocate);
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('details, summary, pre, button, a, input, label')) return;
+      onLocate();
+    });
     row.addEventListener('keydown', (e) => {
+      if (e.target.closest('details, summary, pre, button, a, input, label')) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         onLocate();
@@ -4972,9 +5046,9 @@ function buildMissingDepCandidatesEl(depFilename) {
   return box;
 }
 
-function appendDependencySection(health) {
+function appendDependencySection(health, container = healthBody) {
   const report = health.dependency;
-  if (!report || report.withDeps.length === 0) return;
+  if (!report || report.withDeps.length === 0 || !container) return;
 
   const section = document.createElement('div');
   section.className = 'health-section';
@@ -5054,7 +5128,7 @@ function appendDependencySection(health) {
     more.textContent = t('health.more', { count: report.problems.length - 12 });
     section.appendChild(more);
   }
-  healthBody.appendChild(section);
+  container.appendChild(section);
 }
 
 let translateProviders = [];
@@ -5275,7 +5349,7 @@ function getDefaultTranslateTargetLang() {
     const saved = localStorage.getItem('beep.translate.targetLang');
     if (saved && TRANSLATE_TARGET_LANGS.some((l) => l.code === saved)) return saved;
   } catch (_) {}
-  const ui = String(config?.language || 'zh').toLowerCase();
+  const ui = String(config?.language || navigator.language || 'zh').toLowerCase();
   if (ui.startsWith('zh-tw') || ui.startsWith('zh-hant')) return 'zh-TW';
   if (ui.startsWith('zh')) return 'zh-CN';
   if (ui.startsWith('ja')) return 'ja';
@@ -5890,15 +5964,886 @@ function appendTranslateHealthShortcut() {
   healthBody.appendChild(section);
 }
 
+let crashReport = null;
+let scanningCrashes = false;
+let autofixReport = null;
+let scanningAutofix = false;
+let generatingAutofix = false;
+let externalTools = null;
+let runningPatcher = false;
+let installingDotnet9 = false;
+let dotnetInstallProgress = null;
+let patcherLastOutput = null;
+
+function activeModFilesForFixer() {
+  const ordered = computeLoadOrder();
+  const byLower = new Map();
+  for (const m of mods) {
+    if (!m.shadowed && m.filePath) {
+      byLower.set(m.filename.toLowerCase(), m);
+    }
+  }
+  const out = [];
+  for (const filename of ordered) {
+    const m = byLower.get(filename.toLowerCase());
+    if (m) {
+      out.push({ filename: m.filename, filePath: m.filePath });
+    }
+  }
+  return out;
+}
+
+async function runAutofixScan({ silent = false } = {}) {
+  if (!window.api?.scanDanglingReferences || !config?.gamePath || scanningAutofix) return null;
+  scanningAutofix = true;
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+    renderExtensionsModal();
+  }
+  try {
+    autofixReport = await window.api.scanDanglingReferences(
+      config.gamePath,
+      activeModFilesForFixer(),
+    );
+    updateHealthBadge();
+    if (!silent && autofixReport) {
+      if (!autofixReport.ok) {
+        setStatus(t('autofix.scanFailed', { error: autofixReport.error || 'Unknown error' }), 'error');
+      } else if (autofixReport.totalDanglingRefs > 0) {
+        setStatus(
+          t('autofix.statusFound', {
+            refs: autofixReport.totalDanglingRefs,
+            mods: (autofixReport.affectedMods || []).length,
+            ms: autofixReport.elapsedMs ?? 0,
+          }),
+          'error',
+        );
+      } else {
+        setStatus(
+          t('autofix.statusClean', {
+            mods: autofixReport.scannedModFiles ?? 0,
+            ms: autofixReport.elapsedMs ?? 0,
+          }),
+          'success',
+        );
+      }
+    }
+    return autofixReport;
+  } catch (err) {
+    if (!silent) setStatus(t('autofix.scanFailed', { error: err?.message || String(err) }), 'error');
+    return null;
+  } finally {
+    scanningAutofix = false;
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
+    }
+  }
+}
+
+async function runAutofixGenerate() {
+  if (!window.api?.generateAutofixPatch || !config?.gamePath || generatingAutofix) return;
+  generatingAutofix = true;
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+    renderExtensionsModal();
+  }
+  setStatus(t('autofix.generating'), 'info');
+  try {
+    const res = await window.api.generateAutofixPatch(
+      config.gamePath,
+      activeModFilesForFixer(),
+    );
+    if (res && res.ok) {
+      await loadMods();
+      await placeFixerPatchAtAnchor(res.modFilename || 'BEEP_AutoFix_Patch.mod');
+      await runAutofixScan({ silent: true });
+      setStatus(
+        t('autofix.generateSuccess', {
+          name: res.modFilename || 'BEEP_AutoFix_Patch.mod',
+          refs: res.fixedRefs ?? 0,
+          records: res.fixedRecords ?? 0,
+          ms: res.elapsedMs ?? 0,
+        }),
+        'success',
+      );
+    } else {
+      setStatus(t('autofix.generateFailed', { error: res?.error || 'Unknown error' }), 'error');
+    }
+  } catch (err) {
+    setStatus(t('autofix.generateFailed', { error: err?.message || String(err) }), 'error');
+  } finally {
+    generatingAutofix = false;
+    updateHealthBadge();
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
+    }
+  }
+}
+
+function appendAutofixSection(container) {
+  if (!window.api?.scanDanglingReferences) return;
+  const section = document.createElement('div');
+  section.className = 'health-section';
+
+  const heading = document.createElement('div');
+  heading.className = 'health-section-title';
+  const danglingCount = autofixReport?.totalDanglingRefs || 0;
+  heading.textContent = autofixReport && autofixReport.ok
+    ? (danglingCount > 0
+      ? `${t('autofix.title')} (${t('autofix.countBadge', { count: danglingCount })})`
+      : `${t('autofix.title')} · ${t('autofix.cleanBadge')}`)
+    : t('autofix.title');
+  section.appendChild(heading);
+
+  if (scanningAutofix) {
+    section.appendChild(healthRow({
+      label: t('autofix.scanning'),
+      detail: t('autofix.scanningDetail'),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  if (!autofixReport) {
+    section.appendChild(healthRow({
+      label: t('autofix.notScanned'),
+      detail: t('autofix.hint'),
+      actionLabel: t('autofix.scanBtn'),
+      onAction: () => runAutofixScan(),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  if (!autofixReport.ok) {
+    section.appendChild(healthRow({
+      label: t('autofix.scanFailed', { error: autofixReport.error || '' }),
+      detail: t('autofix.hint'),
+      actionLabel: t('autofix.rescanBtn'),
+      onAction: () => runAutofixScan(),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  if (danglingCount === 0) {
+    const row = healthActionRow({
+      label: autofixReport.autofixPatchActive
+        ? t('autofix.cleanWithPatch')
+        : t('autofix.cleanNoIssues'),
+      detail: t('autofix.scanStats', {
+        base: autofixReport.scannedBaseFiles ?? 0,
+        mods: autofixReport.scannedModFiles ?? 0,
+        records: (autofixReport.totalRecords ?? 0).toLocaleString(),
+        ms: autofixReport.elapsedMs ?? 0,
+      }),
+    });
+    const actions = row.querySelector('.health-inline-actions');
+    if (autofixReport.autofixPatchActive) {
+      const regenBtn = healthButton(
+        generatingAutofix ? t('autofix.generatingShort') : t('autofix.regenerateBtn'),
+        () => runAutofixGenerate(),
+      );
+      regenBtn.disabled = generatingAutofix;
+      actions.appendChild(regenBtn);
+    }
+    actions.appendChild(healthButton(t('autofix.rescanBtn'), () => runAutofixScan()));
+    section.appendChild(row);
+    container.appendChild(section);
+    return;
+  }
+
+  const affectedMods = autofixReport.affectedMods || [];
+  const summaryRow = healthActionRow({
+    label: t('autofix.foundSummary', {
+      refs: danglingCount,
+      mods: affectedMods.length,
+      records: autofixReport.affectedRecords ?? 0,
+    }),
+    detail: t('autofix.foundDetail'),
+  });
+  const summaryActions = summaryRow.querySelector('.health-inline-actions');
+  const fixBtn = healthButton(
+    generatingAutofix ? t('autofix.generatingShort') : t('autofix.generateBtn'),
+    () => runAutofixGenerate(),
+  );
+  fixBtn.classList.add('btn-primary');
+  fixBtn.disabled = generatingAutofix;
+  summaryActions.appendChild(fixBtn);
+  summaryActions.appendChild(healthButton(t('autofix.rescanBtn'), () => runAutofixScan()));
+  section.appendChild(summaryRow);
+
+  const samplesByMod = new Map();
+  for (const s of autofixReport.samples || []) {
+    if (!samplesByMod.has(s.sourceMod)) samplesByMod.set(s.sourceMod, s);
+  }
+
+  for (const item of affectedMods.slice(0, 8)) {
+    const sample = samplesByMod.get(item.modName);
+    const secText = (item.topSections || []).join(', ');
+    const detail = sample
+      ? t('autofix.modDetailWithSample', {
+        sections: secText,
+        record: sample.recordName,
+        target: sample.targetId,
+      })
+      : t('autofix.modDetail', { sections: secText });
+    const row = healthActionRow({
+      label: t('autofix.modRowLabel', {
+        name: item.modName,
+        refs: item.danglingCount,
+        records: item.recordCount,
+      }),
+      detail,
+      onLocate: () => locateFromHealth(item.modName),
+    });
+    section.appendChild(row);
+  }
+
+  container.appendChild(section);
+}
+
+async function runCrashDiagnosis({ silent = false } = {}) {
+  if (!window.api?.diagnoseCrashes || !config?.gamePath || scanningCrashes) return;
+  scanningCrashes = true;
+  renderHealthModal();
+  try {
+    const modInputs = mods.map((m) => ({
+      filename: m.filename,
+      displayName: m.displayName || '',
+      filePath: m.filePath || '',
+      url: m.url || '',
+    }));
+    crashReport = await window.api.diagnoseCrashes(config.gamePath, modInputs);
+    if (!silent && crashReport) {
+      const fatalCount = (crashReport.findings || []).filter((f) => f.severity === 'fatal').length;
+      setStatus(
+        fatalCount > 0
+          ? t('crashDoctor.statusFatal', { count: fatalCount })
+          : t('crashDoctor.statusDone'),
+        fatalCount > 0 ? 'error' : 'success',
+      );
+    }
+  } catch (err) {
+    if (!silent) setStatus(`${t('crashDoctor.scanFailed')}: ${err?.message || err}`, 'error');
+  } finally {
+    scanningCrashes = false;
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+  }
+}
+
+async function disableModFromCrashDoctor(filename) {
+  if (!filename) return;
+  const target = mods.find((m) => m.filename.toLowerCase() === filename.toLowerCase() && !m.shadowed);
+  if (!target) return;
+  setModActive(target.filename, false);
+  await persistConfig();
+  await window.api.saveLoadOrder({
+    gamePath: config.gamePath,
+    activeModFilenames: computeLoadOrder(),
+  });
+  renderColumns();
+  updateHealthBadge();
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  setStatus(t('crashDoctor.disabledMod', { name: target.displayName || target.filename }), 'success');
+}
+
+const healthExpandedDetails = new Set();
+
+function crashReportSignature(report) {
+  if (!report || !report.hasCrashData) return '';
+  if (report.dumpFile) return `${report.dumpFile}|${report.dumpModifiedMs || 0}`;
+  const keys = (report.findings || [])
+    .filter((f) => f.severity !== 'info')
+    .map((f) => `${f.category}:${f.title}`)
+    .sort()
+    .join('|');
+  return keys ? `logs|${keys}` : '';
+}
+
+function isCrashReportDismissed(report) {
+  const sig = crashReportSignature(report);
+  return Boolean(sig && config?.dismissedCrashSignature === sig);
+}
+
+function getActiveCrashFindings(report) {
+  if (!report || !report.hasCrashData || isCrashReportDismissed(report)) return [];
+  return (report.findings || []).filter((f) => {
+    if (f.severity === 'info') return false;
+    if (!f.matchedModFilename) return true;
+    const m = mods.find((x) => x.filename.toLowerCase() === f.matchedModFilename.toLowerCase() && !x.shadowed);
+    return !m || m.active;
+  });
+}
+
+function toggleDismissCrashReport() {
+  const sig = crashReportSignature(crashReport);
+  if (!sig) return;
+  if (config.dismissedCrashSignature === sig) {
+    delete config.dismissedCrashSignature;
+  } else {
+    config.dismissedCrashSignature = sig;
+  }
+  persistConfig();
+  updateHealthBadge();
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+}
+
+function crashDoctorFixAdvice(category) {
+  switch (category) {
+    case 'crash_stack': return t('crashDoctor.adviceCrashStack');
+    case 'shader_interaction': return t('crashDoctor.adviceShader');
+    case 'duplicate_dll': return t('crashDoctor.adviceDuplicateDll');
+    case 'plugin_conflict': return t('crashDoctor.advicePluginConflict');
+    case 'ogre_exception': return t('crashDoctor.adviceOgre');
+    case 'non_fatal_noise': return t('crashDoctor.adviceNoise');
+    default: return '';
+  }
+}
+
+function appendCrashDoctorSection(container) {
+  if (!window.api?.diagnoseCrashes) return;
+  const section = document.createElement('div');
+  section.className = 'health-section';
+
+  const heading = document.createElement('div');
+  heading.className = 'health-section-title';
+  const findings = crashReport?.findings || [];
+  const fatalCount = findings.filter((f) => f.severity === 'fatal').length;
+  heading.textContent = crashReport
+    ? `${t('crashDoctor.title')} (${fatalCount > 0 ? t('crashDoctor.fatalCount', { count: fatalCount }) : findings.length})`
+    : t('crashDoctor.title');
+  section.appendChild(heading);
+
+  if (scanningCrashes) {
+    section.appendChild(healthRow({
+      label: t('crashDoctor.scanning'),
+      detail: t('crashDoctor.scanningDetail'),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  if (!crashReport || !crashReport.hasCrashData) {
+    section.appendChild(healthRow({
+      label: crashReport ? t('crashDoctor.none') : t('crashDoctor.notScanned'),
+      detail: t('crashDoctor.hint'),
+      actionLabel: t('crashDoctor.scan'),
+      onAction: () => runCrashDiagnosis(),
+    }));
+    container.appendChild(section);
+    return;
+  }
+
+  const metaParts = [];
+  if (crashReport.dumpFile) metaParts.push(crashReport.dumpFile);
+  if (crashReport.dumpModifiedMs) {
+    metaParts.push(new Date(crashReport.dumpModifiedMs).toLocaleString());
+  }
+  if (crashReport.exceptionCode) metaParts.push(crashReport.exceptionCode);
+  const crashDismissed = isCrashReportDismissed(crashReport);
+  const crashSig = crashReportSignature(crashReport);
+  if (metaParts.length > 0 || crashReport.ogreException || crashSig) {
+    const metaRow = healthActionRow({
+      label: metaParts.join(' · ') || t('crashDoctor.logSummary'),
+      detail: crashDismissed
+        ? t('crashDoctor.dismissedSummary')
+        : (crashReport.ogreException || ''),
+    });
+    const metaActions = metaRow.querySelector('.health-inline-actions');
+    if (metaActions) {
+      if (crashSig) {
+        const dismissBtn = healthButton(
+          crashDismissed ? t('crashDoctor.restoreHistory') : t('crashDoctor.dismissHistory'),
+          () => toggleDismissCrashReport(),
+        );
+        dismissBtn.dataset.crashDismissBtn = 'true';
+        metaActions.appendChild(dismissBtn);
+      }
+      metaActions.appendChild(healthButton(t('crashDoctor.rescan'), () => runCrashDiagnosis()));
+    }
+    section.appendChild(metaRow);
+  }
+
+  for (const finding of findings) {
+    const sevClass = finding.severity === 'fatal'
+      ? 'fatal'
+      : finding.severity === 'warning'
+        ? 'warning'
+        : 'info';
+    const sevText = finding.severity === 'fatal'
+      ? t('crashDoctor.sevFatal')
+      : finding.severity === 'warning'
+        ? t('crashDoctor.sevWarning')
+        : t('crashDoctor.sevInfo');
+
+    const row = healthActionRow({
+      label: `[${sevText}] ${finding.title}`,
+      detail: '',
+      onLocate: finding.matchedModFilename
+        ? () => locateFromHealth(finding.matchedModFilename)
+        : null,
+    });
+    const labelEl = row.querySelector('.health-row-label');
+    if (labelEl) {
+      labelEl.textContent = '';
+      const pill = document.createElement('span');
+      pill.className = `crash-severity-pill ${sevClass}`;
+      pill.textContent = sevText;
+      labelEl.appendChild(pill);
+      labelEl.appendChild(document.createTextNode(` ${finding.title}`));
+    }
+    const advice = crashDoctorFixAdvice(finding.category);
+    const mainEl = row.querySelector('.health-row-main');
+    if (advice && mainEl) {
+      const adviceEl = document.createElement('div');
+      adviceEl.className = 'crash-fix-advice';
+      adviceEl.textContent = advice;
+      mainEl.appendChild(adviceEl);
+    }
+    if (mainEl && finding.detail) {
+      const tech = document.createElement('details');
+      tech.className = 'hc-tech-details';
+      const detailKey = `crash:${finding.category || ''}:${finding.title || ''}:${finding.sourceLog || ''}`;
+      if (healthExpandedDetails.has(detailKey)) {
+        tech.open = true;
+      }
+      tech.addEventListener('toggle', () => {
+        if (tech.open) healthExpandedDetails.add(detailKey);
+        else healthExpandedDetails.delete(detailKey);
+      });
+      const sum = document.createElement('summary');
+      sum.textContent = t('health.viewTechDetail');
+      const pre = document.createElement('pre');
+      pre.className = 'hc-tech-pre';
+      pre.textContent = `${finding.detail}${finding.sourceLog ? ` (${finding.sourceLog})` : ''}`;
+      tech.append(sum, pre);
+      mainEl.appendChild(tech);
+    }
+
+    const actions = row.querySelector('.health-inline-actions');
+    if (actions) {
+      if (finding.matchedModFilename) {
+        const matchedMod = mods.find(
+          (m) => m.filename.toLowerCase() === finding.matchedModFilename.toLowerCase() && !m.shadowed,
+        );
+        if (matchedMod) {
+          if (matchedMod.active) {
+            const disableBtn = healthButton(t('crashDoctor.disableMod'), async () => {
+              disableBtn.disabled = true;
+              await disableModFromCrashDoctor(matchedMod.filename);
+            });
+            disableBtn.classList.add('btn-primary');
+            actions.appendChild(disableBtn);
+          } else {
+            const doneBtn = healthButton(t('crashDoctor.alreadyDisabled'), () => {});
+            doneBtn.disabled = true;
+            actions.appendChild(doneBtn);
+          }
+        }
+      }
+      if (
+        finding.category === 'ogre_exception'
+        && window.api?.generateAutofixPatch
+        && autofixReport?.totalDanglingRefs > 0
+      ) {
+        const autoFixBtn = healthButton(
+          generatingAutofix ? t('autofix.generatingShort') : t('autofix.generateBtn'),
+          () => runAutofixGenerate(),
+        );
+        autoFixBtn.disabled = generatingAutofix;
+        actions.appendChild(autoFixBtn);
+      }
+    }
+
+    section.appendChild(row);
+  }
+
+  container.appendChild(section);
+}
+
+async function refreshExternalTools() {
+  if (!window.api?.detectExternalTools || !config?.gamePath) return null;
+  try {
+    externalTools = await window.api.detectExternalTools(
+      config.gamePath,
+      config.steamModsPath || null,
+      config.kenshiPatcherPath || null,
+    );
+  } catch {
+    externalTools = null;
+  }
+  if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+    renderExtensionsModal();
+  }
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  return externalTools;
+}
+
+async function placeFixerPatchAtAnchor(fixerFilename) {
+  const lower = fixerFilename.toLowerCase();
+  const fixerMod = mods.find((m) => m.filename.toLowerCase() === lower && !m.shadowed);
+  if (!fixerMod) return;
+  setModActive(fixerMod.filename, true);
+  const sortedCats = [...categories].sort((a, b) => a.order - b.order);
+  const lastCat = sortedCats[sortedCats.length - 1];
+  const hasActiveUncat = mods.some(
+    (m) => isActiveSlot(m) && (!m.category || m.category === UNCATEGORIZED) && m.filename.toLowerCase() !== lower,
+  );
+  const targetCatId = (!hasActiveUncat && lastCat) ? lastCat.id : UNCATEGORIZED;
+  for (const m of mods) {
+    if (m.filename.toLowerCase() === lower) m.category = targetCatId;
+  }
+  if (targetCatId === UNCATEGORIZED) delete modCategories[fixerMod.filename];
+  else modCategories[fixerMod.filename] = targetCatId;
+  for (const key of Object.keys(modOrders)) {
+    modOrders[key] = (modOrders[key] || []).filter((f) => f.toLowerCase() !== lower);
+  }
+  const list = modOrders[targetCatId] || [];
+  const firstUnilangIdx = list.findIndex((f) => /^unilang_[a-z]+_patch\.mod$/i.test(f));
+  if (firstUnilangIdx >= 0) list.splice(firstUnilangIdx, 0, fixerMod.filename);
+  else list.push(fixerMod.filename);
+  modOrders[targetCatId] = list;
+  await persistConfig();
+
+  const ordered = computeLoadOrder().filter((f) => f.toLowerCase() !== lower);
+  const unilangIdx = ordered.findIndex((f) => /^unilang_[a-z]+_patch\.mod$/i.test(f));
+  if (unilangIdx >= 0) ordered.splice(unilangIdx, 0, fixerMod.filename);
+  else ordered.push(fixerMod.filename);
+  await window.api.saveLoadOrder({
+    gamePath: config.gamePath,
+    activeModFilenames: ordered,
+  });
+  await loadMods();
+  renderColumns();
+  updateHealthBadge();
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+  setStatus(t('patcher.healthFixerFixed', { name: fixerMod.filename }), 'success');
+}
+
+async function installDotnet9Runtime() {
+  if (!window.api?.installDotnet9Desktop || installingDotnet9) return;
+  installingDotnet9 = true;
+  dotnetInstallProgress = { elapsedSec: 0, message: '' };
+  const rerender = () => {
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
+    }
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+  };
+  rerender();
+  setStatus(t('patcher.installingDotnet'), 'info');
+  const unlisten = typeof window.api?.onDotnetInstallProgress === 'function'
+    ? window.api.onDotnetInstallProgress((payload) => {
+      if (!payload) return;
+      dotnetInstallProgress = {
+        elapsedSec: payload.elapsedSec ?? dotnetInstallProgress?.elapsedSec ?? 0,
+        message: payload.message || dotnetInstallProgress?.message || '',
+      };
+      rerender();
+    })
+    : () => {};
+  try {
+    const res = await window.api.installDotnet9Desktop();
+    await refreshExternalTools();
+    if (res?.installed || externalTools?.dotnet9DesktopInstalled) {
+      setStatus(t('patcher.dotnetInstalled'), 'success');
+    } else {
+      setStatus(t('patcher.dotnetInstallFailed'), 'error');
+      if (res?.fallbackUrl) {
+        window.api.openExternal(res.fallbackUrl).catch(() => {});
+      }
+    }
+  } catch (err) {
+    setStatus(`${t('patcher.dotnetInstallFailed')}: ${err?.message || err}`, 'error');
+  } finally {
+    unlisten();
+    installingDotnet9 = false;
+    dotnetInstallProgress = null;
+    rerender();
+  }
+}
+
+async function launchKenshiFixerTool() {
+  const exePath = externalTools?.kenshiFixerPath;
+  if (!exePath || !window.api?.launchKenshiFixer) return;
+  try {
+    await window.api.launchKenshiFixer(exePath, config?.gamePath || null, config?.steamModsPath || null);
+    setStatus(t('patcher.fixerLaunched'), 'success');
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (msg.includes('DOTNET9_MISSING')) {
+      setStatus(t('patcher.dotnetMissingDetail'), 'error');
+    } else {
+      setStatus(`${t('patcher.runFailed')}: ${msg}`, 'error');
+    }
+  }
+}
+
+async function invokeKenshiPatcher(action, modFilenames = []) {
+  const exePath = externalTools?.kenshiPatcherPath;
+  if (!exePath || !window.api?.runKenshiPatcher || runningPatcher) return;
+  runningPatcher = true;
+  patcherLastOutput = null;
+  renderExtensionsModal();
+  try {
+    const res = await window.api.runKenshiPatcher(
+      exePath,
+      action,
+      modFilenames,
+      config?.gamePath || null,
+      config?.steamModsPath || null,
+    );
+    const combined = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
+    const isNoPatchMods = /no mod available for patching/i.test(combined);
+    const summary = isNoPatchMods
+      ? t('patcher.noPatchModsResult')
+      : (res.ok ? t('patcher.runSuccess') : `${t('patcher.runFailed')} (Exit ${res.exitCode})`);
+    patcherLastOutput = {
+      ok: Boolean(res.ok),
+      summary,
+      raw: combined,
+    };
+    setStatus(summary, res.ok ? 'success' : 'error');
+    if (res.ok) {
+      await loadMods();
+    }
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (msg.includes('DOTNET9_MISSING')) {
+      patcherLastOutput = { ok: false, summary: t('patcher.dotnetMissingDetail'), raw: msg };
+      setStatus(t('patcher.dotnetMissingDetail'), 'error');
+    } else {
+      patcherLastOutput = { ok: false, summary: t('patcher.runFailed'), raw: msg };
+      setStatus(`${t('patcher.runFailed')}: ${msg}`, 'error');
+    }
+  } finally {
+    runningPatcher = false;
+    updateHealthBadge();
+    if (extensionsModal && !extensionsModal.classList.contains('hidden')) {
+      renderExtensionsModal();
+    }
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+  }
+}
+
+function appendPatcherInteropSection(container) {
+  if (!window.api?.detectExternalTools) return;
+  const section = document.createElement('div');
+  section.className = 'health-section';
+
+  const patchMods = mods.filter((m) => m.hasPatchRule && !m.shadowed);
+  const activePatchMods = patchMods.filter((m) => m.active);
+  const fixerMod = mods.find(
+    (m) => m.filename.toLowerCase() === 'kenshifixer_generated.mod' && !m.shadowed,
+  );
+
+  const heading = document.createElement('div');
+  heading.className = 'health-section-title';
+  heading.textContent = t('patcher.sectionTitle');
+  section.appendChild(heading);
+
+  const makeSubscribeButton = (workshopId, toolKey) => {
+    if (typeof window.api?.subscribeWorkshopItems !== 'function' || !config?.gamePath) {
+      return null;
+    }
+    const subBtn = healthButton(t('collection.subscribeOne'), async () => {
+      subBtn.disabled = true;
+      subBtn.textContent = t('collection.subscribing');
+      try {
+        const res = await window.api.subscribeWorkshopItems(config.gamePath, [String(workshopId)]);
+        if (res && res.ok) {
+          subBtn.textContent = t('patcher.waitingSteamDownload');
+          setStatus(t('collection.subscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), 'success');
+          // Poll every 2s (up to 30s) until Steam finishes downloading the tool .exe.
+          let attempts = 0;
+          const poll = async () => {
+            attempts += 1;
+            const tools = await refreshExternalTools();
+            if (tools?.[toolKey]) {
+              setStatus(`${t('patcher.detected')}: ${tools[toolKey]}`, 'success');
+              return;
+            }
+            if (attempts < 15) {
+              setTimeout(poll, 2000);
+            }
+          };
+          setTimeout(poll, 2000);
+        } else {
+          const err = formatUgcError(res);
+          setStatus(t('collection.ugcFailed', { error: err }), 'error');
+          subBtn.disabled = false;
+          subBtn.textContent = t('collection.subscribeOne');
+        }
+      } catch (err) {
+        setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');
+        subBtn.disabled = false;
+        subBtn.textContent = t('collection.subscribeOne');
+      }
+    });
+    subBtn.classList.add('btn-primary');
+    subBtn.title = t('collection.ugcHint');
+    return subBtn;
+  };
+
+  const patcherPath = externalTools?.kenshiPatcherPath;
+  const fixerPath = externalTools?.kenshiFixerPath;
+  const dotnetReady = externalTools?.dotnet9DesktopInstalled !== false;
+
+  if ((patcherPath || fixerPath) && externalTools && !dotnetReady) {
+    const elapsedSuffix = installingDotnet9 && dotnetInstallProgress
+      ? ` (${dotnetInstallProgress.elapsedSec || 0}s)`
+      : '';
+    const detailText = installingDotnet9 && dotnetInstallProgress?.message
+      ? `${t('patcher.installingDotnet')}${elapsedSuffix} · ${dotnetInstallProgress.message}`
+      : t('patcher.dotnetMissingDetail');
+    const dotnetRow = healthActionRow({
+      label: `.NET 9.0 Desktop Runtime · ${t('patcher.dotnetMissing')}`,
+      detail: detailText,
+    });
+    const dotnetActions = dotnetRow.querySelector('.health-inline-actions');
+    const installBtn = healthButton(
+      installingDotnet9 ? `${t('patcher.installingDotnet')}${elapsedSuffix}` : t('patcher.installDotnet'),
+      () => installDotnet9Runtime(),
+    );
+    installBtn.classList.add('btn-primary');
+    installBtn.disabled = installingDotnet9;
+    dotnetActions.appendChild(installBtn);
+    section.appendChild(dotnetRow);
+  }
+
+  const patcherRow = healthActionRow({
+    label: patcherPath
+      ? `KenshiPatcher · ${t('patcher.detected')}`
+      : `KenshiPatcher · ${t('patcher.notDetected')}`,
+    detail: patcherPath
+      ? (patchMods.length === 0
+        ? t('patcher.noPatchModsHint')
+        : t('patcher.summary', { active: activePatchMods.length, total: patchMods.length, path: patcherPath }))
+      : t('patcher.installHint'),
+  });
+  const patcherActions = patcherRow.querySelector('.health-inline-actions');
+  if (patcherPath) {
+    const runBtn = healthButton(
+      runningPatcher ? t('patcher.running') : t('patcher.updateAll'),
+      () => invokeKenshiPatcher('updateall', []),
+    );
+    if (patchMods.length > 0) runBtn.classList.add('btn-primary');
+    runBtn.disabled = runningPatcher || !dotnetReady || patchMods.length === 0;
+    if (patchMods.length === 0) runBtn.title = t('patcher.noPatchModsHint');
+    patcherActions.appendChild(runBtn);
+  } else {
+    const subBtn = makeSubscribeButton('3585091348', 'kenshiPatcherPath');
+    if (subBtn) patcherActions.appendChild(subBtn);
+    patcherActions.appendChild(healthButton(
+      t('patcher.openWorkshop'),
+      () => window.api.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=3585091348').catch(() => {}),
+    ));
+  }
+  section.appendChild(patcherRow);
+
+  if (runningPatcher) {
+    const barWrap = document.createElement('div');
+    barWrap.className = 'patcher-progress-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'patcher-progress-bar';
+    barWrap.appendChild(bar);
+    section.appendChild(barWrap);
+  } else if (patcherLastOutput) {
+    const statusCard = document.createElement('div');
+    statusCard.className = `patcher-result-card${patcherLastOutput.ok ? '' : ' is-error'}`;
+    const summaryEl = document.createElement('div');
+    summaryEl.className = 'patcher-result-summary';
+    summaryEl.textContent = patcherLastOutput.summary || '';
+    statusCard.appendChild(summaryEl);
+    if (patcherLastOutput.raw) {
+      const details = document.createElement('details');
+      details.className = 'patcher-log-details';
+      const sum = document.createElement('summary');
+      sum.textContent = t('patcher.viewRawLog');
+      const pre = document.createElement('pre');
+      pre.className = `patcher-log-output${patcherLastOutput.ok ? '' : ' is-error'}`;
+      pre.textContent = patcherLastOutput.raw.slice(0, 2000);
+      details.append(sum, pre);
+      statusCard.appendChild(details);
+    }
+    section.appendChild(statusCard);
+  }
+
+  const fixerRow = healthActionRow({
+    label: fixerPath
+      ? `KenshiFixer · ${t('patcher.detected')}`
+      : fixerMod
+        ? `KenshiFixer · ${t('patcher.fixerModFound')}`
+        : `KenshiFixer · ${t('patcher.notDetected')}`,
+    detail: fixerMod
+      ? t('patcher.fixerAnchorHint', { name: fixerMod.filename })
+      : t('patcher.fixerOptionalHint'),
+  });
+  const fixerActions = fixerRow.querySelector('.health-inline-actions');
+  if (fixerPath) {
+    const launchBtn = healthButton(t('patcher.launchFixer'), () => launchKenshiFixerTool());
+    launchBtn.disabled = !dotnetReady;
+    launchBtn.title = fixerPath;
+    fixerActions.appendChild(launchBtn);
+  }
+  if (fixerMod) {
+    fixerActions.appendChild(healthButton(t('deps.locate'), () => {
+      closeExtensionsModal();
+      locateFromHealth(fixerMod.filename);
+    }));
+  }
+  if (!fixerPath) {
+    const subFixerBtn = makeSubscribeButton('3618459884', 'kenshiFixerPath');
+    if (subFixerBtn) {
+      subFixerBtn.classList.remove('btn-primary');
+      fixerActions.appendChild(subFixerBtn);
+    }
+    fixerActions.appendChild(healthButton(
+      t('patcher.openWorkshop'),
+      () => window.api.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=3618459884').catch(() => {}),
+    ));
+  }
+  section.appendChild(fixerRow);
+
+  container.appendChild(section);
+}
+
 function renderExtensionsModal() {
   if (!extensionsBody) return;
   extensionsBody.innerHTML = '';
   appendTranslateSection(extensionsBody);
+  appendPatcherInteropSection(extensionsBody);
 }
 
 function openExtensionsModal() {
   renderExtensionsModal();
   refreshTranslateProviders();
+  refreshExternalTools();
   extensionsModal?.classList.remove('hidden');
   document.getElementById('extensions-close-btn')?.focus();
 }
@@ -5907,7 +6852,8 @@ function closeExtensionsModal() {
   extensionsModal?.classList.add('hidden');
 }
 
-function appendUpdateSection(health) {
+function appendUpdateSection(health, container = healthBody) {
+  if (!container) return;
   const updates = health.updates || [];
   const section = document.createElement('div');
   section.className = 'health-section';
@@ -5933,7 +6879,7 @@ function appendUpdateSection(health) {
     button.disabled = checkingWorkshopUpdates;
     row.appendChild(button);
     section.appendChild(row);
-    healthBody.appendChild(section);
+    container.appendChild(section);
     return;
   }
 
@@ -5952,7 +6898,7 @@ function appendUpdateSection(health) {
     acknowledgeWorkshopUpdates(updates.map((update) => update.id));
   }));
   section.appendChild(actions);
-  healthBody.appendChild(section);
+  container.appendChild(section);
 }
 
 function healthActionRow({ label, detail, onLocate }) {
@@ -5982,31 +6928,207 @@ function autoFixHealth() {
   }
 }
 
-function renderHealthModal() {
-  if (!healthBody) return;
-  healthBody.innerHTML = '';
-  const health = computeHealth();
-  const pendingDuplicates = health.duplicates.filter((group) => !group.acknowledged);
-  const duplicateCopies = pendingDuplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
-  const dependencyIssues = health.dependency.missing.length
-    + health.dependency.inactive.length
-    + health.dependency.orderIssues.length;
-  const autoCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
-  const count = duplicateCopies + dependencyIssues
-    + (health.reKenshiJunctions.length > 0 ? 1 : 0)
-    + (health.updates.length > 0 ? 1 : 0)
-    + health.parseErrors.length;
+let healthActiveTab = 'overview';
+let healthParallelTasks = [];
+let healthFixAllRunning = false;
+let healthIncludeTranslate = true;
 
-  const title = document.createElement('div');
-  title.className = 'health-summary-title';
-  if (count > 0) title.textContent = t('health.needsAttention', { count });
-  else if (autoCount > 0) title.textContent = t('health.autoOnly');
-  else title.textContent = t('health.allGoodShort');
-  healthBody.appendChild(title);
+function updateParallelTask(id, patch) {
+  const idx = healthParallelTasks.findIndex((item) => item.id === id);
+  if (idx === -1) return;
+  healthParallelTasks[idx] = { ...healthParallelTasks[idx], ...patch };
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
+}
+
+function syncTranslateTaskFromJob() {
+  const idx = healthParallelTasks.findIndex((item) => item.id === 'translate');
+  if (idx === -1 || !translateJob) return;
+  const pct = translateJob.total > 0
+    ? Math.min(100, Math.round((translateJob.done / translateJob.total) * 100))
+    : null;
+  if (translateJob.state === 'succeeded') {
+    healthParallelTasks[idx] = {
+      ...healthParallelTasks[idx],
+      status: 'done',
+      pct: 100,
+      detail: translateJob.message || t('health.translateDone'),
+    };
+  } else if (translateJob.state === 'failed') {
+    healthParallelTasks[idx] = {
+      ...healthParallelTasks[idx],
+      status: 'error',
+      pct: 100,
+      detail: translateJob.error || translateJob.message || t('health.translateFailed'),
+    };
+  } else if (translateJob.state === 'cancelled') {
+    healthParallelTasks[idx] = {
+      ...healthParallelTasks[idx],
+      status: 'done',
+      pct: 100,
+      detail: translateJob.message || t('health.translateCancelled'),
+    };
+  } else {
+    healthParallelTasks[idx] = {
+      ...healthParallelTasks[idx],
+      status: 'running',
+      pct,
+      detail: pct != null
+        ? `${pct}% (${translateJob.done}/${translateJob.total})`
+        : (translateJob.message || t('health.translateStarting')),
+    };
+  }
+}
+
+async function runHealthFixAllParallel() {
+  if (healthFixAllRunning) return;
+  const health = computeHealth();
+  const autoDepsCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
+  const hasJunctions = health.reKenshiJunctions.length > 0;
+  const hasDangling = Boolean(autofixReport?.totalDanglingRefs > 0 && window.api?.generateAutofixPatch);
+  const hasFixerOrder = Boolean(health.patcher?.fixerNeedsFix && health.patcher?.fixerMod);
+  const needPatchSet = new Map();
+  if (health.patcher) {
+    for (const m of [...(health.patcher.unpatchedMods || []), ...(health.patcher.updatedPatchMods || [])]) {
+      needPatchSet.set(m.filename, m);
+    }
+  }
+  const canRunPatcher = needPatchSet.size > 0
+    && Boolean(externalTools?.kenshiPatcherPath)
+    && externalTools?.dotnet9DesktopInstalled !== false;
+  const provider = translateProviders[0];
+  const canTranslate = Boolean(
+    healthIncludeTranslate
+    && provider
+    && !translateBusy
+    && !(translatePreview && translatePreview.runningGame),
+  );
+
+  const tasks = [];
+  const runners = [];
+
+  if (hasDangling || hasFixerOrder) {
+    tasks.push({
+      id: 'autofix',
+      label: t('health.taskAutofix'),
+      status: 'running',
+      pct: null,
+      detail: t('health.taskRunning'),
+    });
+    runners.push(async () => {
+      try {
+        if (hasDangling) {
+          await runAutofixGenerate();
+        } else if (hasFixerOrder) {
+          await placeFixerPatchAtAnchor(health.patcher.fixerMod.filename);
+        }
+        updateParallelTask('autofix', { status: 'done', pct: 100, detail: t('health.taskDone') });
+      } catch (err) {
+        updateParallelTask('autofix', {
+          status: 'error',
+          pct: 100,
+          detail: err?.message || String(err),
+        });
+      }
+    });
+  }
+
+  if (autoDepsCount > 0 || hasJunctions) {
+    tasks.push({
+      id: 'deps',
+      label: t('health.taskDeps'),
+      status: 'running',
+      pct: null,
+      detail: t('health.taskRunning'),
+    });
+    runners.push(async () => {
+      try {
+        if (hasJunctions) {
+          await removeConflictingReKenshiJunctions(health.reKenshiJunctions);
+        }
+        if (autoDepsCount > 0) {
+          autoFixHealth();
+        }
+        updateParallelTask('deps', { status: 'done', pct: 100, detail: t('health.taskDone') });
+      } catch (err) {
+        updateParallelTask('deps', {
+          status: 'error',
+          pct: 100,
+          detail: err?.message || String(err),
+        });
+      }
+    });
+  }
+
+  if (canRunPatcher) {
+    tasks.push({
+      id: 'patcher',
+      label: t('health.taskPatcher'),
+      status: 'running',
+      pct: null,
+      detail: t('health.taskRunning'),
+    });
+    runners.push(async () => {
+      try {
+        await invokeKenshiPatcher('updateall', []);
+        updateParallelTask('patcher', { status: 'done', pct: 100, detail: t('health.taskDone') });
+      } catch (err) {
+        updateParallelTask('patcher', {
+          status: 'error',
+          pct: 100,
+          detail: err?.message || String(err),
+        });
+      }
+    });
+  }
+
+  if (canTranslate) {
+    const langCode = currentTranslateTargetLang();
+    tasks.push({
+      id: 'translate',
+      label: `${t('health.taskTranslate')} (${langCode})`,
+      status: 'running',
+      pct: null,
+      detail: t('health.translateStarting'),
+    });
+    runners.push(async () => {
+      try {
+        await runTranslateSync(provider);
+      } catch (err) {
+        updateParallelTask('translate', {
+          status: 'error',
+          pct: 100,
+          detail: err?.message || String(err),
+        });
+      }
+    });
+  }
+
+  if (tasks.length === 0) return;
+
+  healthFixAllRunning = true;
+  healthParallelTasks = tasks;
+  renderHealthModal();
+
+  try {
+    await Promise.allSettled(runners.map((run) => run()));
+  } finally {
+    healthFixAllRunning = false;
+    updateHealthBadge();
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
+  }
+}
+
+function renderHealthDepsContent(container, health) {
+  const pendingDuplicates = health.duplicates.filter((group) => !group.acknowledged);
+  const autoCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
 
   const summary = document.createElement('div');
   summary.className = 'health-summary';
-  healthBody.appendChild(summary);
+  container.appendChild(summary);
 
   if (health.reKenshiJunctions.length > 0) {
     const row = healthActionRow({
@@ -6120,24 +7242,118 @@ function renderHealthModal() {
       }),
       detail: t('health.autoFixDetail'),
     });
-    row.querySelector('.health-inline-actions').appendChild(healthButton(
-      t('health.autoFix'),
-      () => autoFixHealth(),
-    ));
+    const btn = healthButton(t('health.autoFix'), () => autoFixHealth());
+    btn.classList.add('btn-primary');
+    row.querySelector('.health-inline-actions').appendChild(btn);
     summary.appendChild(row);
   }
 
-  // Keep Health Check focused on diagnostics, with a compact jump to Extensions.
-  appendTranslateHealthShortcut();
+  const patcherHealth = health.patcher;
+  if (patcherHealth) {
+    const needPatchSet = new Map();
+    for (const m of [...patcherHealth.unpatchedMods, ...patcherHealth.updatedPatchMods]) {
+      needPatchSet.set(m.filename, m);
+    }
+    const needPatchList = [...needPatchSet.values()];
+    if (needPatchList.length > 0) {
+      const preview = needPatchList.slice(0, 3).map((m) => m.displayName || m.filename).join(', ');
+      const suffix = needPatchList.length > 3 ? ` +${needPatchList.length - 3}` : '';
+      const row = healthActionRow({
+        label: t('patcher.healthUnpatched', { count: needPatchList.length }),
+        detail: t('patcher.healthUnpatchedDetail', { mods: `${preview}${suffix}` }),
+      });
+      const actions = row.querySelector('.health-inline-actions');
+      const patcherPath = externalTools?.kenshiPatcherPath;
+      const dotnetReady = externalTools?.dotnet9DesktopInstalled !== false;
+      if (!patcherPath) {
+        if (typeof window.api?.subscribeWorkshopItems === 'function' && config?.gamePath) {
+          const subBtn = healthButton(t('collection.subscribeOne'), async () => {
+            subBtn.disabled = true;
+            subBtn.textContent = t('collection.subscribing');
+            try {
+              const res = await window.api.subscribeWorkshopItems(config.gamePath, ['3585091348']);
+              if (res && res.ok) {
+                subBtn.textContent = t('patcher.waitingSteamDownload');
+                setStatus(t('collection.subscribeSuccess', { count: 1, ms: res.elapsedMs ?? 0 }), 'success');
+                let attempts = 0;
+                const poll = async () => {
+                  attempts += 1;
+                  const tools = await refreshExternalTools();
+                  if (tools?.kenshiPatcherPath || attempts >= 15) return;
+                  setTimeout(poll, 2000);
+                };
+                setTimeout(poll, 2000);
+              } else {
+                setStatus(t('collection.ugcFailed', { error: formatUgcError(res) }), 'error');
+                subBtn.disabled = false;
+                subBtn.textContent = t('collection.subscribeOne');
+              }
+            } catch (err) {
+              setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');
+              subBtn.disabled = false;
+              subBtn.textContent = t('collection.subscribeOne');
+            }
+          });
+          subBtn.classList.add('btn-primary');
+          actions.appendChild(subBtn);
+        } else {
+          actions.appendChild(healthButton(t('patcher.openWorkshop'), () => {
+            window.api.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=3585091348').catch(() => {});
+          }));
+        }
+      } else if (!dotnetReady) {
+        const dnBtn = healthButton(
+          installingDotnet9 ? t('patcher.installingDotnet') : t('patcher.installDotnet'),
+          () => installDotnet9Runtime(),
+        );
+        dnBtn.classList.add('btn-primary');
+        dnBtn.disabled = installingDotnet9;
+        actions.appendChild(dnBtn);
+      } else {
+        const runBtn = healthButton(
+          runningPatcher ? t('patcher.running') : t('patcher.updateAll'),
+          () => invokeKenshiPatcher('updateall', []),
+        );
+        runBtn.classList.add('btn-primary');
+        runBtn.disabled = runningPatcher;
+        actions.appendChild(runBtn);
+      }
+      summary.appendChild(row);
+    }
+
+    if (patcherHealth.fixerNeedsFix && patcherHealth.fixerMod) {
+      const fixerMod = patcherHealth.fixerMod;
+      const row = healthActionRow({
+        label: t('patcher.healthFixerOrder', { name: fixerMod.filename }),
+        detail: t('patcher.healthFixerOrderDetail'),
+        onLocate: () => locateFromHealth(fixerMod.filename),
+      });
+      const actions = row.querySelector('.health-inline-actions');
+      const fixBtn = healthButton(t('patcher.healthFixerFixBtn'), async () => {
+        fixBtn.disabled = true;
+        await placeFixerPatchAtAnchor(fixerMod.filename);
+      });
+      fixBtn.classList.add('btn-primary');
+      actions.appendChild(fixBtn);
+      summary.appendChild(row);
+    }
+  }
+
+  if (summary.childElementCount === 0) {
+    summary.appendChild(healthRow({
+      label: t('health.allGoodShort'),
+      detail: t('health.depsCleanDetail'),
+    }));
+  }
 
   const toggle = document.createElement('button');
   toggle.className = 'btn btn-small health-more-toggle';
   toggle.textContent = t('health.moreInfo');
-  healthBody.appendChild(toggle);
+  container.appendChild(toggle);
 
   const details = document.createElement('div');
   details.className = 'health-details hidden';
-  healthBody.appendChild(details);
+  container.appendChild(details);
 
   const shadowedCopies = [];
   for (const group of health.duplicates) {
@@ -6174,89 +7390,62 @@ function renderHealthModal() {
     });
     row.appendChild(button);
     return row;
-  });
+  }, undefined, details);
 
-  appendDependencySection(health);
-  appendUpdateSection(health);
+  appendDependencySection(health, details);
+  appendUpdateSection(health, details);
 
   healthSection(t('health.reKenshiJunctions'), health.reKenshiJunctions, (mod) => healthRow({
     label: mod.displayName,
     detail: mod.filePath,
     onLocate: () => locateFromHealth(mod.filename),
-  }));
+  }), undefined, details);
 
-  // Only relevant when the user actually uses the link workflow.
   if (linkedMods.size > 0) {
-  const unlinkedShown = health.unlinked.slice(0, 20);
-  healthSection(t('health.unlinked'), unlinkedShown, (mod) => healthRow({
-    label: mod.displayName,
-    detail: mod.filePath,
-    onLocate: () => locateFromHealth(mod.filename),
-  }), health.unlinked.length);
-  if (health.unlinked.length > 0) {
-    const lastSection = healthBody.lastElementChild;
-    if (lastSection) {
-      const hint = document.createElement('div');
-      hint.className = 'health-row health-row-more';
-      hint.textContent = t('health.unlinkedHint');
-      lastSection.insertBefore(hint, lastSection.children[1] || null);
+    const unlinkedShown = health.unlinked.slice(0, 20);
+    healthSection(t('health.unlinked'), unlinkedShown, (mod) => healthRow({
+      label: mod.displayName,
+      detail: mod.filePath,
+      onLocate: () => locateFromHealth(mod.filename),
+    }), health.unlinked.length, details);
+    if (health.unlinked.length > 0) {
+      const lastSection = details.lastElementChild;
+      if (lastSection) {
+        const hint = document.createElement('div');
+        hint.className = 'health-row health-row-more';
+        hint.textContent = t('health.unlinkedHint');
+        lastSection.insertBefore(hint, lastSection.children[1] || null);
+      }
+      if (health.unlinked.length > unlinkedShown.length && lastSection) {
+        const more = document.createElement('div');
+        more.className = 'health-row health-row-more';
+        more.textContent = t('health.more', { count: health.unlinked.length - unlinkedShown.length });
+        lastSection.appendChild(more);
+      }
+      const row = document.createElement('div');
+      row.className = 'health-row';
+      const button = document.createElement('button');
+      button.className = 'btn btn-small health-action';
+      button.textContent = t('health.linkAll');
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        await linkAllSteamMods();
+        updateHealthBadge();
+        renderHealthModal();
+      });
+      row.appendChild(button);
+      if (lastSection && lastSection.classList.contains('health-section')) {
+        lastSection.appendChild(row);
+      }
     }
-    if (health.unlinked.length > unlinkedShown.length && lastSection) {
-      const more = document.createElement('div');
-      more.className = 'health-row health-row-more';
-      more.textContent = t('health.more', { count: health.unlinked.length - unlinkedShown.length });
-      lastSection.appendChild(more);
-    }
-    const row = document.createElement('div');
-    row.className = 'health-row';
-    const button = document.createElement('button');
-    button.className = 'btn btn-small health-action';
-    button.textContent = t('health.linkAll');
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      await linkAllSteamMods();
-      updateHealthBadge();
-      renderHealthModal();
-    });
-    row.appendChild(button);
-    if (lastSection && lastSection.classList.contains('health-section')) {
-      lastSection.appendChild(row);
-    }
-  }
   }
 
   healthSection(t('health.parseErrors'), health.parseErrors, (mod) => healthRow({
     label: mod.filename,
     detail: mod.filePath,
     onLocate: () => locateFromHealth(mod.filename),
-  }));
+  }), undefined, details);
 
-  const conflictSection = document.createElement('div');
-  conflictSection.className = 'health-section';
-  const conflictTitle = document.createElement('div');
-  conflictTitle.className = 'health-section-title';
-  conflictTitle.textContent = t('health.conflicts');
-  conflictSection.appendChild(conflictTitle);
-  conflictSection.appendChild(healthRow({
-    label: health.conflicts
-      ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
-      : t('health.notScanned'),
-    actionLabel: health.conflicts ? t('health.viewConflicts') : t('health.scanConflicts'),
-    onAction: health.conflicts
-      ? () => {
-        closeHealthModal();
-        switchTab(tabConflicts);
-        renderConflictsTab();
-      }
-      : () => {
-        closeHealthModal();
-        runConflictCheck();
-      },
-  }));
-  healthBody.appendChild(conflictSection);
-
-  // Everything rendered after the toggle belongs to the collapsible details.
-  while (details.nextElementSibling) details.appendChild(details.nextElementSibling);
   toggle.addEventListener('click', () => {
     details.classList.toggle('hidden');
     toggle.textContent = details.classList.contains('hidden')
@@ -6266,6 +7455,508 @@ function renderHealthModal() {
   if (details.childElementCount === 0) {
     toggle.remove();
     details.remove();
+  }
+}
+
+function renderHealthModal() {
+  if (!healthBody) return;
+  const prevScrollTop = healthBody.querySelector('.hc-content')?.scrollTop || 0;
+  syncTranslateTaskFromJob();
+  healthBody.innerHTML = '';
+
+  const health = computeHealth();
+  const pendingDuplicates = health.duplicates.filter((group) => !group.acknowledged);
+  const duplicateCopies = pendingDuplicates.reduce((sum, group) => sum + group.shadowed.length, 0);
+  const dependencyIssues = health.dependency.missing.length
+    + health.dependency.inactive.length
+    + health.dependency.orderIssues.length;
+  const autoDepsCount = health.dependency.inactive.length + health.dependency.orderIssues.length;
+  const depsTotalCount = duplicateCopies + dependencyIssues
+    + (health.reKenshiJunctions.length > 0 ? 1 : 0)
+    + (health.updates.length > 0 ? 1 : 0)
+    + health.parseErrors.length
+    + (health.patcher?.issueCount || 0);
+
+  const danglingCount = autofixReport?.totalDanglingRefs || 0;
+  const activeCrashFindings = getActiveCrashFindings(crashReport);
+  const crashCount = activeCrashFindings.length;
+  const crashDismissed = isCrashReportDismissed(crashReport);
+  const totalIssues = depsTotalCount + (danglingCount > 0 ? 1 : 0) + crashCount;
+
+  const autoFixableItems = (danglingCount > 0 || (health.patcher?.fixerNeedsFix && health.patcher?.fixerMod) ? 1 : 0)
+    + (autoDepsCount > 0 || health.reKenshiJunctions.length > 0 ? 1 : 0)
+    + (health.patcher && ((health.patcher.unpatchedMods?.length || 0) + (health.patcher.updatedPatchMods?.length || 0) > 0) && externalTools?.kenshiPatcherPath && externalTools?.dotnet9DesktopInstalled !== false ? 1 : 0);
+
+  const provider = translateProviders[0];
+  const targetLang = currentTranslateTargetLang();
+  const translateRunning = Boolean(translateJob && ['queued', 'running', 'cancelling'].includes(translateJob.state));
+  const translatePct = translateRunning && translateJob.total > 0
+    ? Math.min(100, Math.round((translateJob.done / translateJob.total) * 100))
+    : null;
+
+  const shell = document.createElement('div');
+  shell.className = 'hc-shell';
+
+  // Left sidebar
+  const sidebar = document.createElement('div');
+  sidebar.className = 'hc-sidebar';
+
+  const navItems = [
+    {
+      id: 'overview',
+      label: t('health.tabOverview'),
+      badge: totalIssues > 0 ? String(totalIssues) : 'OK',
+      tone: crashCount > 0 ? 'danger' : totalIssues > 0 ? 'warning' : 'success',
+    },
+    {
+      id: 'autofix',
+      label: t('health.tabIntegrity'),
+      badge: scanningAutofix ? '…' : danglingCount > 0 ? String(danglingCount) : '0',
+      tone: danglingCount > 0 ? 'warning' : 'success',
+    },
+    {
+      id: 'crashes',
+      label: t('health.tabCrashes'),
+      badge: scanningCrashes ? '…' : String(crashCount),
+      tone: crashCount > 0 ? 'danger' : 'success',
+    },
+    {
+      id: 'deps',
+      label: t('health.tabDeps'),
+      badge: String(depsTotalCount),
+      tone: depsTotalCount > 0 ? 'warning' : 'success',
+    },
+    {
+      id: 'translate',
+      label: t('health.tabTranslate'),
+      badge: translateRunning
+        ? (translatePct != null ? `${translatePct}%` : '…')
+        : targetLang.toUpperCase(),
+      tone: translateRunning ? 'warning' : provider ? 'neutral' : 'neutral',
+    },
+    {
+      id: 'conflicts',
+      label: t('health.tabConflicts'),
+      badge: scanInProgress ? '…' : health.conflicts ? String(health.conflicts.total) : t('health.unscannedShort'),
+      tone: scanInProgress ? 'neutral' : health.conflicts ? (health.conflicts.total > 0 ? 'warning' : 'success') : 'neutral',
+    },
+  ];
+
+  for (const item of navItems) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `hc-nav-item${healthActiveTab === item.id ? ' active' : ''}`;
+    btn.dataset.tab = item.id;
+    const lbl = document.createElement('span');
+    lbl.className = 'hc-nav-label';
+    lbl.textContent = item.label;
+    const pill = document.createElement('span');
+    pill.className = `hc-pill ${item.tone}`;
+    pill.textContent = item.badge;
+    btn.append(lbl, pill);
+    btn.addEventListener('click', () => {
+      healthActiveTab = item.id;
+      renderHealthModal();
+    });
+    sidebar.appendChild(btn);
+  }
+
+  const divider = document.createElement('div');
+  divider.className = 'hc-sidebar-divider';
+  sidebar.appendChild(divider);
+
+  const activeCount = mods.filter((m) => m.active && !m.shadowed).length;
+  const autofixPatchMod = mods.find((m) => m.filename.toLowerCase() === 'beep_autofix_patch.mod' && !m.shadowed);
+  const stats = document.createElement('div');
+  stats.className = 'hc-sidebar-stats';
+  const statLines = [
+    `${t('health.statActiveMods')}: ${activeCount}`,
+    `${t('health.statAutofix')}: ${autofixPatchMod?.active ? t('health.statusEnabled') : t('health.statusNotCreated')}`,
+    `${t('health.statTranslateLang')}: ${targetLang}`,
+  ];
+  for (const line of statLines) {
+    const div = document.createElement('div');
+    div.textContent = line;
+    stats.appendChild(div);
+  }
+  sidebar.appendChild(stats);
+  shell.appendChild(sidebar);
+
+  // Right content pane
+  const content = document.createElement('div');
+  content.className = 'hc-content';
+
+  if (healthActiveTab === 'overview') {
+    // 1. Hero card + One-Click Fix All
+    const hero = document.createElement('div');
+    hero.className = `hc-overview-hero${totalIssues === 0 ? ' is-clean' : ''}`;
+
+    const heroLeft = document.createElement('div');
+    heroLeft.className = 'hc-hero-left';
+    const score = document.createElement('div');
+    score.className = `hc-hero-score ${crashCount > 0 ? 'danger' : totalIssues > 0 ? 'warning' : 'success'}`;
+    score.textContent = totalIssues > 0 ? String(totalIssues) : '✓';
+    const heroText = document.createElement('div');
+    const heroTitle = document.createElement('div');
+    heroTitle.className = 'hc-hero-title';
+    heroTitle.textContent = totalIssues > 0
+      ? t('health.needsAttention', { count: totalIssues })
+      : t('health.allGoodShort');
+    const heroDesc = document.createElement('div');
+    heroDesc.className = 'hc-hero-desc';
+    const descParts = [];
+    if (autoFixableItems > 0) descParts.push(t('health.overviewAutoHint', { count: autoFixableItems }));
+    if (crashCount > 0) descParts.push(t('health.overviewManualHint', { count: crashCount }));
+    if (descParts.length === 0) descParts.push(t('health.overviewCleanHint'));
+    heroDesc.textContent = descParts.join(' · ');
+    heroText.append(heroTitle, heroDesc);
+    heroLeft.append(score, heroText);
+
+    const heroCta = document.createElement('div');
+    heroCta.className = 'hc-hero-cta';
+    const canFixAnything = autoFixableItems > 0 || (healthIncludeTranslate && Boolean(provider) && !translateRunning);
+    const fixAllBtn = healthButton(
+      (healthFixAllRunning || translateRunning) ? t('health.fixingAll') : t('health.fixAllBtn'),
+      () => runHealthFixAllParallel(),
+    );
+    fixAllBtn.classList.add('btn-primary');
+    fixAllBtn.disabled = healthFixAllRunning || translateRunning || !canFixAnything;
+    heroCta.appendChild(fixAllBtn);
+
+    if (provider) {
+      const optLabel = document.createElement('label');
+      optLabel.className = 'hc-hero-opt';
+      const optCheck = document.createElement('input');
+      optCheck.type = 'checkbox';
+      optCheck.checked = healthIncludeTranslate;
+      optCheck.disabled = healthFixAllRunning || translateRunning;
+      optCheck.addEventListener('change', () => {
+        healthIncludeTranslate = optCheck.checked;
+        renderHealthModal();
+      });
+      const optText = document.createElement('span');
+      optText.textContent = t('health.includeTranslateOpt', { lang: targetLang });
+      optLabel.append(optCheck, optText);
+      heroCta.appendChild(optLabel);
+    }
+
+    hero.append(heroLeft, heroCta);
+    content.appendChild(hero);
+
+    // 2. Parallel Live Task Panel (shown when Fix All ran or translation is running)
+    const displayTasks = [...healthParallelTasks];
+    if (translateRunning && !displayTasks.some((item) => item.id === 'translate')) {
+      displayTasks.push({
+        id: 'translate',
+        label: `${t('health.taskTranslate')} (${targetLang})`,
+        status: 'running',
+        pct: translatePct,
+        detail: translatePct != null
+          ? `${translatePct}% (${translateJob.done}/${translateJob.total})`
+          : (translateJob.message || t('health.translateStarting')),
+      });
+    }
+    if (displayTasks.length > 0) {
+      const panel = document.createElement('div');
+      panel.className = 'hc-parallel-panel';
+      const anyRunning = displayTasks.some((item) => item.status === 'running');
+      const pHead = document.createElement('div');
+      pHead.className = 'hc-parallel-head';
+      const pTitle = document.createElement('span');
+      pTitle.textContent = anyRunning ? t('health.parallelRunningTitle') : t('health.parallelDoneTitle');
+      const pCount = document.createElement('span');
+      const doneCount = displayTasks.filter((item) => item.status === 'done').length;
+      pCount.textContent = `${doneCount}/${displayTasks.length}`;
+      pHead.append(pTitle, pCount);
+      panel.appendChild(pHead);
+
+      for (const task of displayTasks) {
+        const item = document.createElement('div');
+        item.className = 'hc-parallel-task';
+        const row = document.createElement('div');
+        row.className = `hc-parallel-row${task.status === 'done' ? ' done' : task.status === 'error' ? ' error' : ''}`;
+        const nameEl = document.createElement('span');
+        nameEl.textContent = task.label;
+        const detEl = document.createElement('span');
+        detEl.textContent = task.detail || '';
+        row.append(nameEl, detEl);
+
+        const track = document.createElement('div');
+        track.className = 'hc-parallel-bar-track';
+        const fill = document.createElement('div');
+        fill.className = `hc-parallel-bar-fill${
+          task.status === 'done'
+            ? ' done'
+            : task.status === 'error'
+              ? ' error'
+              : task.pct == null
+                ? ' indeterminate'
+                : ''
+        }`;
+        if (task.pct != null) fill.style.width = `${task.pct}%`;
+        track.appendChild(fill);
+
+        item.append(row, track);
+        panel.appendChild(item);
+      }
+      content.appendChild(panel);
+    }
+
+    // 3. Compact 5-row Summary List (click to drill into detail tab)
+    const list = document.createElement('div');
+    list.className = 'hc-summary-list';
+
+    const summaryRows = [
+      {
+        tab: 'autofix',
+        dot: danglingCount > 0 ? 'warn' : 'ok',
+        icon: danglingCount > 0 ? '!' : '✓',
+        name: t('health.tabIntegrity'),
+        sub: scanningAutofix
+          ? t('autofix.scanning')
+          : danglingCount > 0
+            ? t('autofix.foundSummary', { refs: danglingCount, mods: (autofixReport?.affectedMods || []).length, records: autofixReport?.affectedRecords || 0 })
+            : t('autofix.cleanNoIssues'),
+        badge: danglingCount > 0 ? t('health.badgeAutoFixable') : 'OK',
+        badgeTone: danglingCount > 0 ? 'warning' : 'success',
+      },
+      {
+        tab: 'crashes',
+        dot: crashCount > 0 ? 'err' : 'ok',
+        icon: crashCount > 0 ? '✕' : '✓',
+        name: t('health.tabCrashes'),
+        sub: scanningCrashes
+          ? t('crashDoctor.scanning')
+          : crashCount > 0
+            ? activeCrashFindings.map((f) => f.title).slice(0, 2).join(' · ')
+            : crashDismissed
+              ? t('crashDoctor.dismissedSummary')
+              : t('crashDoctor.none'),
+        badge: crashCount > 0 ? String(crashCount) : 'OK',
+        badgeTone: crashCount > 0 ? 'danger' : 'success',
+      },
+      {
+        tab: 'deps',
+        dot: depsTotalCount > 0 ? 'warn' : 'ok',
+        icon: depsTotalCount > 0 ? '!' : '✓',
+        name: t('health.tabDeps'),
+        sub: depsTotalCount > 0
+          ? t('health.needsAttention', { count: depsTotalCount })
+          : t('health.depsCleanDetail'),
+        badge: depsTotalCount > 0 ? String(depsTotalCount) : 'OK',
+        badgeTone: depsTotalCount > 0 ? 'warning' : 'success',
+      },
+      {
+        tab: 'translate',
+        dot: translateRunning ? 'warn' : provider ? 'ok' : 'idle',
+        icon: translateRunning ? '…' : provider ? '译' : '—',
+        name: t('health.tabTranslate'),
+        sub: provider
+          ? (translateRunning
+            ? (translateJob?.message || t('health.translateStarting'))
+            : t('health.translateOverviewSub', { provider: provider.name, lang: targetLang }))
+          : t('health.translateNotInstalledSub'),
+        badge: translateRunning
+          ? (translatePct != null ? `${translatePct}%` : '…')
+          : targetLang.toUpperCase(),
+        badgeTone: translateRunning ? 'warning' : 'neutral',
+      },
+      {
+        tab: 'conflicts',
+        dot: scanInProgress ? 'idle' : health.conflicts ? (health.conflicts.total > 0 ? 'warn' : 'ok') : 'idle',
+        icon: scanInProgress ? '…' : health.conflicts ? (health.conflicts.total > 0 ? '!' : '✓') : '?',
+        name: t('health.tabConflicts'),
+        sub: scanInProgress
+          ? t('status.scanning', { count: activeCount })
+          : health.conflicts
+            ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
+            : t('health.notScanned'),
+        badge: scanInProgress ? '…' : health.conflicts ? String(health.conflicts.total) : t('health.unscannedShort'),
+        badgeTone: scanInProgress ? 'neutral' : health.conflicts ? (health.conflicts.total > 0 ? 'warning' : 'success') : 'neutral',
+      },
+    ];
+
+    for (const r of summaryRows) {
+      const row = document.createElement('div');
+      row.className = 'hc-summary-row';
+      row.dataset.tab = r.tab;
+      row.tabIndex = 0;
+
+      const left = document.createElement('div');
+      left.className = 'hc-summary-left';
+      const dot = document.createElement('span');
+      dot.className = `hc-dot ${r.dot}`;
+      dot.textContent = r.icon;
+      const textWrap = document.createElement('div');
+      textWrap.className = 'hc-summary-text';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'hc-summary-name';
+      nameEl.textContent = r.name;
+      const subEl = document.createElement('div');
+      subEl.className = 'hc-summary-sub';
+      subEl.textContent = r.sub;
+      textWrap.append(nameEl, subEl);
+      left.append(dot, textWrap);
+
+      const right = document.createElement('div');
+      right.className = 'hc-summary-right';
+      const pill = document.createElement('span');
+      pill.className = `hc-pill ${r.badgeTone}`;
+      pill.textContent = r.badge;
+      const chev = document.createElement('span');
+      chev.className = 'hc-chevron';
+      chev.textContent = '›';
+      right.append(pill, chev);
+
+      row.append(left, right);
+      const go = () => {
+        healthActiveTab = r.tab;
+        renderHealthModal();
+      };
+      row.addEventListener('click', go);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          go();
+        }
+      });
+      list.appendChild(row);
+    }
+    content.appendChild(list);
+  } else {
+    const activeMeta = navItems.find((item) => item.id === healthActiveTab);
+    const paneHead = document.createElement('div');
+    paneHead.className = 'hc-pane-head';
+    const paneTitle = document.createElement('div');
+    paneTitle.className = 'hc-pane-title';
+    paneTitle.textContent = activeMeta ? activeMeta.label : '';
+    const backBtn = healthButton(t('health.backToOverview'), () => {
+      healthActiveTab = 'overview';
+      renderHealthModal();
+    });
+    paneHead.append(paneTitle, backBtn);
+    content.appendChild(paneHead);
+
+    if (healthActiveTab === 'autofix') {
+      appendAutofixSection(content);
+    } else if (healthActiveTab === 'crashes') {
+      appendCrashDoctorSection(content);
+    } else if (healthActiveTab === 'deps') {
+      renderHealthDepsContent(content, health);
+    } else if (healthActiveTab === 'translate') {
+      appendTranslateSection(content);
+    } else if (healthActiveTab === 'conflicts') {
+      const conflictSection = document.createElement('div');
+      conflictSection.className = 'health-section';
+      const summaryRow = healthActionRow({
+        label: scanInProgress
+          ? t('status.scanning', { count: activeCount })
+          : health.conflicts
+            ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
+            : t('health.notScanned'),
+        detail: health.conflicts ? t('conflicts.overviewHint') : '',
+      });
+      const summaryActions = summaryRow.querySelector('.health-inline-actions');
+      if (summaryActions) {
+        if (health.conflicts) {
+          summaryActions.appendChild(healthButton(t('conflicts.rescan'), () => runConflictCheck({ silent: true })));
+          summaryActions.appendChild(healthButton(t('health.viewConflicts'), () => {
+            closeHealthModal();
+            switchTab(tabConflicts);
+            renderConflictsTab();
+          }));
+        } else {
+          const scanBtn = healthButton(t('health.scanConflicts'), () => runConflictCheck({ silent: true }));
+          scanBtn.disabled = scanInProgress;
+          summaryActions.appendChild(scanBtn);
+        }
+      }
+      conflictSection.appendChild(summaryRow);
+      content.appendChild(conflictSection);
+
+      if (conflictData && conflictData.modConflicts) {
+        const perMod = conflictData.modConflicts;
+        const rows = Object.keys(perMod)
+          .filter((file) => {
+            const mod = mods.find((m) => m.filename === file && !m.shadowed);
+            return mod && isActiveSlot(mod);
+          })
+          .map((file) => ({ file, ...modConflictSeverity(file) }))
+          .sort((a, b) => (Number(b.dead) - Number(a.dead)) || (b.total - a.total));
+
+        const openModConflicts = (file) => {
+          locateFromHealth(file);
+          switchTab(tabConflicts);
+          renderConflictsTab();
+        };
+
+        const addConflictGroup = (headingText, groupRows, dead) => {
+          const sec = document.createElement('div');
+          sec.className = 'health-section';
+          const heading = document.createElement('div');
+          heading.className = 'health-section-title';
+          heading.textContent = headingText;
+          sec.appendChild(heading);
+
+          for (const item of groupRows) {
+            const el = document.createElement('div');
+            el.className = 'conflict-overview-row' + (dead ? ' conflict-overview-dead' : '');
+            const name = document.createElement('span');
+            name.className = 'conflict-dropdown-name';
+            name.textContent = item.file.replace(/\.mod$/i, '');
+            el.appendChild(name);
+            if (dead) {
+              const chip = document.createElement('span');
+              chip.className = 'conflict-dead-chip';
+              chip.textContent = t('conflicts.deadChip');
+              el.appendChild(chip);
+            }
+            const count = document.createElement('span');
+            count.className = 'conflict-count-badge' + (dead ? ' conflict-dead' : ' conflict-partial');
+            count.textContent = item.total;
+            el.appendChild(count);
+            el.addEventListener('click', () => openModConflicts(item.file));
+            if (dead) {
+              const disable = document.createElement('button');
+              disable.className = 'btn btn-small';
+              disable.textContent = t('conflicts.disableMod');
+              disable.addEventListener('click', (e) => {
+                e.stopPropagation();
+                pushUndo();
+                setModActive(item.file, false);
+                conflictsStale = true;
+                syncModCategories();
+                persistConfig();
+                renderColumns();
+                updateHealthBadge();
+                renderHealthModal();
+                setStatus(t('status.conflictModDisabled', {
+                  name: item.file.replace(/\.mod$/i, ''),
+                }), 'success');
+              });
+              el.appendChild(disable);
+            }
+            sec.appendChild(el);
+          }
+          content.appendChild(sec);
+        };
+
+        const deadRows = rows.filter((r) => r.dead);
+        const partialRows = rows.filter((r) => !r.dead);
+        if (deadRows.length > 0) {
+          addConflictGroup(t('conflicts.needsAction', { count: deadRows.length }), deadRows, true);
+        }
+        if (partialRows.length > 0) {
+          addConflictGroup(t('conflicts.partialOnly', { count: partialRows.length }), partialRows, false);
+        }
+      }
+    }
+  }
+
+  shell.appendChild(content);
+  healthBody.appendChild(shell);
+  if (prevScrollTop > 0) {
+    content.scrollTop = prevScrollTop;
   }
 }
 
@@ -6288,9 +7979,17 @@ function locateFromHealth(filename) {
 }
 
 function openHealthModal() {
+  if (!healthActiveTab) healthActiveTab = 'overview';
+  if (!healthFixAllRunning && !(translateJob && ['queued', 'running', 'cancelling'].includes(translateJob.state))) {
+    healthParallelTasks = [];
+  }
   updateHealthBadge();
   renderHealthModal();
   refreshTranslateProviders();
+  refreshExternalTools();
+  if (!autofixReport && !scanningAutofix) runAutofixScan({ silent: true });
+  if (!crashReport && !scanningCrashes) runCrashDiagnosis({ silent: true });
+  if ((!conflictData || conflictsStale) && !scanInProgress) runConflictCheck({ silent: true });
   healthModal.classList.remove('hidden');
   document.getElementById('health-close-btn')?.focus();
 }
@@ -6306,9 +8005,13 @@ document.getElementById('health-refresh-btn').addEventListener('click', async ()
   btn.disabled = true;
   try {
     await loadMods();
-    if (typeof refreshTranslateProviders === 'function') {
-      await refreshTranslateProviders();
-    }
+    await Promise.allSettled([
+      typeof refreshTranslateProviders === 'function' ? refreshTranslateProviders() : Promise.resolve(),
+      refreshExternalTools(),
+      runAutofixScan({ silent: true }),
+      runCrashDiagnosis({ silent: true }),
+      runConflictCheck({ silent: true }),
+    ]);
     updateHealthBadge();
     renderHealthModal();
   } finally {
@@ -6320,9 +8023,32 @@ healthModal.addEventListener('click', (e) => {
 });
 extensionsBtn?.addEventListener('click', openExtensionsModal);
 document.getElementById('extensions-close-btn')?.addEventListener('click', closeExtensionsModal);
-document.getElementById('extensions-refresh-btn')?.addEventListener('click', () => {
-  refreshTranslateProviders();
-  renderExtensionsModal();
+document.getElementById('extensions-refresh-btn')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  if (btn.disabled) return;
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = `${origText}…`;
+  try {
+    const [, tools] = await Promise.all([
+      refreshTranslateProviders(),
+      refreshExternalTools(),
+    ]);
+    renderExtensionsModal();
+    const detected = [
+      tools?.kenshiPatcherPath ? 'KenshiPatcher' : null,
+      tools?.kenshiFixerPath ? 'KenshiFixer' : null,
+    ].filter(Boolean);
+    setStatus(
+      detected.length > 0
+        ? `${t('patcher.detected')}: ${detected.join(', ')}`
+        : t('extensions.refresh'),
+      'success',
+    );
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
 });
 extensionsModal?.addEventListener('click', (e) => {
   if (e.target === extensionsModal) closeExtensionsModal();

@@ -371,6 +371,7 @@ function buildApiMockScript() {
       let closeListeners = [];
       let currentFileToImport = null;
       let restoredOrderFilenames = ['256 Squad Limit.mod', 'Overhaul Base.mod'];
+      let autofixFixed = false;
 
       const stats = {
         discoverCalls: 0,
@@ -381,6 +382,11 @@ function buildApiMockScript() {
         confirmCloseCalls: 0,
         fetchWorkshopCalls: [],
         restores: [],
+        scanDanglingCalls: 0,
+        generateAutofixCalls: 0,
+        diagnoseCrashesCalls: 0,
+        generateConflictsCalls: 0,
+        ecoTranslateSyncCalls: [],
       };
 
       window.__e2eMock = {
@@ -486,32 +492,155 @@ function buildApiMockScript() {
         }),
         discoverTranslateProviders: async () => ({
           ok: true,
-          providers: [{ id: 'unilang', available: true, runtime: { state: 'ready' } }],
+          providers: [{ id: 'unilang', name: 'Unilang', available: true, runtime: { state: 'ready' } }],
         }),
-        ecoTranslatePreview: async () => ({ ok: true, data: { entries: 0 } }),
+        ecoTranslatePreview: async () => ({ ok: true, data: { entries: 5, totalMods: 1, runningGame: false } }),
+        ecoTranslateSync: async (providerId, gamePath, syncMods, options) => {
+          stats.ecoTranslateSyncCalls.push({ providerId, targetLang: options?.targetLang || '', count: (syncMods || []).length });
+          for (const cb of translateListeners) cb({ state: 'running', done: 2, total: 5, message: 'Translating 2/5...' });
+          await new Promise((r) => setTimeout(r, 30));
+          for (const cb of translateListeners) cb({ state: 'done', done: 5, total: 5, message: 'Done' });
+          return { ok: true, data: { translated: 5, tmHits: 3 } };
+        },
         checkUnilangUpdate: async () => ({ ok: true, updateAvailable: false }),
         onTranslateProgress: (cb) => {
           translateListeners.push(cb);
           return () => {};
         },
+        scanDanglingReferences: async () => {
+          stats.scanDanglingCalls += 1;
+          if (autofixFixed) {
+            return {
+              ok: true,
+              scannedBaseFiles: 4,
+              scannedModFiles: 8,
+              skippedFiles: [],
+              totalRecords: 1200,
+              totalDanglingRefs: 0,
+              affectedRecords: 0,
+              affectedMods: [],
+              categoryCounts: [],
+              samples: [],
+              autofixPatchExists: true,
+              autofixPatchActive: true,
+              elapsedMs: 8,
+              error: null,
+            };
+          }
+          return {
+            ok: true,
+            scannedBaseFiles: 4,
+            scannedModFiles: 8,
+            skippedFiles: [],
+            totalRecords: 1200,
+            totalDanglingRefs: 3,
+            affectedRecords: 2,
+            affectedMods: [{ modName: 'Overhaul Base.mod', danglingRefs: 3, affectedRecords: 2 }],
+            categoryCounts: [{ section: 'items', count: 3 }],
+            samples: [
+              { sourceMod: 'Overhaul Base.mod', recordType: 'CHARACTER', recordName: 'Guard', recordId: '100-base', section: 'items', targetId: '999-missing' },
+            ],
+            autofixPatchExists: false,
+            autofixPatchActive: false,
+            elapsedMs: 11,
+            error: null,
+          };
+        },
+        generateAutofixPatch: async () => {
+          stats.generateAutofixCalls += 1;
+          autofixFixed = true;
+          if (!initialMods.some((m) => m.filename === 'BEEP_AutoFix_Patch.mod')) {
+            initialMods.push({
+              filename: 'BEEP_AutoFix_Patch.mod',
+              displayName: 'BEEP_AutoFix_Patch',
+              active: true,
+              order: 999,
+              source: 'local',
+              author: 'BEEP',
+              version: '1',
+              description: 'Auto-generated dangling reference fix patch.',
+              filePath: 'D:/Kenshi/Mods/BEEP_AutoFix_Patch/BEEP_AutoFix_Patch.mod',
+              url: '',
+              dependencies: [],
+              references: [],
+              shadowed: false,
+            });
+          }
+          return {
+            ok: true,
+            modFilename: 'BEEP_AutoFix_Patch.mod',
+            modPath: 'D:/Kenshi/Mods/BEEP_AutoFix_Patch/BEEP_AutoFix_Patch.mod',
+            fixedRefs: 3,
+            fixedRecords: 2,
+            affectedMods: 1,
+            verifiedRemaining: 0,
+            elapsedMs: 15,
+            error: null,
+          };
+        },
+        diagnoseCrashes: async () => {
+          stats.diagnoseCrashesCalls += 1;
+          return {
+            hasCrashData: true,
+            dumpFile: 'crashDump1.0.68.dmp',
+            dumpModifiedMs: Date.now() - 120000,
+            exceptionCode: '0xE06D7363 (C++ Exception)',
+            ogreException: '',
+            findings: [
+              {
+                severity: 'fatal',
+                category: 'crash_stack',
+                title: 'KEO (KEO.dll)',
+                detail: 'Crash stack pointed to KEO.dll + 0x1A2B.',
+                sourceLog: 'crashDump1.0.68.dmp',
+                matchedModFilename: 'Dark UI.mod',
+                dllName: 'KEO.dll',
+              },
+              {
+                severity: 'warning',
+                category: 'ogre_exception',
+                title: 'Missing mesh in Overhaul Base.mod',
+                detail: 'Ogre could not load mesh_guard.mesh.',
+                sourceLog: 'kenshi.log',
+                matchedModFilename: 'Overhaul Base.mod',
+              },
+              {
+                severity: 'info',
+                category: 'non_fatal_noise',
+                title: 'Non-fatal engine warnings (usually safe to ignore)',
+                detail: 'Skipping duplicate particle template.',
+                sourceLog: 'kenshi_info.log',
+                matchedModFilename: null,
+              },
+            ],
+          };
+        },
+        detectExternalTools: async () => ({
+          kenshiPatcherPath: null,
+          kenshiFixerPath: null,
+          dotnet9DesktopInstalled: true,
+        }),
         onWorkerProgress: () => () => {},
         onUpdateProgress: () => () => {},
-        generateConflicts: async () => ({
-          totalConflicts: 1,
-          parseErrors: [],
-          modConflicts: {
-            '256 Squad Limit.mod': [{
-              recordType: 'SQUAD',
-              recordName: 'Player',
-              property: 'size',
-              winner: 'Overhaul Base.mod',
-              allMods: [
-                { filename: '256 Squad Limit.mod', loadOrder: 1, value: '256' },
-                { filename: 'Overhaul Base.mod', loadOrder: 2, value: '30' },
-              ],
-            }],
-          },
-        }),
+        generateConflicts: async () => {
+          stats.generateConflictsCalls += 1;
+          return {
+            totalConflicts: 1,
+            parseErrors: [],
+            modConflicts: {
+              '256 Squad Limit.mod': [{
+                recordType: 'SQUAD',
+                recordName: 'Player',
+                property: 'size',
+                winner: 'Overhaul Base.mod',
+                allMods: [
+                  { filename: '256 Squad Limit.mod', loadOrder: 1, value: '256' },
+                  { filename: 'Overhaul Base.mod', loadOrder: 2, value: '30' },
+                ],
+              }],
+            },
+          };
+        },
         invalidateConflictCache: async () => {},
         testProxy: async () => ({ ok: true }),
         setZoomFactor: async () => {},
@@ -1142,6 +1271,10 @@ async function run() {
       if (badgeCount < 1) throw new Error('Health badge should count cross-category orderIssues');
 
       document.getElementById('health-btn').click();
+      await new Promise((r) => setTimeout(r, 60));
+      const depsTabBtn = document.querySelector('#health-body .hc-nav-item[data-tab="deps"]');
+      if (!depsTabBtn) throw new Error('Expected Deps tab button in redesigned Health Center');
+      depsTabBtn.click();
       await new Promise((r) => setTimeout(r, 30));
       const moveAfterBtn = [...document.querySelectorAll('#health-body .health-action')]
         .find((btn) => btn.textContent.includes('移到前置之后') || btn.textContent.includes('Move after dep'));
@@ -1455,8 +1588,253 @@ async function run() {
       }
     `);
 
+    // 16. v1.7.0 Health Center Overview, background auto-scans (Integrity + Crash + Conflicts), DLL crash guard & Refresh
+    await runCase('v1.7.0 Health Center Overview, auto background conflict scan, Integrity count & DLL crash guard', `
+      // Reset desktop viewport for Health Center visual & functional checks
+      healthActiveTab = 'overview';
+      conflictData = null;
+      conflictsStale = true;
+      autofixReport = null;
+      crashReport = null;
+      delete config.dismissedCrashSignature;
+      const beforeConfCalls = window.__e2eMock.stats.generateConflictsCalls;
+      const beforeDanglingCalls = window.__e2eMock.stats.scanDanglingCalls;
+      const beforeCrashCalls = window.__e2eMock.stats.diagnoseCrashesCalls;
+
+      document.getElementById('health-btn').click();
+      await new Promise((r) => setTimeout(r, 150));
+
+      const tabs = [...document.querySelectorAll('#health-body .hc-nav-item')].map((b) => b.dataset.tab);
+      const expectedTabs = ['overview', 'autofix', 'crashes', 'deps', 'translate', 'conflicts'];
+      if (JSON.stringify(tabs) !== JSON.stringify(expectedTabs)) {
+        throw new Error('Unexpected Health Center tabs: ' + JSON.stringify(tabs));
+      }
+      if (!document.querySelector('#health-body .hc-nav-item[data-tab="overview"]').classList.contains('active')) {
+        throw new Error('Health Center should open on Overview tab');
+      }
+
+      // Verify all 3 background scans ran automatically on open (including Conflicts!)
+      if (window.__e2eMock.stats.scanDanglingCalls <= beforeDanglingCalls) {
+        throw new Error('Opening Health Center did not auto-scan dangling references');
+      }
+      if (window.__e2eMock.stats.diagnoseCrashesCalls <= beforeCrashCalls) {
+        throw new Error('Opening Health Center did not auto-run crash diagnosis');
+      }
+      if (window.__e2eMock.stats.generateConflictsCalls <= beforeConfCalls) {
+        throw new Error('Opening Health Center did not auto-scan mod conflicts in background');
+      }
+      const conflictPill = document.querySelector('#health-body .hc-nav-item[data-tab="conflicts"] .hc-pill');
+      if (!conflictPill || conflictPill.textContent.trim() !== '1') {
+        throw new Error('Conflicts tab pill should show 1 after auto-scan, got: ' + (conflictPill && conflictPill.textContent));
+      }
+
+      // Verify info/noise crash finding is EXCLUDED from red crash badge (should be 2, not 3)
+      const crashPill = document.querySelector('#health-body .hc-nav-item[data-tab="crashes"] .hc-pill');
+      if (!crashPill || crashPill.textContent.trim() !== '2') {
+        throw new Error('Crashes tab pill should exclude info/noise and show 2, got: ' + (crashPill && crashPill.textContent));
+      }
+
+      // Verify Integrity summary row has numeric mod count and NEVER leaks [object Object]
+      const integrityRow = document.querySelector('#health-body .hc-summary-row[data-tab="autofix"]');
+      if (!integrityRow) throw new Error('Missing Integrity summary row in Overview');
+      if (integrityRow.textContent.includes('[object Object]')) {
+        throw new Error('Integrity summary row leaked [object Object]: ' + integrityRow.textContent);
+      }
+      if (!integrityRow.textContent.includes('3') || !integrityRow.textContent.includes('1')) {
+        throw new Error('Integrity summary row should show 3 refs / 1 mod, got: ' + integrityRow.textContent);
+      }
+
+      // Drill into Crash Doctor tab: click <summary> to expand tech stack on a clickable mod-matched row
+      document.querySelector('#health-body .hc-summary-row[data-tab="crashes"]').click();
+      await new Promise((r) => setTimeout(r, 40));
+      const crashRows = [...document.querySelectorAll('#health-body .health-row')];
+      const dllRow = crashRows.find((r) => r.textContent.includes('KEO (KEO.dll)'));
+      if (!dllRow) throw new Error('Expected .health-row for KEO (KEO.dll)');
+      const dllBtnTexts = [...dllRow.querySelectorAll('button')].map((b) => b.textContent);
+      if (dllBtnTexts.some((txt) => /AutoFix|自动修复|KenshiFixer/i.test(txt))) {
+        throw new Error('DLL crash row must not contain AutoFix/KenshiFixer buttons: ' + JSON.stringify(dllBtnTexts));
+      }
+
+      // Click <summary> inside clickable crash row: MUST expand <details> and NOT close Health modal!
+      const techDetails = dllRow.querySelector('details.hc-tech-details');
+      const techSummary = techDetails && techDetails.querySelector('summary');
+      if (!techDetails || !techSummary) throw new Error('Expected details.hc-tech-details > summary in crash row');
+      techSummary.click();
+      await new Promise((r) => setTimeout(r, 30));
+      if (document.getElementById('health-modal').classList.contains('hidden')) {
+        throw new Error('Clicking <summary> View technical details must NOT close Health modal or trigger locate!');
+      }
+      if (!techDetails.open) {
+        throw new Error('Clicking <summary> View technical details did not open <details>');
+      }
+      // Simulate background scan finishing and re-rendering Health modal: <details> MUST stay open!
+      renderHealthModal();
+      await new Promise((r) => setTimeout(r, 20));
+      const dllRowAfterRerender = [...document.querySelectorAll('#health-body .health-row')]
+        .find((r) => r.textContent.includes('KEO (KEO.dll)'));
+      const techDetailsAfter = dllRowAfterRerender && dllRowAfterRerender.querySelector('details.hc-tech-details');
+      if (!techDetailsAfter || !techDetailsAfter.open) {
+        throw new Error('Background renderHealthModal() collapsed an open <details> technical stack!');
+      }
+
+      // Clicking row label (outside details/buttons) DOES locate the mod, and reopening #health-btn stays on crashes tab!
+      dllRowAfterRerender.querySelector('.health-row-label').click();
+      await new Promise((r) => setTimeout(r, 40));
+      if (!document.getElementById('health-modal').classList.contains('hidden')) {
+        throw new Error('Clicking crash row label should close Health modal and jump to mod');
+      }
+      if (!selectedMod || selectedMod.filename !== 'Dark UI.mod') {
+        throw new Error('Clicking crash row should select Dark UI.mod, got: ' + (selectedMod && selectedMod.filename));
+      }
+      document.getElementById('health-btn').click();
+      await new Promise((r) => setTimeout(r, 60));
+      if (!document.querySelector('#health-body .hc-nav-item[data-tab="crashes"]').classList.contains('active')) {
+        throw new Error('Reopening Health Center after locating a mod should remember crashes tab instead of resetting to overview');
+      }
+
+      // Dismiss historical crash log -> crash badge clears to 0 -> Restore brings it back to 2
+      const dismissBtn = document.querySelector('#health-body [data-crash-dismiss-btn="true"]');
+      if (!dismissBtn) throw new Error('Expected Dismiss historical crash log button');
+      dismissBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const crashPillAfterDismiss = document.querySelector('#health-body .hc-nav-item[data-tab="crashes"] .hc-pill');
+      if (!crashPillAfterDismiss || crashPillAfterDismiss.textContent.trim() !== '0') {
+        throw new Error('Dismissing historical crash should clear crash pill to 0, got: ' + (crashPillAfterDismiss && crashPillAfterDismiss.textContent));
+      }
+      if (!window.__e2eMock.getPersistedConfig().dismissedCrashSignature) {
+        throw new Error('dismissedCrashSignature was not persisted in config');
+      }
+      document.querySelector('#health-body [data-crash-dismiss-btn="true"]').click();
+      await new Promise((r) => setTimeout(r, 40));
+      if (document.querySelector('#health-body .hc-nav-item[data-tab="crashes"] .hc-pill').textContent.trim() !== '2') {
+        throw new Error('Restoring dismissed crash alert should return crash pill to 2');
+      }
+
+      // Visit every remaining tab (autofix, deps, translate, conflicts) & verify Back to Overview button
+      for (const tabId of ['autofix', 'deps', 'translate', 'conflicts']) {
+        document.querySelector('#health-body .hc-nav-item[data-tab="' + tabId + '"]').click();
+        await new Promise((r) => setTimeout(r, 30));
+        if (!document.querySelector('#health-body .hc-nav-item[data-tab="' + tabId + '"]').classList.contains('active')) {
+          throw new Error('Failed to switch to Health tab: ' + tabId);
+        }
+      }
+      const healthConflictRows = [...document.querySelectorAll('#health-body .conflict-overview-row')];
+      if (healthConflictRows.length === 0) {
+        throw new Error('Health Center Conflicts tab should render per-mod conflict rows instead of blank space');
+      }
+
+      // Health Refresh button re-triggers conflict scan + dangling + crash scans
+      const confBeforeRefresh = window.__e2eMock.stats.generateConflictsCalls;
+      document.getElementById('health-refresh-btn').click();
+      await new Promise((r) => setTimeout(r, 150));
+      if (window.__e2eMock.stats.generateConflictsCalls <= confBeforeRefresh) {
+        throw new Error('#health-refresh-btn did not re-scan mod conflicts');
+      }
+      const backOverviewBtn = [...document.querySelectorAll('#health-body button')].find((b) => b.textContent.includes('返回总览') || b.textContent.includes('Back to Overview'));
+      if (!backOverviewBtn) throw new Error('Expected Back to Overview button on sub-tab');
+      backOverviewBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      if (!document.querySelector('#health-body .hc-nav-item[data-tab="overview"]').classList.contains('active')) {
+        throw new Error('Back to Overview button did not return to overview tab');
+      }
+    `);
+
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 1366,
+      height: 860,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await snap('e2e-v17-health-overview-before-fix.png');
+
+    // 17. v1.7.0 Parallel One-Click Fix All (AutoFix + Deps + System-Language Auto-Translation)
+    await runCase('v1.7.0 Parallel One-Click Fix All runs AutoFix, Deps & zh-CN Auto-Translation together', `
+      // Create a dependency order issue so deps task runs in parallel alongside autofix + translate
+      const uiCatId = categories[0].id;
+      const overCatId = categories.find((c) => c.name.includes('Overhauls'))?.id || categories[categories.length - 1].id;
+      const mod256 = mods.find((m) => m.filename === '256 Squad Limit.mod');
+      const baseMod = mods.find((m) => m.filename === 'Overhaul Base.mod');
+      moveMod(mod256, uiCatId, null, true);
+      moveMod(baseMod, overCatId, null, true);
+      syncModCategories();
+      renderHealthModal();
+      await new Promise((r) => setTimeout(r, 30));
+
+      // Ensure Include Auto-Translation checkbox is checked (default true) & displays zh-CN
+      const optCheck = document.querySelector('#health-body .hc-hero-opt input[type="checkbox"]');
+      if (!optCheck) throw new Error('Expected Include Auto-Translation checkbox in Health Overview');
+      if (!optCheck.checked) {
+        optCheck.click();
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const optLabelText = document.querySelector('#health-body .hc-hero-opt').textContent;
+      if (!optLabelText.toLowerCase().includes('zh')) {
+        throw new Error('Expected system/UI language code in auto-translation checkbox, got: ' + optLabelText);
+      }
+
+      const syncCallsBefore = window.__e2eMock.stats.ecoTranslateSyncCalls.length;
+      const fixCallsBefore = window.__e2eMock.stats.generateAutofixCalls;
+      const fixAllBtn = document.querySelector('#health-body .hc-hero-cta .btn-primary');
+      if (!fixAllBtn || fixAllBtn.disabled) throw new Error('One-Click Fix All button should be enabled');
+      fixAllBtn.click();
+      await new Promise((r) => setTimeout(r, 220));
+
+      if (window.__e2eMock.stats.generateAutofixCalls <= fixCallsBefore) {
+        throw new Error('Parallel Fix All did not invoke generateAutofixPatch');
+      }
+      if (window.__e2eMock.stats.ecoTranslateSyncCalls.length <= syncCallsBefore) {
+        throw new Error('Parallel Fix All did not invoke ecoTranslateSync');
+      }
+      const lastSync = window.__e2eMock.stats.ecoTranslateSyncCalls[window.__e2eMock.stats.ecoTranslateSyncCalls.length - 1];
+      if (!lastSync.targetLang || !lastSync.targetLang.toLowerCase().startsWith('zh')) {
+        throw new Error('ecoTranslateSync should pass zh targetLang, got: ' + JSON.stringify(lastSync));
+      }
+      const parallelTasks = [...document.querySelectorAll('#health-body .hc-parallel-task')];
+      if (parallelTasks.length < 3) {
+        throw new Error('Expected >=3 parallel tasks (autofix + deps + translate), got: ' + parallelTasks.length);
+      }
+      const stuckRunning = parallelTasks.filter((el) => el.classList.contains('is-running') || /执行中|Running/i.test(el.textContent));
+      if (stuckRunning.length > 0) {
+        throw new Error('Parallel Fix All left tasks stuck in running state: ' + stuckRunning.map((el) => el.textContent.trim()).join(' | '));
+      }
+      const integrityPill = document.querySelector('#health-body .hc-nav-item[data-tab="autofix"] .hc-pill');
+      if (!integrityPill || integrityPill.textContent.trim() !== '0') {
+        throw new Error('Integrity pill should drop to 0 after parallel AutoFix, got: ' + (integrityPill && integrityPill.textContent));
+      }
+    `);
+
+    await snap('e2e-v17-health-overview-after-fix.png');
+
+    // 18. v1.7.0 Extensions Modal hierarchy (external tools focused, unified AutoFix, no Check Conflicts leak)
+    await runCase('v1.7.0 Extensions modal focuses on external tools without Check Conflicts or raw console box', `
+      document.getElementById('health-close-btn').click();
+      await new Promise((r) => setTimeout(r, 30));
+      document.getElementById('extensions-btn').click();
+      await new Promise((r) => setTimeout(r, 100));
+
+      const extModal = document.getElementById('extensions-modal');
+      if (!extModal || extModal.classList.contains('hidden')) {
+        throw new Error('#extensions-modal did not open');
+      }
+      const extText = document.getElementById('extensions-body').textContent;
+      if (!extText.includes('Unilang')) {
+        throw new Error('Extensions modal should display Unilang section');
+      }
+      if (document.querySelector('#extensions-body .patcher-console, #extensions-body pre.patcher-log')) {
+        throw new Error('Extensions modal should not render raw patcher console box');
+      }
+      if (document.getElementById('health-check-conflicts-btn')) {
+        throw new Error('Legacy #health-check-conflicts-btn should have been removed after auto-scan merge');
+      }
+      document.getElementById('extensions-refresh-btn').click();
+      await new Promise((r) => setTimeout(r, 80));
+    `);
+
+    await snap('e2e-v17-extensions-modal.png');
+    await evalAsync(`(() => { document.getElementById('extensions-close-btn').click(); })()`);
+
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (15/15 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (18/18 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

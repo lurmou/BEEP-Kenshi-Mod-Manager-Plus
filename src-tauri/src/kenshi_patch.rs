@@ -1446,6 +1446,176 @@ pub fn extract_official_kenshi_tm_for_lang(
     Some((hex, pairs))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommunityTmEntry {
+    pub source: String,
+    pub target: String,
+    pub mod_name: String,
+    pub quality: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommunityDictionaryExtract {
+    pub content_hash: String,
+    pub tm_entries: Vec<CommunityTmEntry>,
+    pub terms: Vec<(String, String, String)>,
+    pub source_mod_count: usize,
+}
+
+fn looks_like_mt_mod_name(mod_id: &str, mod_name: &str) -> bool {
+    let combined = format!(
+        "{} {}",
+        mod_id.to_ascii_lowercase(),
+        mod_name.to_ascii_lowercase()
+    );
+    [
+        "机翻",
+        "机译",
+        "ai汉化",
+        "ai翻译",
+        "gpt",
+        "deepl",
+        "auto_trans",
+        "autotrans",
+        "machine_trans",
+    ]
+    .iter()
+    .any(|kw| combined.contains(kw))
+}
+
+/// Extract reusable translation memory (TM) pairs and entity glossary terms
+/// by pairing earlier English `.mod` entries with later community-translated
+/// `.mod` overrides in the active load order (skipping Unilang/AutoFix patches).
+pub fn extract_community_mod_tm_and_terms(
+    mods: &[KenshiModInput],
+    target_lang: &str,
+) -> Option<CommunityDictionaryExtract> {
+    let target_lang = canonical_target_lang(target_lang);
+    let active_patch_filename = patch_filename_for_lang(&target_lang);
+    let mut english_originals: HashMap<(i32, String, KenshiField), String> = HashMap::new();
+    // norm_source_lower -> CommunityTmEntry
+    let mut tm_by_source: BTreeMap<String, CommunityTmEntry> = BTreeMap::new();
+    let mut terms_by_source: BTreeMap<String, (String, String, String)> = BTreeMap::new();
+    let mut contributing_mods: HashSet<String> = HashSet::new();
+
+    for m in mods {
+        if !m.enabled {
+            continue;
+        }
+        let lower_id = m.id.to_ascii_lowercase();
+        if lower_id == active_patch_filename.to_ascii_lowercase()
+            || is_other_unilang_patch(&m.id, &active_patch_filename)
+            || lower_id == "beep_autofix_patch.mod"
+            || lower_id == "kenshifixer.mod"
+        {
+            continue;
+        }
+        let Ok(entries) = parse_kenshi_mod_strings(&m.path, &m.id, &m.name) else {
+            continue;
+        };
+        if entries.is_empty() {
+            continue;
+        }
+        let is_mt_mod = looks_like_mt_mod_name(&m.id, &m.name);
+        let quality: &'static str = if is_mt_mod { "translated" } else { "reviewed" };
+
+        for e in entries {
+            let text = e.text.trim();
+            if text.is_empty() || text.len() > 2000 {
+                continue;
+            }
+            let key = (e.item_type, e.string_id.clone(), e.field.clone());
+            let is_target = text_matches_target_script(text, &target_lang);
+            if !is_target {
+                if text.chars().any(|c| c.is_ascii_alphabetic()) {
+                    english_originals.entry(key).or_insert_with(|| text.to_string());
+                }
+                continue;
+            }
+
+            let Some(src_en) = english_originals.get(&key) else {
+                continue;
+            };
+            if src_en.eq_ignore_ascii_case(text) {
+                continue;
+            }
+
+            let norm_key = src_en
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            let replace_existing = match tm_by_source.get(&norm_key) {
+                None => true,
+                Some(prev) => prev.quality != "reviewed" && quality == "reviewed",
+            };
+            if replace_existing {
+                contributing_mods.insert(m.id.clone());
+                tm_by_source.insert(
+                    norm_key.clone(),
+                    CommunityTmEntry {
+                        source: src_en.clone(),
+                        target: text.to_string(),
+                        mod_name: m.name.clone(),
+                        quality,
+                    },
+                );
+            }
+
+            if quality == "reviewed"
+                && matches!(e.field, KenshiField::Name)
+                && is_translatable_name_type(e.item_type)
+                && !src_en.contains('\n')
+                && !src_en.contains('\r')
+                && (3..=40).contains(&src_en.chars().count())
+                && !text.contains('\n')
+                && text.chars().count() <= 40
+            {
+                terms_by_source.entry(norm_key).or_insert_with(|| {
+                    (
+                        src_en.clone(),
+                        text.to_string(),
+                        format!("Community mod: {}", m.name),
+                    )
+                });
+            }
+        }
+    }
+
+    if tm_by_source.is_empty() {
+        return None;
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(target_lang.as_bytes());
+    let mut tm_entries = Vec::with_capacity(tm_by_source.len());
+    for (k, entry) in tm_by_source {
+        hasher.update(k.as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(entry.target.as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(entry.quality.as_bytes());
+        hasher.update(b"\n");
+        tm_entries.push(entry);
+    }
+    let digest = hasher.finalize();
+    let mut content_hash = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut content_hash, "{b:02x}");
+    }
+
+    let mut terms: Vec<(String, String, String)> = terms_by_source.into_values().collect();
+    terms.truncate(1500);
+
+    Some(CommunityDictionaryExtract {
+        content_hash,
+        tm_entries,
+        terms,
+        source_mod_count: contributing_mods.len(),
+    })
+}
+
 pub fn parse_official_kenshi_po_tm_for_lang(
     content: &str,
     target_lang: &str,
