@@ -332,10 +332,35 @@ async fn check_health(ep: &ResolvedEndpoint) -> Option<String> {
     }
 }
 
+async fn check_token_valid(ep: &ResolvedEndpoint) -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(800))
+        .build()
+    else {
+        return false;
+    };
+    let mut req = client.get(format!("{}/api/overview", ep.base_url));
+    if !ep.token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", ep.token));
+    }
+    match req.send().await {
+        Ok(resp) => resp.status().is_success(),
+        Err(_) => false,
+    }
+}
+
 async fn ensure_endpoint(card: &AppCard) -> Result<ResolvedEndpoint, String> {
     if let Some(ep) = resolve_runtime(card) {
         if check_health(&ep).await.is_some() {
-            return Ok(ep);
+            if check_token_valid(&ep).await {
+                return Ok(ep);
+            }
+            if let Some(fresh) = resolve_runtime(card) {
+                if check_token_valid(&fresh).await {
+                    return Ok(fresh);
+                }
+            }
         }
     }
 
@@ -360,7 +385,12 @@ async fn ensure_endpoint(card: &AppCard) -> Result<ResolvedEndpoint, String> {
         tokio::time::sleep(Duration::from_millis(200)).await;
         if let Some(ep) = resolve_runtime(card) {
             if check_health(&ep).await.is_some() {
-                return Ok(ep);
+                // Re-read server.json after /api/health responds so a stale
+                // pre-spawn token can never race with the newly started server.
+                let candidate = resolve_runtime(card).unwrap_or(ep);
+                if check_token_valid(&candidate).await {
+                    return Ok(candidate);
+                }
             }
         }
     }
@@ -1470,67 +1500,88 @@ async fn run_units_stream_sync(
                     })
                     .collect();
 
-                let mut req = client
-                    .post(format!("{}/api/v1/units/translate", ep.base_url))
-                    .json(&json!({
-                        "game": "kenshi",
-                        "modKey": batch.mod_id,
-                        "modName": batch.mod_name,
-                        "targetLang": target_lang_req,
-                        "units": units_payload,
-                        "options": { "useMt": use_mt },
-                    }));
-                if !ep.token.is_empty() {
-                    req = req.header("Authorization", format!("Bearer {}", ep.token));
-                }
+                let mut active_ep = ep.clone();
+                let mut auth_retried = false;
+                let (status, body) = loop {
+                    let mut req = client
+                        .post(format!("{}/api/v1/units/translate", active_ep.base_url))
+                        .json(&json!({
+                            "game": "kenshi",
+                            "modKey": batch.mod_id,
+                            "modName": batch.mod_name,
+                            "targetLang": target_lang_req,
+                            "units": units_payload,
+                            "options": { "useMt": use_mt },
+                        }));
+                    if !active_ep.token.is_empty() {
+                        req = req.header("Authorization", format!("Bearer {}", active_ep.token));
+                    }
 
-                let send_res = match select(
-                    std::pin::pin!(cancel_notify.notified()),
-                    std::pin::pin!(req.send()),
-                )
-                .await
-                {
-                    Either::Left(_) => None,
-                    Either::Right((res, _)) => Some(res),
+                    let send_res = match select(
+                        std::pin::pin!(cancel_notify.notified()),
+                        std::pin::pin!(req.send()),
+                    )
+                    .await
+                    {
+                        Either::Left(_) => None,
+                        Either::Right((res, _)) => Some(res),
+                    };
+
+                    let Some(resp_result) = send_res else {
+                        if let Ok(mut st_guard) = shared.lock() {
+                            if let Some(pos) = st_guard.active_mods.iter().position(|m| m == &batch.mod_name) {
+                                st_guard.active_mods.remove(pos);
+                            }
+                        }
+                        return BatchOutcome::Cancelled;
+                    };
+
+                    let resp = match resp_result {
+                        Ok(r) => r,
+                        Err(e) => {
+                            if let Ok(mut st_guard) = shared.lock() {
+                                if let Some(pos) = st_guard.active_mods.iter().position(|m| m == &batch.mod_name) {
+                                    st_guard.active_mods.remove(pos);
+                                }
+                            }
+                            return BatchOutcome::Fatal(format!("请求 Unilang 条目翻译接口失败：{e}"));
+                        }
+                    };
+
+                    let st = resp.status();
+                    if st.as_u16() == 401 && !auth_retried {
+                        auth_retried = true;
+                        if let Some(fresh) = find_card("unilang").and_then(|c| resolve_runtime(&c)) {
+                            if !fresh.token.is_empty() && fresh.token != active_ep.token {
+                                active_ep = fresh;
+                                continue;
+                            }
+                        }
+                    }
+
+                    let b: Value = match select(
+                        std::pin::pin!(cancel_notify.notified()),
+                        std::pin::pin!(resp.json::<Value>()),
+                    )
+                    .await
+                    {
+                        Either::Left(_) => {
+                            if let Ok(mut st_guard) = shared.lock() {
+                                if let Some(pos) = st_guard.active_mods.iter().position(|m| m == &batch.mod_name) {
+                                    st_guard.active_mods.remove(pos);
+                                }
+                            }
+                            return BatchOutcome::Cancelled;
+                        }
+                        Either::Right((b, _)) => b.unwrap_or_else(|_| json!({})),
+                    };
+                    break (st, b);
                 };
 
                 let remove_active = |st_guard: &mut StreamProgressState, name: &str| {
                     if let Some(pos) = st_guard.active_mods.iter().position(|m| m == name) {
                         st_guard.active_mods.remove(pos);
                     }
-                };
-
-                let Some(resp_result) = send_res else {
-                    if let Ok(mut st_guard) = shared.lock() {
-                        remove_active(&mut st_guard, &batch.mod_name);
-                    }
-                    return BatchOutcome::Cancelled;
-                };
-
-                let resp = match resp_result {
-                    Ok(r) => r,
-                    Err(e) => {
-                        if let Ok(mut st_guard) = shared.lock() {
-                            remove_active(&mut st_guard, &batch.mod_name);
-                        }
-                        return BatchOutcome::Fatal(format!("请求 Unilang 条目翻译接口失败：{e}"));
-                    }
-                };
-
-                let status = resp.status();
-                let body: Value = match select(
-                    std::pin::pin!(cancel_notify.notified()),
-                    std::pin::pin!(resp.json::<Value>()),
-                )
-                .await
-                {
-                    Either::Left(_) => {
-                        if let Ok(mut st_guard) = shared.lock() {
-                            remove_active(&mut st_guard, &batch.mod_name);
-                        }
-                        return BatchOutcome::Cancelled;
-                    }
-                    Either::Right((b, _)) => b.unwrap_or_else(|_| json!({})),
                 };
 
                 if status.as_u16() == 429 {
