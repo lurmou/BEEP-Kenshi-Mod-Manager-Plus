@@ -1564,8 +1564,10 @@ function scanPercent(msg) {
   return null;
 }
 
-async function runConflictCheck() {
+async function runConflictCheck(opts = {}) {
+  const silent = Boolean(opts && opts.silent);
   if (scanInProgress) {
+    if (silent) return;
     setStatus(t('status.cancelling'));
     try {
       await window.api.cancelConflicts();
@@ -1586,20 +1588,28 @@ async function runConflictCheck() {
   }).filter(Boolean);
 
   if (activeMods.length === 0) {
-    setStatus(t('status.noActiveMods'), 'error');
+    if (!silent) setStatus(t('status.noActiveMods'), 'error');
     return;
   }
 
   scanInProgress = true;
-  setBusy(t('status.scanning', { count: activeMods.length }));
-  generateConflictsBtn.dataset.scanning = '1';
-  generateConflictsBtn.textContent = t('toolbar.cancelConflicts');
-  setScanProgress(0);
+  if (!silent) {
+    setBusy(t('status.scanning', { count: activeMods.length }));
+    setScanProgress(0);
+  }
+  if (generateConflictsBtn) {
+    generateConflictsBtn.dataset.scanning = '1';
+    generateConflictsBtn.textContent = t('toolbar.cancelConflicts');
+  }
+  if (healthModal && !healthModal.classList.contains('hidden')) {
+    renderHealthModal();
+  }
 
   // Live progress streamed over a Channel; the scan runs off the command thread
   // so the window stays interactive.
   const unsubscribe = typeof window.api.onWorkerProgress === 'function'
     ? window.api.onWorkerProgress((msg) => {
+      if (silent) return;
       if (msg.phase === 'cache') {
         setStatus(t('status.conflictCache'));
         setScanProgress(100);
@@ -1622,8 +1632,10 @@ async function runConflictCheck() {
   try {
     conflictData = await window.api.generateConflicts(activeMods, config.gamePath);
     if (conflictData && conflictData.cancelled) {
-      setStatus(t('status.scanCancelled'));
-      clearBusy();
+      if (!silent) {
+        setStatus(t('status.scanCancelled'));
+        clearBusy();
+      }
       return;
     }
     conflictsStale = false;
@@ -1633,32 +1645,38 @@ async function runConflictCheck() {
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
     updateConflictsTabBadge();
     // renderColumns() updates the status bar, so set the summary afterwards.
-    if (conflictData.totalConflicts > 0) {
-      // Overlaps are informational: do not present them as errors.
-      setStatus(t('status.conflictsFound', {
-        conflicts: conflictData.totalConflicts,
-        mods: conflictModCount,
-        dead: fullyOverridden,
-      }));
-    } else {
-      setStatus(t('status.noConflicts'), 'success');
+    if (!silent) {
+      if (conflictData.totalConflicts > 0) {
+        // Overlaps are informational: do not present them as errors.
+        setStatus(t('status.conflictsFound', {
+          conflicts: conflictData.totalConflicts,
+          mods: conflictModCount,
+          dead: fullyOverridden,
+        }));
+      } else {
+        setStatus(t('status.noConflicts'), 'success');
+      }
     }
   } catch (err) {
-    setStatus(t('status.conflictError', { error: err.message }), 'error');
+    if (!silent) setStatus(t('status.conflictError', { error: err.message }), 'error');
   } finally {
     scanInProgress = false;
     unsubscribe();
-    delete generateConflictsBtn.dataset.scanning;
-    generateConflictsBtn.textContent = t('toolbar.checkConflicts');
-    hideScanProgress();
-    clearBusy();
+    if (generateConflictsBtn) {
+      delete generateConflictsBtn.dataset.scanning;
+      generateConflictsBtn.textContent = t('toolbar.checkConflicts');
+    }
+    if (!silent) {
+      hideScanProgress();
+      clearBusy();
+    }
     if (healthModal && !healthModal.classList.contains('hidden')) {
       renderHealthModal();
     }
   }
 }
 
-generateConflictsBtn.addEventListener('click', runConflictCheck);
+generateConflictsBtn?.addEventListener('click', () => runConflictCheck());
 
 // ===== Export / Import Mod List =====
 
@@ -7451,8 +7469,8 @@ function renderHealthModal() {
     {
       id: 'conflicts',
       label: t('health.tabConflicts'),
-      badge: health.conflicts ? String(health.conflicts.total) : t('health.unscannedShort'),
-      tone: health.conflicts ? (health.conflicts.total > 0 ? 'warning' : 'success') : 'neutral',
+      badge: scanInProgress ? '…' : health.conflicts ? String(health.conflicts.total) : t('health.unscannedShort'),
+      tone: scanInProgress ? 'neutral' : health.conflicts ? (health.conflicts.total > 0 ? 'warning' : 'success') : 'neutral',
     },
   ];
 
@@ -7674,14 +7692,16 @@ function renderHealthModal() {
       },
       {
         tab: 'conflicts',
-        dot: health.conflicts ? (health.conflicts.total > 0 ? 'warn' : 'ok') : 'idle',
-        icon: health.conflicts ? (health.conflicts.total > 0 ? '!' : '✓') : '?',
+        dot: scanInProgress ? 'idle' : health.conflicts ? (health.conflicts.total > 0 ? 'warn' : 'ok') : 'idle',
+        icon: scanInProgress ? '…' : health.conflicts ? (health.conflicts.total > 0 ? '!' : '✓') : '?',
         name: t('health.tabConflicts'),
-        sub: health.conflicts
-          ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
-          : t('health.notScanned'),
-        badge: health.conflicts ? String(health.conflicts.total) : t('health.unscannedShort'),
-        badgeTone: health.conflicts ? (health.conflicts.total > 0 ? 'warning' : 'success') : 'neutral',
+        sub: scanInProgress
+          ? t('status.scanning', { count: activeCount })
+          : health.conflicts
+            ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
+            : t('health.notScanned'),
+        badge: scanInProgress ? '…' : health.conflicts ? String(health.conflicts.total) : t('health.unscannedShort'),
+        badgeTone: scanInProgress ? 'neutral' : health.conflicts ? (health.conflicts.total > 0 ? 'warning' : 'success') : 'neutral',
       },
     ];
 
@@ -7808,6 +7828,7 @@ function openHealthModal() {
   refreshExternalTools();
   if (!autofixReport && !scanningAutofix) runAutofixScan({ silent: true });
   if (!crashReport && !scanningCrashes) runCrashDiagnosis({ silent: true });
+  if ((!conflictData || conflictsStale) && !scanInProgress) runConflictCheck({ silent: true });
   healthModal.classList.remove('hidden');
   document.getElementById('health-close-btn')?.focus();
 }
@@ -7823,12 +7844,13 @@ document.getElementById('health-refresh-btn').addEventListener('click', async ()
   btn.disabled = true;
   try {
     await loadMods();
-    if (typeof refreshTranslateProviders === 'function') {
-      await refreshTranslateProviders();
-    }
-    await refreshExternalTools();
-    await runAutofixScan({ silent: true });
-    await runCrashDiagnosis({ silent: true });
+    await Promise.allSettled([
+      typeof refreshTranslateProviders === 'function' ? refreshTranslateProviders() : Promise.resolve(),
+      refreshExternalTools(),
+      runAutofixScan({ silent: true }),
+      runCrashDiagnosis({ silent: true }),
+      runConflictCheck({ silent: true }),
+    ]);
     updateHealthBadge();
     renderHealthModal();
   } finally {
