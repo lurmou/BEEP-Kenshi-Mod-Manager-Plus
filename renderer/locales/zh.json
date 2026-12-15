@@ -941,5 +941,5 @@
   "patcher.noPatchModsHint": "仅用于自带 .patch 规则的模组，当前 0 个模组需要，无需点击。",
   "patcher.noPatchModsResult": "当前没有需要更新的 .patch 规则模组，无需生成补丁。",
   "patcher.viewRawLog": "查看工具原始输出",
-  "patcher.fixerOptionalHint": "可选备用工具：上方原生一键修复已覆盖悬空引用，一般无需启动。"
+  "patcher.fixerOptionalHint": "可选备用工具：「健康检查」中的原生一键修复已覆盖悬空引用，一般无需启动。"
 }

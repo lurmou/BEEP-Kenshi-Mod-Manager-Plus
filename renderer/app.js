@@ -1652,6 +1652,9 @@ async function runConflictCheck() {
     generateConflictsBtn.textContent = t('toolbar.checkConflicts');
     hideScanProgress();
     clearBusy();
+    if (healthModal && !healthModal.classList.contains('hidden')) {
+      renderHealthModal();
+    }
   }
 }
 
@@ -6737,7 +6740,6 @@ function appendPatcherInteropSection(container) {
 function renderExtensionsModal() {
   if (!extensionsBody) return;
   extensionsBody.innerHTML = '';
-  appendAutofixSection(extensionsBody);
   appendTranslateSection(extensionsBody);
   appendPatcherInteropSection(extensionsBody);
 }
@@ -6746,7 +6748,6 @@ function openExtensionsModal() {
   renderExtensionsModal();
   refreshTranslateProviders();
   refreshExternalTools();
-  if (!autofixReport && !scanningAutofix) runAutofixScan({ silent: true });
   extensionsModal?.classList.remove('hidden');
   document.getElementById('extensions-close-btn')?.focus();
 }
@@ -7071,6 +7072,30 @@ function renderHealthModal() {
   // Keep Health Check focused on diagnostics, with a compact jump to Extensions.
   appendAutofixSection(healthBody);
   appendCrashDoctorSection(healthBody);
+
+  const conflictSection = document.createElement('div');
+  conflictSection.className = 'health-section';
+  const conflictTitle = document.createElement('div');
+  conflictTitle.className = 'health-section-title';
+  conflictTitle.textContent = t('health.conflicts');
+  conflictSection.appendChild(conflictTitle);
+  conflictSection.appendChild(healthRow({
+    label: health.conflicts
+      ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
+      : t('health.notScanned'),
+    actionLabel: health.conflicts ? t('health.viewConflicts') : t('health.scanConflicts'),
+    onAction: health.conflicts
+      ? () => {
+        closeHealthModal();
+        switchTab(tabConflicts);
+        renderConflictsTab();
+      }
+      : () => {
+        runConflictCheck();
+      },
+  }));
+  healthBody.appendChild(conflictSection);
+
   appendTranslateHealthShortcut();
 
   const toggle = document.createElement('button');
@@ -7173,30 +7198,6 @@ function renderHealthModal() {
     detail: mod.filePath,
     onLocate: () => locateFromHealth(mod.filename),
   }));
-
-  const conflictSection = document.createElement('div');
-  conflictSection.className = 'health-section';
-  const conflictTitle = document.createElement('div');
-  conflictTitle.className = 'health-section-title';
-  conflictTitle.textContent = t('health.conflicts');
-  conflictSection.appendChild(conflictTitle);
-  conflictSection.appendChild(healthRow({
-    label: health.conflicts
-      ? t('health.conflictSummary', { conflicts: health.conflicts.total, mods: health.conflicts.mods })
-      : t('health.notScanned'),
-    actionLabel: health.conflicts ? t('health.viewConflicts') : t('health.scanConflicts'),
-    onAction: health.conflicts
-      ? () => {
-        closeHealthModal();
-        switchTab(tabConflicts);
-        renderConflictsTab();
-      }
-      : () => {
-        closeHealthModal();
-        runConflictCheck();
-      },
-  }));
-  healthBody.appendChild(conflictSection);
 
   // Everything rendered after the toggle belongs to the collapsible details.
   while (details.nextElementSibling) details.appendChild(details.nextElementSibling);
