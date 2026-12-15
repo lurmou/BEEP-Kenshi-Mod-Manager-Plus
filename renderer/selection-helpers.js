@@ -285,7 +285,7 @@
       ? isActiveSlot
       : (m) => Boolean(m.active) && !m.shadowed;
     // Prefer the copy that is actually enabled/loaded when duplicated.
-    return pool.find(active) || pool.find((m) => !m.shadowed) || pool[0];
+    return pool.find((m) => active(m)) || pool.find((m) => !m.shadowed) || pool[0];
   }
 
   return {
