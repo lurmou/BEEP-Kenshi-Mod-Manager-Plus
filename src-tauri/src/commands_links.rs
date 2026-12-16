@@ -133,6 +133,44 @@ fn link_name(mod_filename: &str) -> String {
         .into_owned()
 }
 
+/// A usable link name must name an entry inside `Mods/`; an empty stem (or
+/// `.`/`..`) would make the link path the `Mods` directory itself.
+fn valid_link_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".."
+}
+
+/// The workshop folder a mod's `.mod` file lives in, i.e. where its link in
+/// `Mods/` must point. `None` when `file_path` has no parent folder.
+fn expected_target(file_path: &str) -> Option<PathBuf> {
+    let parent = Path::new(file_path).parent()?;
+    if parent.as_os_str().is_empty() {
+        None
+    } else {
+        Some(parent.to_path_buf())
+    }
+}
+
+/// True only when `link` actually resolves to `target`. Comparing canonical
+/// forms handles relative link targets, junctions (whose `read_link` returns
+/// an extended-length path), symlinked parents and case differences, and a
+/// broken link canonicalizes to an error rather than matching anything.
+fn link_points_to(link: &Path, target: &Path) -> bool {
+    match (fs::canonicalize(link), fs::canonicalize(target)) {
+        (Ok(resolved), Ok(expected)) => resolved == expected,
+        _ => false,
+    }
+}
+
+/// Resolve a raw `read_link` result for recreation: a relative target is
+/// relative to the folder containing the link, not the process CWD.
+fn resolve_link_target(mods_dir: &Path, raw: &Path) -> PathBuf {
+    if raw.is_relative() {
+        mods_dir.join(raw)
+    } else {
+        raw.to_path_buf()
+    }
+}
+
 /// Remove a directory symlink or junction. `remove_file` handles file links;
 /// Windows needs `remove_dir` for links/junctions that point at a directory, so
 /// try both.
@@ -244,11 +282,23 @@ pub fn check_mod_links(game_path: String, steam_mods: Vec<Value>) -> Value {
             .get("filePath")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let path = mods_dir.join(link_name(filename));
+        let name = link_name(filename);
+        if !valid_link_name(&name) {
+            continue;
+        }
+        let path = mods_dir.join(name);
         if let Ok(meta) = fs::symlink_metadata(&path) {
             let ft = meta.file_type();
             if is_dir_link(ft) {
-                linked.push(filename.to_string());
+                // A link with the right name is not enough: after an
+                // unsubscribe/resubscribe it can still point at the old
+                // workshop folder (or nowhere), and the game would load
+                // that copy while the UI claims the mod is linked.
+                if expected_target(file_path)
+                    .is_some_and(|target| link_points_to(&path, &target))
+                {
+                    linked.push(filename.to_string());
+                }
                 if is_ntfs_junction(&path) {
                     let mod_dir = Path::new(file_path)
                         .parent()
@@ -293,15 +343,46 @@ pub fn create_mod_links(game_path: String, mods: Vec<Value>) -> Value {
             .get("filePath")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let target = Path::new(file_path)
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| PathBuf::from(file_path));
-        let link = mods_dir.join(link_name(filename));
-
-        if link.exists() || fs::symlink_metadata(&link).is_ok() {
-            skipped.push(filename.to_string());
+        let name = link_name(filename);
+        if !valid_link_name(&name) {
+            errors.push(json!({ "filename": filename, "error": "invalid mod filename" }));
             continue;
+        }
+        let Some(target) = expected_target(file_path) else {
+            errors.push(json!({ "filename": filename, "error": "mod folder not found" }));
+            continue;
+        };
+        if !target.is_dir() {
+            // The source vanished between scan and click; creating the link
+            // anyway would leave a dangling entry reported as created.
+            errors.push(json!({ "filename": filename, "error": "mod folder not found" }));
+            continue;
+        }
+        let link = mods_dir.join(name);
+
+        let mut previous_target = None;
+        let mut previous_was_junction = false;
+        if let Ok(meta) = fs::symlink_metadata(&link) {
+            if !is_dir_link(meta.file_type()) {
+                // A physical folder/file wins over any link (existing rule).
+                skipped.push(filename.to_string());
+                continue;
+            }
+            if link_points_to(&link, &target) {
+                skipped.push(filename.to_string());
+                continue;
+            }
+            // Stale, broken or wrong-target link: the user explicitly asked
+            // to link this mod, so repoint it instead of silently keeping
+            // whatever the old link loads.
+            previous_was_junction = is_ntfs_junction(&link);
+            previous_target = fs::read_link(&link)
+                .ok()
+                .map(|raw| resolve_link_target(&mods_dir, &raw));
+            if let Err(e) = remove_link(&link) {
+                errors.push(json!({ "filename": filename, "error": e.to_string() }));
+                continue;
+            }
         }
 
         let is_re_kenshi = is_re_kenshi_plugin_mod(&target);
@@ -310,6 +391,15 @@ pub fn create_mod_links(game_path: String, mods: Vec<Value>) -> Value {
         match result {
             Ok(_) => created.push(filename.to_string()),
             Err(e) => {
+                // Restore the previous link if the switch cannot complete,
+                // except a junction for an RE_Kenshi plugin mod: restoring
+                // that would reinstate the state the check flags as broken.
+                if let Some(previous) = &previous_target {
+                    if !(is_re_kenshi && previous_was_junction) && previous.is_dir() {
+                        let prev_allow = !is_re_kenshi_plugin_mod(previous);
+                        let _ = create_dir_link(previous, &link, prev_allow);
+                    }
+                }
                 if is_re_kenshi && needs_admin(&e) {
                     skipped_re_kenshi.push(filename.to_string());
                     continue;
@@ -345,7 +435,12 @@ pub fn remove_mod_links(game_path: String, mods: Vec<Value>) -> Value {
             .get("filename")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let link = mods_dir.join(link_name(filename));
+        let name = link_name(filename);
+        if !valid_link_name(&name) {
+            skipped.push(filename.to_string());
+            continue;
+        }
+        let link = mods_dir.join(name);
         match fs::symlink_metadata(&link) {
             Ok(meta) if is_dir_link(meta.file_type()) => match remove_link(&link) {
                 Ok(_) => removed.push(filename.to_string()),
@@ -376,7 +471,11 @@ pub fn set_duplicate_primary(game_path: String, filename: String, file_path: Str
         return json!({ "ok": false, "error": "mod folder not found" });
     }
 
-    let link = mods_dir.join(link_name(&filename));
+    let name = link_name(&filename);
+    if !valid_link_name(&name) {
+        return json!({ "ok": false, "error": "invalid mod filename" });
+    }
+    let link = mods_dir.join(name);
     let mut relinked = false;
     let mut previous_target = None;
     if let Ok(meta) = fs::symlink_metadata(&link) {
@@ -385,7 +484,9 @@ pub fn set_duplicate_primary(game_path: String, filename: String, file_path: Str
             // regardless of any link, so switching would silently do nothing.
             return json!({ "ok": false, "localCopy": true });
         }
-        previous_target = fs::read_link(&link).ok();
+        previous_target = fs::read_link(&link)
+            .ok()
+            .map(|raw| resolve_link_target(&mods_dir, &raw));
         if let Err(e) = remove_link(&link) {
             if needs_admin(&e) {
                 return json!({ "ok": false, "needsAdmin": true, "error": e.to_string() });
@@ -531,6 +632,136 @@ mod tests {
         assert_eq!(rm["removed"].as_array().unwrap().len(), 1);
         assert!(!link_path.exists());
         assert!(ws_dir.join("RE_Kenshi.json").exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn link_fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        // (base, game_dir, current workshop folder, stale workshop folder)
+        let base = temp_dir(tag);
+        let game_dir = base.join("Kenshi");
+        let current = base.join("workshop").join("222");
+        let stale = base.join("workshop").join("111");
+        fs::create_dir_all(game_dir.join("Mods")).unwrap();
+        fs::create_dir_all(&current).unwrap();
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(current.join("Foo.mod"), b"new").unwrap();
+        fs::write(stale.join("Foo.mod"), b"old").unwrap();
+        (base, game_dir, current, stale)
+    }
+
+    fn foo_mod(folder: &Path) -> Value {
+        json!({
+            "filename": "Foo.mod",
+            "filePath": folder.join("Foo.mod").to_string_lossy().into_owned(),
+        })
+    }
+
+    #[test]
+    fn stale_link_is_not_linked_and_create_repairs_it() {
+        let (base, game_dir, current, stale) = link_fixture("stale");
+        let link = game_dir.join("Mods").join("Foo");
+        create_dir_link(&stale, &link, true).unwrap();
+
+        let game = game_dir.to_string_lossy().into_owned();
+        let chk = check_mod_links(game.clone(), vec![foo_mod(&current)]);
+        assert_eq!(chk["linkedMods"].as_array().unwrap().len(), 0);
+
+        let res = create_mod_links(game.clone(), vec![foo_mod(&current)]);
+        assert_eq!(res["created"].as_array().unwrap().len(), 1);
+        assert_eq!(fs::read(link.join("Foo.mod")).unwrap(), b"new");
+        let chk = check_mod_links(game, vec![foo_mod(&current)]);
+        assert_eq!(chk["linkedMods"].as_array().unwrap().len(), 1);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn broken_link_is_not_linked_and_create_repairs_it() {
+        let (base, game_dir, current, _stale) = link_fixture("broken");
+        let link = game_dir.join("Mods").join("Foo");
+        let gone = base.join("workshop").join("gone");
+        // Junctions cannot point at a missing folder; use a plain symlink
+        // where the platform allows it and skip the setup otherwise.
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(&gone, &link).is_ok();
+        #[cfg(not(windows))]
+        let made = std::os::unix::fs::symlink(&gone, &link).is_ok();
+        if made {
+            let game = game_dir.to_string_lossy().into_owned();
+            let chk = check_mod_links(game.clone(), vec![foo_mod(&current)]);
+            assert_eq!(chk["linkedMods"].as_array().unwrap().len(), 0);
+
+            let res = create_mod_links(game, vec![foo_mod(&current)]);
+            assert_eq!(res["created"].as_array().unwrap().len(), 1);
+            assert_eq!(fs::read(link.join("Foo.mod")).unwrap(), b"new");
+        }
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn link_to_a_file_is_not_linked_and_relative_link_is() {
+        let (base, game_dir, current, _stale) = link_fixture("file-link");
+        let link = game_dir.join("Mods").join("Foo");
+        std::os::unix::fs::symlink(current.join("Foo.mod"), &link).unwrap();
+
+        let game = game_dir.to_string_lossy().into_owned();
+        let chk = check_mod_links(game.clone(), vec![foo_mod(&current)]);
+        assert_eq!(chk["linkedMods"].as_array().unwrap().len(), 0);
+
+        // A relative link to the right folder is a correct link.
+        remove_link(&link).unwrap();
+        std::os::unix::fs::symlink("../../workshop/222", &link).unwrap();
+        let chk = check_mod_links(game.clone(), vec![foo_mod(&current)]);
+        assert_eq!(chk["linkedMods"].as_array().unwrap().len(), 1);
+        let res = create_mod_links(game, vec![foo_mod(&current)]);
+        assert_eq!(res["skipped"].as_array().unwrap().len(), 1);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn create_rejects_missing_source_and_physical_folder_wins() {
+        let (base, game_dir, current, _stale) = link_fixture("missing-src");
+        let game = game_dir.to_string_lossy().into_owned();
+
+        let ghost = json!({
+            "filename": "Bar.mod",
+            "filePath": base.join("workshop/333/Bar.mod").to_string_lossy().into_owned(),
+        });
+        let res = create_mod_links(game.clone(), vec![ghost]);
+        assert_eq!(res["errors"].as_array().unwrap().len(), 1);
+        assert!(fs::symlink_metadata(game_dir.join("Mods").join("Bar")).is_err());
+
+        // A real folder named like the mod is left untouched.
+        let physical = game_dir.join("Mods").join("Foo");
+        fs::create_dir_all(&physical).unwrap();
+        fs::write(physical.join("keep.txt"), b"keep").unwrap();
+        let res = create_mod_links(game, vec![foo_mod(&current)]);
+        assert_eq!(res["skipped"].as_array().unwrap().len(), 1);
+        assert_eq!(fs::read(physical.join("keep.txt")).unwrap(), b"keep");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn empty_filename_never_touches_the_mods_dir() {
+        let (base, game_dir, current, _stale) = link_fixture("empty-name");
+        let game = game_dir.to_string_lossy().into_owned();
+        let bad = json!({
+            "filename": "",
+            "filePath": current.join("Foo.mod").to_string_lossy().into_owned(),
+        });
+
+        let chk = check_mod_links(game.clone(), vec![bad.clone()]);
+        assert_eq!(chk["linkedMods"].as_array().unwrap().len(), 0);
+        let res = create_mod_links(game.clone(), vec![bad.clone()]);
+        assert_eq!(res["errors"].as_array().unwrap().len(), 1);
+        let rm = remove_mod_links(game, vec![bad]);
+        assert_eq!(rm["skipped"].as_array().unwrap().len(), 1);
+        assert!(game_dir.join("Mods").is_dir());
 
         let _ = fs::remove_dir_all(&base);
     }
