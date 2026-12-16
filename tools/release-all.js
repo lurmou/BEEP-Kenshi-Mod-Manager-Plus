@@ -158,7 +158,7 @@ function main() {
   const vdfPath = path.join(ROOT, 'dist-tauri', 'workshop-update.vdf');
 
   console.log(`Release target : ${tag} (${REPO})`);
-  console.log(`Workshop upload: ${opts.skipWorkshop ? 'skipped' : `${steamCmd} (account configured)`}`);
+  console.log(`Workshop upload: ${opts.skipWorkshop ? 'skipped' : 'configured'}`);
 
   if (!opts.skipBuild) {
     runStep('1/5 Build Tauri release binary', npmCmd, ['run', 'tauri:build'], {
