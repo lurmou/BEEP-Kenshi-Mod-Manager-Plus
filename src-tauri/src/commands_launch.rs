@@ -113,6 +113,14 @@ pub fn launch_fcs(game_path: String) -> Value {
     json!({ "success": true })
 }
 
+/// The executable path reaches PowerShell through the environment, never
+/// through string interpolation: a double-quoted PowerShell string is
+/// expandable, so a `$` or backtick in the install path would be rewritten
+/// (`$name` expands, `$(...)` is evaluated) before Start-Process sees it.
+/// Same pattern as the desktop-shortcut script in commands_shell.rs.
+const ADMIN_RELAUNCH_SCRIPT: &str =
+    "Start-Process -FilePath $env:BEEP_RELAUNCH_EXE -Verb RunAs";
+
 #[command]
 pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
     #[cfg(windows)]
@@ -121,12 +129,15 @@ pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
             Ok(p) => p,
             Err(e) => return json!({ "success": false, "error": e.to_string() }),
         };
-        let ps = format!(
-            "Start-Process -FilePath \"{}\" -Verb RunAs",
-            exe.to_string_lossy()
-        );
         let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-Command", &ps]).creation_flags(CREATE_NO_WINDOW);
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            ADMIN_RELAUNCH_SCRIPT,
+        ])
+        .env("BEEP_RELAUNCH_EXE", &exe)
+        .creation_flags(CREATE_NO_WINDOW);
         match cmd.spawn() {
             Ok(_) => {
                 // Exit promptly so the single-instance lock is released before
@@ -146,5 +157,24 @@ pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
     {
         let _ = app;
         json!({ "success": false, "error": "Admin relaunch is Windows-only" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ADMIN_RELAUNCH_SCRIPT;
+
+    #[test]
+    fn admin_relaunch_passes_exe_via_environment_not_interpolation() {
+        // Healthy path preserved: still Start-Process with elevation.
+        assert!(ADMIN_RELAUNCH_SCRIPT.starts_with("Start-Process -FilePath "));
+        assert!(ADMIN_RELAUNCH_SCRIPT.ends_with(" -Verb RunAs"));
+        // The path itself is never spliced into the script text, so `$`,
+        // `$(...)` and backticks in the install path cannot be expanded.
+        assert_eq!(
+            ADMIN_RELAUNCH_SCRIPT,
+            "Start-Process -FilePath $env:BEEP_RELAUNCH_EXE -Verb RunAs"
+        );
+        assert!(!ADMIN_RELAUNCH_SCRIPT.contains("{}"));
     }
 }
