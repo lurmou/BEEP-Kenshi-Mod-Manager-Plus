@@ -193,6 +193,12 @@ fn strip_extended_prefix(path: &Path) -> PathBuf {
     }
 }
 
+/// Fixed `cmd /C` line for junction creation; link and target arrive via
+/// the BEEP_MKLINK_LINK / BEEP_MKLINK_TARGET environment variables.
+#[cfg(windows)]
+const MKLINK_JUNCTION_RAW: &str =
+    "/D /C \"mklink /J \"%BEEP_MKLINK_LINK%\" \"%BEEP_MKLINK_TARGET%\"\"";
+
 /// Create an NTFS Directory Junction on Windows. Unlike directory symlinks,
 /// junctions do not require SeCreateSymbolicLinkPrivilege (admin / Developer
 /// Mode) and work across local volumes.
@@ -211,11 +217,16 @@ fn create_dir_junction(target: &Path, link: &Path) -> std::io::Result<()> {
         ));
     }
 
-    // Wrap the full mklink invocation in outer quotes for `cmd /C` so spaces
-    // and special characters inside quoted paths are preserved verbatim.
-    let raw = format!("/D /C \"mklink /J \"{link_str}\" \"{target_str}\"\"");
+    // Paths reach cmd through the environment, never through interpolation:
+    // cmd expands `%VAR%` even inside double quotes, so a mod or game folder
+    // named e.g. `%TEMP%` would be rewritten to a different path. The value
+    // substituted for %BEEP_MKLINK_*% is not rescanned, and the `"` rejection
+    // above keeps an expanded value from breaking out of its quotes. The
+    // outer quotes keep spaces and special characters verbatim, as before.
     let output = std::process::Command::new("cmd")
-        .raw_arg(raw)
+        .raw_arg(MKLINK_JUNCTION_RAW)
+        .env("BEEP_MKLINK_LINK", &clean_link)
+        .env("BEEP_MKLINK_TARGET", &clean_target)
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
 
@@ -763,6 +774,28 @@ mod tests {
         assert_eq!(rm["skipped"].as_array().unwrap().len(), 1);
         assert!(game_dir.join("Mods").is_dir());
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_paths_with_percent_var_names_are_not_expanded() {
+        // cmd expands %VAR% even inside quotes; a folder literally named
+        // %TEMP% must reach mklink verbatim (paths go via the environment).
+        let base = temp_dir("junction-percent");
+        let target = base.join("%TEMP%").join("workshop mod");
+        let link = base.join("Mods").join("%PATH% mod");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        fs::write(target.join("Percent.mod"), b"payload").unwrap();
+
+        create_dir_junction(&target, &link).expect("junction should succeed");
+
+        assert_eq!(
+            fs::read(link.join("Percent.mod")).unwrap(),
+            b"payload",
+            "junction must point at the literal %TEMP% folder"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 }
