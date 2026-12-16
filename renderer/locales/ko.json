@@ -835,6 +835,8 @@
   "extensions.installing": "설치 중…",
   "extensions.installBtn": "Unilang 설치",
   "extensions.releasesBtn": "릴리스",
+  "extensions.importLocalBtn": "로컬 파일 가져오기",
+  "extensions.unilangImported": "로컬 Unilang {version}을(를) 가져왔습니다.",
   "extensions.updateAvailHint": "새 Unilang v{latest} 사용 가능 (현재 v{current}).",
   "extensions.updating": "업데이트 중…",
   "extensions.updateBtn": "v{latest} 업데이트",

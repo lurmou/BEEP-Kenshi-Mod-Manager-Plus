@@ -120,6 +120,7 @@ fn main() {
             commands_ecosystem::eco_translate_cancel,
             commands_ecosystem::check_unilang_update,
             commands_ecosystem::install_unilang_extension,
+            commands_ecosystem::import_local_unilang_exe,
             updater::check_for_update,
             updater::download_update,
             mods::discover_mods,

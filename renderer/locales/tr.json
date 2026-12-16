@@ -835,6 +835,8 @@
   "extensions.installing": "Kuruluyor…",
   "extensions.installBtn": "Unilang'ı Kur",
   "extensions.releasesBtn": "Sürümler",
+  "extensions.importLocalBtn": "Yerel Dosya İçe Aktar",
+  "extensions.unilangImported": "Yerel Unilang {version} içe aktarıldı.",
   "extensions.updateAvailHint": "Yeni Unilang v{latest} mevcut (geçerli: v{current}).",
   "extensions.updating": "Güncelleniyor…",
   "extensions.updateBtn": "v{latest} Sürümüne Güncelle",

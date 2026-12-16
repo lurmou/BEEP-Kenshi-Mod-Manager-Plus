@@ -835,6 +835,8 @@
   "extensions.installing": "Installing…",
   "extensions.installBtn": "Install Unilang",
   "extensions.releasesBtn": "Releases",
+  "extensions.importLocalBtn": "Import Local File",
+  "extensions.unilangImported": "Imported local Unilang {version}.",
   "extensions.updateAvailHint": "New Unilang v{latest} available (current v{current}).",
   "extensions.updating": "Updating…",
   "extensions.updateBtn": "Update v{latest}",

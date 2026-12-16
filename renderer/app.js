@@ -5491,6 +5491,39 @@ async function startOneClickInstallUnilang() {
   }
 }
 
+async function startImportLocalUnilang() {
+  if (unilangInstalling || !window.api.importLocalUnilangExe) return;
+  unilangInstalling = true;
+  renderTranslatePanels();
+
+  try {
+    const res = await window.api.importLocalUnilangExe();
+    if (res && (res.cancelled || res.canceled)) {
+      return;
+    }
+    if (res && res.ok) {
+      unilangInstallStatus = '';
+      unilangUpdateInfo = null;
+      setStatus(
+        t('extensions.unilangImported', { version: res.version || '' }).trim(),
+        'success',
+      );
+      await refreshTranslateProviders(true);
+    } else {
+      const errMsg = res?.error || t('extensions.installFailed');
+      unilangInstallStatus = errMsg;
+      setStatus(errMsg, 'error');
+    }
+  } catch (err) {
+    const errMsg = String(err?.message || err);
+    unilangInstallStatus = errMsg;
+    setStatus(errMsg, 'error');
+  } finally {
+    unilangInstalling = false;
+    renderTranslatePanels();
+  }
+}
+
 function appendTranslateSection(container = healthBody) {
   if (!window.api?.discoverTranslateProviders || !container) return;
   const section = document.createElement('div');
@@ -5532,9 +5565,19 @@ function appendTranslateSection(container = healthBody) {
     installBtn.disabled = unilangInstalling;
     actions.appendChild(installBtn);
 
+    const importLocalBtn = healthButton(
+      t('extensions.importLocalBtn'),
+      () => startImportLocalUnilang(),
+    );
+    importLocalBtn.disabled = unilangInstalling;
+    actions.appendChild(importLocalBtn);
+
+    const releasesUrl = currentLocale === 'zh'
+      ? 'https://gitee.com/lurmoumu/Unilang/releases'
+      : 'https://github.com/lurmou/Unilang/releases';
     const manualBtn = healthButton(
       t('extensions.releasesBtn'),
-      () => window.api.openExternal('https://github.com/lurmou/Unilang/releases'),
+      () => window.api.openExternal(releasesUrl),
     );
     actions.appendChild(manualBtn);
 
