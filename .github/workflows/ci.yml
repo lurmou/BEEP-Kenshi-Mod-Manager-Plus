@@ -117,6 +117,7 @@ jobs:
           node --check tools/stage-workshop.js
           node --check tools/test-selection.js
           node tools/test-selection.js
+          node tools/check-locales.js
 
       - name: Build
         run: npm run tauri:build

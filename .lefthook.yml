@@ -12,7 +12,7 @@ pre-commit:
       fail_text: "Run `cargo fmt --manifest-path src-tauri/Cargo.toml` to format Rust code."
     frontend-and-i18n:
       glob: "{renderer/**/*.{js,json,html},tools/*.js}"
-      run: node tools/test-selection.js
+      run: node tools/test-selection.js && node tools/check-locales.js
       fail_text: "Frontend selection or i18n integrity test failed."
     shellcheck:
       glob: "*.sh"
