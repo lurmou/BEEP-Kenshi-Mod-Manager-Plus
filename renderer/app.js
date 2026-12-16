@@ -6885,7 +6885,7 @@ function renderExtensionsModal() {
 function openExtensionsModal() {
   renderExtensionsModal();
   refreshTranslateProviders();
-  refreshExternalTools();
+  refreshExternalTools().catch(() => {});
   extensionsModal?.classList.remove('hidden');
   document.getElementById('extensions-close-btn')?.focus();
 }
@@ -7574,7 +7574,7 @@ function renderHealthModal() {
       badge: translateRunning
         ? (translatePct != null ? `${translatePct}%` : '…')
         : targetLang.toUpperCase(),
-      tone: translateRunning ? 'warning' : provider ? 'neutral' : 'neutral',
+      tone: translateRunning ? 'warning' : 'neutral',
     },
     {
       id: 'conflicts',
@@ -8028,10 +8028,10 @@ function openHealthModal() {
   updateHealthBadge();
   renderHealthModal();
   refreshTranslateProviders();
-  refreshExternalTools();
-  if (!autofixReport && !scanningAutofix) runAutofixScan({ silent: true });
-  if (!crashReport && !scanningCrashes) runCrashDiagnosis({ silent: true });
-  if ((!conflictData || conflictsStale) && !scanInProgress) runConflictCheck({ silent: true });
+  refreshExternalTools().catch(() => {});
+  if (!autofixReport && !scanningAutofix) runAutofixScan({ silent: true }).catch(() => {});
+  if (!crashReport && !scanningCrashes) runCrashDiagnosis({ silent: true }).catch(() => {});
+  if ((!conflictData || conflictsStale) && !scanInProgress) runConflictCheck({ silent: true }).catch(() => {});
   healthModal.classList.remove('hidden');
   document.getElementById('health-close-btn')?.focus();
 }

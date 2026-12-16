@@ -2475,6 +2475,19 @@ pub async fn import_local_unilang_exe(app: tauri::AppHandle) -> Value {
         None => return json!({ "ok": false, "cancelled": true }),
     };
 
+    // Version probing spawns the picked exe and waits for it, and the
+    // install step kills a running engine and copies the file: all blocking
+    // work, so keep it off the async runtime threads.
+    match tokio::task::spawn_blocking(move || import_local_unilang_exe_blocking(picked)).await {
+        Ok(result) => result,
+        Err(e) => json!({
+            "ok": false,
+            "error": format!("导入任务失败：{e}"),
+        }),
+    }
+}
+
+fn import_local_unilang_exe_blocking(picked: PathBuf) -> Value {
     let file_name = picked
         .file_name()
         .map(|s| s.to_string_lossy().to_lowercase())
@@ -3138,5 +3151,18 @@ mod tests {
             Some("https://example.test/0.1.0/sha")
         );
         assert_eq!(picked.releases_page, "https://example.test/releases/v0.1.0");
+    }
+
+    #[test]
+    fn import_local_unilang_rejects_desktop_build_and_unreadable_exe() {
+        let desktop = import_local_unilang_exe_blocking(PathBuf::from("unilang-desktop.exe"));
+        assert_eq!(desktop["ok"], false);
+        assert!(desktop["error"].as_str().unwrap().contains("桌面独立版"));
+
+        let missing = import_local_unilang_exe_blocking(PathBuf::from(
+            "beep-test-nonexistent-unilang.exe",
+        ));
+        assert_eq!(missing["ok"], false);
+        assert!(missing["error"].as_str().unwrap().contains("无法识别"));
     }
 }
