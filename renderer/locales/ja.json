@@ -835,6 +835,8 @@
   "extensions.installing": "インストール中…",
   "extensions.installBtn": "Unilang をインストール",
   "extensions.releasesBtn": "リリース一覧",
+  "extensions.importLocalBtn": "ローカルファイルをインポート",
+  "extensions.unilangImported": "ローカルの Unilang {version} をインポートしました。",
   "extensions.updateAvailHint": "新しい Unilang v{latest} が利用可能です（現在 v{current}）。",
   "extensions.updating": "アップデート中…",
   "extensions.updateBtn": "v{latest} に更新",

@@ -114,6 +114,7 @@
     ecoTranslateCancel: (providerId, jobId) => invoke('eco_translate_cancel', { providerId, jobId }),
     checkUnilangUpdate: () => invoke('check_unilang_update'),
     installUnilangExtension: () => invoke('install_unilang_extension'),
+    importLocalUnilangExe: () => invoke('import_local_unilang_exe'),
     onUnilangInstallProgress: (callback) => {
       const globalTauri = window.__TAURI__;
       if (globalTauri?.event?.listen) {

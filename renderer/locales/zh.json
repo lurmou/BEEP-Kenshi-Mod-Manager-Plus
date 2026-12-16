@@ -835,6 +835,8 @@
   "extensions.installing": "正在安装…",
   "extensions.installBtn": "一键安装 Unilang",
   "extensions.releasesBtn": "打开发布页",
+  "extensions.importLocalBtn": "导入本地文件",
+  "extensions.unilangImported": "已导入本地 Unilang {version}。",
   "extensions.updateAvailHint": "发现 Unilang 新版本 v{latest}（当前 v{current}），可点击右上角一键更新。",
   "extensions.updating": "正在更新…",
   "extensions.updateBtn": "更新至 v{latest}",

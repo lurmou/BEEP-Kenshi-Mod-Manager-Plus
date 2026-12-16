@@ -400,6 +400,13 @@ async fn ensure_endpoint(card: &AppCard) -> Result<ResolvedEndpoint, String> {
 
 #[command]
 pub async fn discover_translate_providers() -> Value {
+    if find_card("unilang").is_none() {
+        if let Some(exe) = detect_local_unilang_exe() {
+            if let Some(ver) = query_exe_version(&exe) {
+                let _ = write_unilang_app_card(&exe, &ver);
+            }
+        }
+    }
     let cards = load_app_cards();
     let mut providers = Vec::with_capacity(cards.len());
     for card in cards {
@@ -2302,17 +2309,16 @@ struct UnilangReleaseSource {
     source_name: &'static str,
 }
 
-async fn fetch_unilang_release_from(
-    client: &reqwest::Client,
-    api_url: &str,
+fn parse_unilang_release_item(
+    release: &Value,
     releases_page: &str,
     source_name: &'static str,
 ) -> Option<UnilangReleaseSource> {
-    let resp = client.get(api_url).send().await.ok()?;
-    if !resp.status().is_success() {
+    if release.get("draft").and_then(|v| v.as_bool()) == Some(true)
+        || release.get("prerelease").and_then(|v| v.as_bool()) == Some(true)
+    {
         return None;
     }
-    let release: Value = resp.json().await.ok()?;
     let version = release
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -2328,7 +2334,7 @@ async fn fetch_unilang_release_from(
         .cloned()
         .unwrap_or_default();
     let (asset_name, download_url) = pick_unilang_asset(&assets)?;
-    let sha256_url = pick_unilang_sha256_url(&assets, &asset_name);
+    let sha256_url = pick_unilang_sha256_url(&assets, &asset_name)?;
     let html_url = release
         .get("html_url")
         .and_then(|v| v.as_str())
@@ -2339,10 +2345,50 @@ async fn fetch_unilang_release_from(
         version,
         asset_name,
         download_url,
-        sha256_url,
+        sha256_url: Some(sha256_url),
         releases_page: html_url,
         source_name,
     })
+}
+
+fn pick_best_unilang_release(
+    payload: &Value,
+    releases_page: &str,
+    source_name: &'static str,
+) -> Option<UnilangReleaseSource> {
+    if let Some(arr) = payload.as_array() {
+        let mut best: Option<UnilangReleaseSource> = None;
+        for item in arr {
+            let Some(cand) = parse_unilang_release_item(item, releases_page, source_name) else {
+                continue;
+            };
+            let take = match &best {
+                None => true,
+                Some(cur) => {
+                    compare_semver(&cand.version, &cur.version) == std::cmp::Ordering::Greater
+                }
+            };
+            if take {
+                best = Some(cand);
+            }
+        }
+        return best;
+    }
+    parse_unilang_release_item(payload, releases_page, source_name)
+}
+
+async fn fetch_unilang_release_from(
+    client: &reqwest::Client,
+    api_url: &str,
+    releases_page: &str,
+    source_name: &'static str,
+) -> Option<UnilangReleaseSource> {
+    let resp = client.get(api_url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let payload: Value = resp.json().await.ok()?;
+    pick_best_unilang_release(&payload, releases_page, source_name)
 }
 
 async fn resolve_unilang_sources(app: &tauri::AppHandle) -> Vec<UnilangReleaseSource> {
@@ -2357,8 +2403,10 @@ async fn resolve_unilang_sources(app: &tauri::AppHandle) -> Vec<UnilangReleaseSo
     let Ok(client) = builder.build() else {
         return Vec::new();
     };
-    let gh_api = format!("https://api.github.com/repos/{UNILANG_GITHUB_REPO}/releases/latest");
-    let gitee_api = format!("https://gitee.com/api/v5/repos/{UNILANG_GITEE_REPO}/releases/latest");
+    let gh_api = format!("https://api.github.com/repos/{UNILANG_GITHUB_REPO}/releases?per_page=8");
+    let gitee_api = format!(
+        "https://gitee.com/api/v5/repos/{UNILANG_GITEE_REPO}/releases?page=1&per_page=8&direction=desc"
+    );
     let gitee_page = format!("https://gitee.com/{UNILANG_GITEE_REPO}/releases");
 
     let (gh, gitee) = futures_util::future::join(
@@ -2394,10 +2442,94 @@ fn detect_local_unilang_exe() -> Option<PathBuf> {
             }
         }
     }
-    let dir = unilang_install_dir()?;
     let bin = if cfg!(windows) { "unilang.exe" } else { "unilang" };
-    let p = dir.join(bin);
-    if p.is_file() { Some(p) } else { None }
+    if let Some(dir) = unilang_install_dir() {
+        let p = dir.join(bin);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(cur_exe) = std::env::current_exe() {
+        if let Some(parent) = cur_exe.parent() {
+            let p = parent.join(bin);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+#[command]
+pub async fn import_local_unilang_exe(app: tauri::AppHandle) -> Value {
+    use tauri_plugin_dialog::DialogExt;
+
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut builder = app.dialog().file();
+    #[cfg(windows)]
+    {
+        builder = builder.add_filter("Unilang Engine (unilang.exe)", ["exe"].as_slice());
+    }
+    let picked = match builder.blocking_pick_file().and_then(|p| p.into_path().ok()) {
+        Some(p) => p,
+        None => return json!({ "ok": false, "cancelled": true }),
+    };
+
+    let file_name = picked
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if file_name.contains("desktop") {
+        return json!({
+            "ok": false,
+            "error": "你选择的是桌面独立版（unilang-desktop.exe），直接双击即可打开窗口；若要接入 BEEP 自动翻译，请选择命令行引擎 unilang.exe。",
+        });
+    }
+
+    let Some(version) = query_exe_version(&picked) else {
+        return json!({
+            "ok": false,
+            "error": "无法识别该可执行文件的版本号，请确认选择的是 Unilang 命令行引擎（unilang.exe）。",
+        });
+    };
+
+    let Some(install_dir) = unilang_install_dir() else {
+        return json!({
+            "ok": false,
+            "error": "无法定位本地安装目录（LOCALAPPDATA）",
+        });
+    };
+    if let Err(e) = fs::create_dir_all(&install_dir) {
+        return json!({
+            "ok": false,
+            "error": format!("创建安装目录失败：{e}"),
+        });
+    }
+
+    let bin_name = if cfg!(windows) { "unilang.exe" } else { "unilang" };
+    let target_exe = install_dir.join(bin_name);
+    if picked != target_exe {
+        stop_running_unilang();
+        if let Err(e) = fs::copy(&picked, &target_exe) {
+            return json!({
+                "ok": false,
+                "error": format!("复制 unilang.exe 失败：{e}"),
+            });
+        }
+    }
+
+    if let Err(e) = write_unilang_app_card(&target_exe, &version) {
+        return json!({
+            "ok": false,
+            "error": e,
+        });
+    }
+
+    json!({
+        "ok": true,
+        "version": version,
+        "exePath": target_exe.to_string_lossy(),
+    })
 }
 
 fn query_exe_version(exe: &Path) -> Option<String> {
@@ -2944,5 +3076,67 @@ mod tests {
         });
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pick_best_unilang_release_skips_incomplete_and_picks_highest_semver() {
+        let exe_name = if cfg!(windows) {
+            "unilang.exe"
+        } else {
+            "unilang-linux-x64"
+        };
+        let sha_name = format!("{exe_name}.sha256");
+
+        // Simulates Gitee where v0.2.0 only has source tarballs (failed sync),
+        // while v0.1.0 has both the binary and its .sha256 checksum.
+        let payload = serde_json::json!([
+            {
+                "tag_name": "v0.3.0-beta.1",
+                "prerelease": true,
+                "assets": [
+                    { "name": exe_name, "browser_download_url": "https://example.test/0.3.0/exe" },
+                    { "name": sha_name, "browser_download_url": "https://example.test/0.3.0/sha" }
+                ]
+            },
+            {
+                "tag_name": "v0.2.0",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                    { "name": "v0.2.0.zip", "browser_download_url": "https://example.test/0.2.0/src.zip" }
+                ]
+            },
+            {
+                "tag_name": "v0.1.5",
+                "assets": [
+                    { "name": exe_name, "browser_download_url": "https://example.test/0.1.5/exe" }
+                ]
+            },
+            {
+                "tag_name": "v0.1.0",
+                "html_url": "https://example.test/releases/v0.1.0",
+                "assets": [
+                    { "name": exe_name, "browser_download_url": "https://example.test/0.1.0/exe" },
+                    { "name": sha_name, "browser_download_url": "https://example.test/0.1.0/sha" }
+                ]
+            },
+            {
+                "tag_name": "v0.0.9",
+                "assets": [
+                    { "name": exe_name, "browser_download_url": "https://example.test/0.0.9/exe" },
+                    { "name": sha_name, "browser_download_url": "https://example.test/0.0.9/sha" }
+                ]
+            }
+        ]);
+
+        let picked = pick_best_unilang_release(&payload, "https://example.test/releases", "Gitee")
+            .expect("should fall back to complete v0.1.0");
+        assert_eq!(picked.version, "v0.1.0");
+        assert_eq!(picked.download_url, "https://example.test/0.1.0/exe");
+        assert_eq!(
+            picked.sha256_url.as_deref(),
+            Some("https://example.test/0.1.0/sha")
+        );
+        assert_eq!(picked.releases_page, "https://example.test/releases/v0.1.0");
     }
 }
