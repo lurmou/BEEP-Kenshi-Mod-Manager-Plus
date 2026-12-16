@@ -98,7 +98,8 @@ function detectCachedSteamAccount(steamCmdPath) {
 function runStep(label, cmd, args, opts = {}) {
   console.log(`\n==> ${label}`);
   if (opts.dryRun) {
-    console.log(`  [dry-run] ${cmd} ${args.join(' ')}`);
+    const shown = args.map((a, i) => (args[i - 1] === '+login' ? '<account>' : a));
+    console.log(`  [dry-run] ${cmd} ${shown.join(' ')}`);
     return;
   }
   const env = { ...process.env, ...(opts.env || {}) };
@@ -157,7 +158,7 @@ function main() {
   const vdfPath = path.join(ROOT, 'dist-tauri', 'workshop-update.vdf');
 
   console.log(`Release target : ${tag} (${REPO})`);
-  console.log(`Workshop upload: ${opts.skipWorkshop ? 'skipped' : `${steamCmd} (account: ${steamAccount})`}`);
+  console.log(`Workshop upload: ${opts.skipWorkshop ? 'skipped' : `${steamCmd} (account configured)`}`);
 
   if (!opts.skipBuild) {
     runStep('1/5 Build Tauri release binary', npmCmd, ['run', 'tauri:build'], {
