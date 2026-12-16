@@ -3131,7 +3131,7 @@ mod tests {
 
         let picked = pick_best_unilang_release(&payload, "https://example.test/releases", "Gitee")
             .expect("should fall back to complete v0.1.0");
-        assert_eq!(picked.version, "0.1.0");
+        assert_eq!(picked.version, "v0.1.0");
         assert_eq!(picked.download_url, "https://example.test/0.1.0/exe");
         assert_eq!(
             picked.sha256_url.as_deref(),
