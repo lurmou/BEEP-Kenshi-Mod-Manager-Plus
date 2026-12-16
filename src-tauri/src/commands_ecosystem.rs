@@ -2442,6 +2442,55 @@ fn sha256_file_hex(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// Fail-closed SHA-256 verification for a downloaded Unilang executable.
+///
+/// The binary is executed (`--version` smoke test) and registered as a
+/// translation provider right after install, so "checksum unavailable"
+/// must never be treated as "checksum verified": a mirror that publishes
+/// no `.sha256` asset, a failed fetch, a non-success status, or an
+/// unreadable/empty checksum body all reject this source, and the caller
+/// falls through to the next mirror. This mirrors the self-updater's
+/// refusal to install an unsigned archive (updater.rs); same-origin
+/// checksums only prove the bytes match what that origin published, so a
+/// publisher signature remains the stronger long-term anchor.
+async fn verify_unilang_download_sha256(
+    client: &reqwest::Client,
+    sha256_url: Option<&str>,
+    path: &Path,
+) -> Result<(), String> {
+    let Some(url) = sha256_url else {
+        return Err("该源未发布 SHA-256 校验文件，已拒绝安装未校验的可执行文件".to_string());
+    };
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("获取 SHA-256 校验文件失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "获取 SHA-256 校验文件失败：HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取 SHA-256 校验文件失败：{e}"))?;
+    let expected = text
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    if expected.is_empty() {
+        return Err("SHA-256 校验文件为空，已拒绝安装未校验的可执行文件".to_string());
+    }
+    let actual = sha256_file_hex(path)?;
+    if expected != actual {
+        return Err("文件 SHA-256 校验失败".to_string());
+    }
+    Ok(())
+}
+
 #[command]
 pub async fn check_unilang_update(app: tauri::AppHandle) -> Value {
     let local_exe = detect_local_unilang_exe();
@@ -2619,23 +2668,18 @@ pub async fn install_unilang_extension(app: tauri::AppHandle) -> Value {
             }
         };
 
-        // Same-origin SHA-256 verification when published alongside the binary.
-        if let Some(ref sha_url) = src.sha256_url {
-            if let Ok(sha_resp) = meta_client.get(sha_url).send().await {
-                if sha_resp.status().is_success() {
-                    if let Ok(sha_text) = sha_resp.text().await {
-                        let expected = sha_text.split_whitespace().next().unwrap_or("").to_lowercase();
-                        match sha256_file_hex(&tmp_exe) {
-                            Ok(actual) if !expected.is_empty() && expected == actual => {}
-                            _ => {
-                                let _ = fs::remove_file(&tmp_exe);
-                                last_err = format!("{} 文件 SHA-256 校验失败", src.source_name);
-                                continue;
-                            }
-                        }
-                    }
-                }
-            }
+        // Same-origin SHA-256 verification, fail-closed: an unavailable
+        // checksum rejects this source instead of installing unverified.
+        if let Err(e) = verify_unilang_download_sha256(
+            &meta_client,
+            src.sha256_url.as_deref(),
+            &tmp_exe,
+        )
+        .await
+        {
+            let _ = fs::remove_file(&tmp_exe);
+            last_err = format!("{} {e}", src.source_name);
+            continue;
         }
 
         chosen_source = Some(src);
@@ -2803,5 +2847,102 @@ mod tests {
         let b2 = aimd.on_rate_limit();
         assert_eq!(aimd.limit, 2);
         assert!(b2 > b1);
+    }
+
+    fn spawn_sha256_mock(status_line: &'static str, body: String) -> String {
+        use std::io::{Read as IoRead, Write as IoWrite};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let body = body.clone();
+                std::thread::spawn(move || {
+                    let mut sock = stream;
+                    let mut req_buf = [0u8; 1024];
+                    let _ = sock.read(&mut req_buf);
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes());
+                    let _ = sock.flush();
+                });
+            }
+        });
+        format!("http://127.0.0.1:{}/unilang.exe.sha256", addr.port())
+    }
+
+    #[test]
+    fn unilang_sha256_verification_is_fail_closed() {
+        let dir = std::env::temp_dir().join(format!(
+            "beep-eco-sha-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("unilang.exe");
+        fs::write(&exe, b"MZ fake unilang binary").unwrap();
+        let good = sha256_file_hex(&exe).unwrap();
+
+        tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+            // No checksum asset published by this mirror: reject.
+            assert!(
+                verify_unilang_download_sha256(&client, None, &exe)
+                    .await
+                    .is_err()
+            );
+
+            // Checksum fetch fails (connection refused): reject, not skip.
+            let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let dead_url = format!(
+                "http://127.0.0.1:{}/unilang.exe.sha256",
+                dead.local_addr().unwrap().port()
+            );
+            drop(dead);
+            assert!(
+                verify_unilang_download_sha256(&client, Some(&dead_url), &exe)
+                    .await
+                    .is_err()
+            );
+
+            // Checksum endpoint returns an error status: reject.
+            let not_found = spawn_sha256_mock("404 Not Found", "not found".to_string());
+            assert!(
+                verify_unilang_download_sha256(&client, Some(&not_found), &exe)
+                    .await
+                    .is_err()
+            );
+
+            // Empty checksum body: reject.
+            let empty = spawn_sha256_mock("200 OK", String::new());
+            assert!(
+                verify_unilang_download_sha256(&client, Some(&empty), &exe)
+                    .await
+                    .is_err()
+            );
+
+            // Mismatched checksum: reject.
+            let wrong = spawn_sha256_mock("200 OK", "0".repeat(64));
+            assert!(
+                verify_unilang_download_sha256(&client, Some(&wrong), &exe)
+                    .await
+                    .is_err()
+            );
+
+            // Matching checksum (sha256sum-style body): accept.
+            let ok = spawn_sha256_mock("200 OK", format!("{good}  unilang.exe\n"));
+            assert!(
+                verify_unilang_download_sha256(&client, Some(&ok), &exe)
+                    .await
+                    .is_ok()
+            );
+        });
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
