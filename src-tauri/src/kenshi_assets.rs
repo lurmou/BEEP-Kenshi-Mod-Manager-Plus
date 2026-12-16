@@ -371,8 +371,23 @@ pub fn extract_printf_and_brace_placeholders(text: &str) -> Vec<String> {
             if i < len
                 && matches!(
                     bytes[i],
-                    b'd' | b'i' | b'o' | b'u' | b'x' | b'X' | b'e' | b'E' | b'f' | b'F' | b'g'
-                        | b'G' | b'a' | b'A' | b'c' | b's' | b'p' | b'n'
+                    b'd' | b'i'
+                        | b'o'
+                        | b'u'
+                        | b'x'
+                        | b'X'
+                        | b'e'
+                        | b'E'
+                        | b'f'
+                        | b'F'
+                        | b'g'
+                        | b'G'
+                        | b'a'
+                        | b'A'
+                        | b'c'
+                        | b's'
+                        | b'p'
+                        | b'n'
                 )
             {
                 i += 1;
@@ -744,21 +759,23 @@ pub fn extract_layout_strings(xml_bytes: &[u8]) -> Result<Vec<String>, String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
-                if e.name().as_ref().eq_ignore_ascii_case(b"Property") {
+                if e.name().as_ref().eq_ignore_ascii_case("Property") {
                     let mut key_match = false;
                     let mut val_opt: Option<String> = None;
                     for attr in e.attributes().flatten() {
                         let k = attr.key.as_ref();
-                        if k.eq_ignore_ascii_case(b"key") {
-                            if let Ok(v) = attr.unescape_value() {
+                        if k.eq_ignore_ascii_case("key") {
+                            if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            {
                                 if v.eq_ignore_ascii_case("Caption")
                                     || v.eq_ignore_ascii_case("ToolTip")
                                 {
                                     key_match = true;
                                 }
                             }
-                        } else if k.eq_ignore_ascii_case(b"value") {
-                            if let Ok(v) = attr.unescape_value() {
+                        } else if k.eq_ignore_ascii_case("value") {
+                            if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            {
                                 val_opt = Some(v.into_owned());
                             }
                         }
@@ -795,7 +812,7 @@ pub fn rewrite_layout_xml(
         match reader.read_event_into(&mut buf) {
             Ok(Event::Eof) => break,
             Ok(Event::Start(ref e)) => {
-                if e.name().as_ref().eq_ignore_ascii_case(b"Property") {
+                if e.name().as_ref().eq_ignore_ascii_case("Property") {
                     let (elem, did) = rewrite_property_tag(e, translations);
                     if did {
                         replaced += 1;
@@ -810,7 +827,7 @@ pub fn rewrite_layout_xml(
                 }
             }
             Ok(Event::Empty(ref e)) => {
-                if e.name().as_ref().eq_ignore_ascii_case(b"Property") {
+                if e.name().as_ref().eq_ignore_ascii_case("Property") {
                     let (elem, did) = rewrite_property_tag(e, translations);
                     if did {
                         replaced += 1;
@@ -846,11 +863,11 @@ fn rewrite_property_tag<'a>(
     let mut attrs: Vec<(String, String)> = Vec::new();
 
     for attr in e.attributes().flatten() {
-        let k = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
+        let k = attr.key.as_ref().to_string();
         let v = attr
-            .unescape_value()
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map(|c| c.into_owned())
-            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
+            .unwrap_or_else(|_| attr.value.into_owned());
         if k.eq_ignore_ascii_case("key")
             && (v.eq_ignore_ascii_case("Caption") || v.eq_ignore_ascii_case("ToolTip"))
         {
@@ -862,7 +879,7 @@ fn rewrite_property_tag<'a>(
     }
 
     let mut replaced = false;
-    let mut out_elem = BytesStart::new(String::from_utf8_lossy(e.name().as_ref()).into_owned());
+    let mut out_elem = BytesStart::new(e.name().as_ref().to_string());
     let new_val_opt = if key_match {
         orig_val.as_deref().and_then(|src| {
             let norm = normalize_asset_text(src);
@@ -1248,22 +1265,21 @@ pub fn deploy_extended_assets(
     let mut lookup_by_norm: HashMap<String, String> = HashMap::new();
 
     // Seed from existing manifest cache
-    let register_all = |src: &str,
-                        manifest: &mut AssetsManifest,
-                        lookup: &mut HashMap<String, String>| {
-        let norm = normalize_asset_text(src);
-        let h = sha256_hex(norm.as_bytes());
-        if let Some(tr) = new_translations_by_norm.get(&norm) {
-            if !tr.trim().is_empty() {
-                manifest.translations.insert(h, tr.clone());
-                lookup.insert(norm, tr.clone());
-                return;
+    let register_all =
+        |src: &str, manifest: &mut AssetsManifest, lookup: &mut HashMap<String, String>| {
+            let norm = normalize_asset_text(src);
+            let h = sha256_hex(norm.as_bytes());
+            if let Some(tr) = new_translations_by_norm.get(&norm) {
+                if !tr.trim().is_empty() {
+                    manifest.translations.insert(h, tr.clone());
+                    lookup.insert(norm, tr.clone());
+                    return;
+                }
             }
-        }
-        if let Some(cached) = manifest.translations.get(&h) {
-            lookup.insert(norm, cached.clone());
-        }
-    };
+            if let Some(cached) = manifest.translations.get(&h) {
+                lookup.insert(norm, cached.clone());
+            }
+        };
 
     for mo in &scan.mo_targets {
         for e in &mo.entries {
@@ -1493,7 +1509,10 @@ mod tests {
 
     #[test]
     fn placeholder_guard_rejects_mismatched_printf() {
-        assert!(placeholders_match("Found %d items in %s", "在 %s 中找到 %d 项"));
+        assert!(placeholders_match(
+            "Found %d items in %s",
+            "在 %s 中找到 %d 项"
+        ));
         // Note: order differs but multiset differs? Wait: %d + %s vs %s + %d have the same multiset!
         assert!(placeholders_match("Found %d items", "找到 %d 项"));
         assert!(!placeholders_match("Found %d items", "找到 %s 项"));
@@ -1515,7 +1534,10 @@ mod tests {
         let mut tr = HashMap::new();
         tr.insert("Save & Exit".into(), "保存 & 退出".into());
         // Missing #{Cancel} token -> must be rejected by mygui_tokens_match!
-        tr.insert("#FF0000Warning: #{Cancel}".into(), "#FF0000警告：取消".into());
+        tr.insert(
+            "#FF0000Warning: #{Cancel}".into(),
+            "#FF0000警告：取消".into(),
+        );
 
         let (out, count) = rewrite_layout_xml(xml, &tr).expect("rewrite");
         assert_eq!(count, 1);

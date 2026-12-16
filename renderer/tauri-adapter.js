@@ -93,6 +93,9 @@
     }),
 
     detectSteam: () => invoke('detect_steam'),
+    checkSteamUgcReady: (gamePath) => invoke('check_steam_ugc_ready', { gamePath }),
+    subscribeWorkshopItems: (gamePath, workshopIds) => invoke('subscribe_workshop_items', { gamePath, workshopIds }),
+    unsubscribeWorkshopItems: (gamePath, workshopIds) => invoke('unsubscribe_workshop_items', { gamePath, workshopIds }),
     fetchWorkshopDetails: (workshopIds) => invoke('fetch_workshop_details', { workshopIds }),
     fetchSteamCollection: (input) => invoke('fetch_steam_collection', { input }),
     findMissingDependencies: (requests) => invoke('find_missing_dependencies', { requests }),
@@ -137,6 +140,8 @@
       }
       return subscribable('translateProgress')(callback);
     },
+    getAppVersion: () => invoke('get_app_version'),
+    createDesktopShortcut: () => invoke('create_desktop_shortcut'),
     checkForUpdate: () => invoke('check_for_update'),
     downloadUpdate: (downloadUrl) => invoke('download_update', { downloadUrl }),
     testProxy: (proxy) => invoke('test_proxy', { proxy }),
@@ -166,6 +171,37 @@
     invalidateConflictCache: () => invoke('invalidate_conflict_cache'),
     diffSector: (zonePath, gamePath, zx, zy) => invoke('diff_sector', { zonePath, gamePath, zx, zy }),
     diffSectorConflict: (zonePathsByMod, gamePath, zx, zy) => invoke('diff_sector_conflict', { zonePathsByMod, gamePath, zx, zy }),
+    diagnoseCrashes: (gamePath, mods) => invoke('diagnose_crashes', { gamePath, mods }),
+    scanDanglingReferences: (gamePath, activeMods) => invoke('scan_dangling_references', { gamePath, activeMods }),
+    generateAutofixPatch: (gamePath, activeMods) => invoke('generate_autofix_patch', { gamePath, activeMods }),
+    detectExternalTools: (gamePath, steamPath, customPatcherPath) => invoke('detect_external_tools', {
+      gamePath,
+      steamPath: steamPath || null,
+      customPatcherPath: customPatcherPath || null,
+    }),
+    runKenshiPatcher: (exePath, action, modFilenames, gamePath, steamPath) => invoke('run_kenshi_patcher', {
+      exePath,
+      action,
+      modFilenames: modFilenames || [],
+      gamePath: gamePath || null,
+      steamPath: steamPath || null,
+    }),
+    launchKenshiFixer: (exePath, gamePath, steamPath) => invoke('launch_kenshi_fixer', {
+      exePath,
+      gamePath: gamePath || null,
+      steamPath: steamPath || null,
+    }),
+    installDotnet9Desktop: () => invoke('install_dotnet9_desktop'),
+    onDotnetInstallProgress: (callback) => {
+      const globalTauri = window.__TAURI__;
+      if (globalTauri?.event?.listen) {
+        const unlisten = globalTauri.event.listen('dotnet-install-progress', (event) => {
+          callback(event.payload);
+        });
+        return () => { unlisten.then((fn) => fn()); };
+      }
+      return () => {};
+    },
     onWorkerProgress: (callback) => {
       workerProgressListeners.add(callback);
       return () => { workerProgressListeners.delete(callback); };

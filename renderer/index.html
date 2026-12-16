@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: atom: asset: http://asset.localhost; frame-src 'self' https://steamcommunity.com https://www.nexusmods.com;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file: atom: asset: http://asset.localhost; frame-src 'self' https://steamcommunity.com https://www.nexusmods.com;">
   <title>BEEP Kenshi Mod Manager Plus</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -107,16 +107,16 @@
       </div>
       <div class="toolbar-right">
         <div class="btn-group">
+          <button id="ai-sort-menu-btn" class="btn btn-ai-sort dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.aiSortTooltip" title="Quick Sort or AI-assisted load order sorting">
+            <span class="ai-sort-spark" aria-hidden="true">&#10022;</span>
+            <span data-i18n="toolbar.aiSort">AI Sort</span>
+          </button>
+        </div>
+        <div class="btn-group">
           <button id="health-btn" class="btn health-btn" data-i18n-title="health.tooltip" title="Check the health of your mod list">
             <span data-i18n="health.title">Health</span>
             <span id="health-badge" class="health-badge hidden"></span>
           </button>
-        </div>
-        <div class="btn-group">
-          <button id="generate-conflicts-btn" class="btn" data-i18n="toolbar.checkConflicts">Check Conflicts</button>
-        </div>
-        <div class="btn-group">
-          <button id="ai-sort-menu-btn" class="btn dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n="toolbar.aiSort">Sort</button>
         </div>
         <div class="btn-group">
           <button id="extensions-btn" class="btn" data-i18n="toolbar.extensions" data-i18n-title="extensions.tooltip" title="Manage local extensions">Extensions</button>
@@ -130,11 +130,20 @@
           <button id="more-menu-btn" class="btn btn-icon dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.more" title="More" aria-label="More">&#8943;</button>
         </div>
 
-        <div id="ai-sort-menu" class="dropdown hidden">
-          <button id="quick-sort-btn" class="dropdown-item" data-i18n="toolbar.quickSort">Quick Sort (Tags &amp; Rules)</button>
+        <div id="ai-sort-menu" class="dropdown ai-sort-dropdown hidden">
+          <button id="quick-sort-btn" class="dropdown-item dropdown-item-rich">
+            <span class="dropdown-item-title" data-i18n="toolbar.quickSort">Quick Sort (Tags &amp; Rules)</span>
+            <span class="dropdown-item-sub" data-i18n="toolbar.quickSortDesc">Auto-categorize locally by Steam tags &amp; rules</span>
+          </button>
           <div class="dropdown-sep"></div>
-          <button id="ai-export-btn" class="dropdown-item" data-i18n="toolbar.aiExport">AI Sort Export</button>
-          <button id="ai-import-btn" class="dropdown-item" data-i18n="toolbar.aiImport">AI Sort Import</button>
+          <button id="ai-export-btn" class="dropdown-item dropdown-item-rich">
+            <span class="dropdown-item-title" data-i18n="toolbar.aiExport">AI Sort Export</span>
+            <span class="dropdown-item-sub" data-i18n="toolbar.aiExportDesc">Bundle deps &amp; conflicts prompt for any AI</span>
+          </button>
+          <button id="ai-import-btn" class="dropdown-item dropdown-item-rich">
+            <span class="dropdown-item-title" data-i18n="toolbar.aiImport">AI Sort Import</span>
+            <span class="dropdown-item-sub" data-i18n="toolbar.aiImportDesc">Paste AI result to apply categories &amp; order</span>
+          </button>
         </div>
 
         <div id="more-menu" class="dropdown hidden">
@@ -153,6 +162,7 @@
           <div class="dropdown-sep"></div>
           <button id="settings-btn" class="dropdown-item" data-i18n="toolbar.folderSetup">Folder Setup</button>
           <button id="refresh-btn" class="dropdown-item" data-i18n="toolbar.refresh">Refresh</button>
+          <button id="create-shortcut-btn" class="dropdown-item" data-i18n="toolbar.createShortcut">Create Desktop Shortcut</button>
           <button id="github-btn" class="dropdown-item" data-i18n="toolbar.github">GitHub</button>
           <button id="update-btn" class="dropdown-item" data-i18n="toolbar.update">Check for updates</button>
         </div>
@@ -405,7 +415,6 @@ Test.mod</pre>
             <div id="uncat-warning-popover" class="uncat-warning-popover hidden"></div>
           </div>
         </div>
-        <div id="multi-select-bar" class="multi-select-bar hidden"></div>
         <div id="category-columns" class="category-columns"></div>
       </div>
     </div>
@@ -439,6 +448,7 @@ Test.mod</pre>
     <div id="mod-context-link-separator" class="context-separator hidden"></div>
     <div id="mod-context-create-links" class="context-item hidden" data-i18n="context.createLinks">Link to Game Folder</div>
     <div id="mod-context-remove-links" class="context-item hidden" data-i18n="context.removeLinks">Unlink from Game Folder</div>
+    <div id="mod-context-unsubscribe-workshop" class="context-item context-item-danger hidden" data-i18n="context.unsubscribeWorkshop">Unsubscribe from Steam Workshop</div>
     <div id="mod-context-send-sep" class="context-separator"></div>
     <div id="mod-context-send-row" class="context-move-to-row">
       <label class="context-label" data-i18n="context.sendTo">Send to #</label>
@@ -658,6 +668,14 @@ Test.mod</pre>
           <option value="200">200 px</option>
           <option value="240">240 px</option>
           <option value="280">280 px</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <label for="set-pinned-uncat-side" data-i18n="settings.pinnedUncatSide">Pinned Uncategorized panel side</label>
+        <select id="set-pinned-uncat-side" class="setting-select">
+          <option value="left" data-i18n="settings.sideLeft">Left</option>
+          <option value="right" data-i18n="settings.sideRight">Right</option>
         </select>
       </div>
 

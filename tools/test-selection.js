@@ -19,6 +19,8 @@ const {
   computeImportedDiffActiveRemovals,
   modMatchesQuery,
   modMatchesFacet,
+  dependencyPool,
+  resolveDependencyMod,
 } = require('../renderer/selection-helpers.js');
 const {
   classifyModsForQuickSort,
@@ -445,7 +447,6 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   const zh = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'zh.json'), 'utf8'));
 
   const requiredIds = [
-    'multi-select-bar',
     'mod-context-enable',
     'mod-context-disable',
     'mod-context-toggle-separator',
@@ -534,12 +535,6 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     'context.enableSelectedCount',
     'context.disableSelectedCount',
     'context.clearSelection',
-    'multiSelect.selectedCount',
-    'multiSelect.breakdown',
-    'multiSelect.enableSelected',
-    'multiSelect.disableSelected',
-    'multiSelect.moveTo',
-    'multiSelect.clear',
     'status.enabledMods',
     'status.disabledMods',
     'status.movedMods',
@@ -626,6 +621,48 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     assert(typeof en[k] === 'string' && en[k].length > 0, `Missing en.json key: ${k}`);
     assert(typeof zh[k] === 'string' && zh[k].length > 0, `Missing zh.json key: ${k}`);
   }
+});
+
+test('resolveDependencyMod prefers exact filename over substring match', () => {
+  const isActiveSlot = (m) => Boolean(m.active) && !m.shadowed;
+  // Exact copy inactive, substring-extended copy active: the dependency is
+  // the exact (inactive) mod, not the unrelated active one.
+  let mods = [
+    { filename: 'MyLib.mod', active: true },
+    { filename: 'Lib.mod', active: false },
+  ];
+  assert.strictEqual(resolveDependencyMod(mods, 'Lib.mod', isActiveSlot).filename, 'Lib.mod');
+  assert.deepStrictEqual(
+    dependencyPool(mods, 'Lib.mod').map((m) => m.filename),
+    ['Lib.mod'],
+  );
+  // Exact copy active but listed after an active substring match.
+  mods = [
+    { filename: 'MyLib.mod', active: true },
+    { filename: 'Lib.mod', active: true },
+  ];
+  assert.strictEqual(resolveDependencyMod(mods, 'Lib.mod', isActiveSlot).filename, 'Lib.mod');
+  // Case-insensitive exact match, surrounding whitespace tolerated.
+  assert.strictEqual(resolveDependencyMod(mods, ' lib.MOD ', isActiveSlot).filename, 'Lib.mod');
+  // Bare dependency name still falls back to substring matching.
+  mods = [{ filename: 'Hats.mod', active: true }];
+  assert.strictEqual(resolveDependencyMod(mods, 'Hats', isActiveSlot).filename, 'Hats.mod');
+  // Duplicated exact filename: prefer the loaded (non-shadowed active) copy,
+  // then a non-shadowed copy, then any copy.
+  mods = [
+    { filename: 'Lib.mod', active: true, shadowed: true },
+    { filename: 'Lib.mod', active: true },
+  ];
+  assert.strictEqual(resolveDependencyMod(mods, 'Lib.mod', isActiveSlot).shadowed, undefined);
+  mods = [
+    { filename: 'Lib.mod', active: false, shadowed: true },
+    { filename: 'Lib.mod', active: false },
+  ];
+  assert.strictEqual(resolveDependencyMod(mods, 'Lib.mod', isActiveSlot).shadowed, undefined);
+  // No match / empty dep.
+  assert.strictEqual(resolveDependencyMod(mods, 'Nope.mod', isActiveSlot), null);
+  assert.strictEqual(resolveDependencyMod(mods, '', isActiveSlot), null);
+  assert.deepStrictEqual(dependencyPool(mods, 'Nope.mod'), []);
 });
 
 console.log('ALL SELECTION TESTS PASSED');

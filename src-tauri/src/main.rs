@@ -12,15 +12,25 @@ mod commands_network;
 mod commands_shell;
 mod commands_webview;
 mod conflict;
+mod crash_doctor;
 mod kenshi_assets;
 mod kenshi_patch;
 mod mirror;
+mod mod_fixer;
 mod mods;
+mod patcher_interop;
 mod state;
 mod steam;
+mod steam_ugc;
 mod updater;
 
 fn main() {
+    // Must run before tauri_plugin_single_instance so the short-lived Steamworks
+    // UGC subprocess executes in isolation and exits immediately (~1s).
+    if let Some(code) = steam_ugc::maybe_run_cli_worker() {
+        std::process::exit(code);
+    }
+
     tauri::Builder::default()
         // Must be the first plugin: a second launch should focus the existing
         // window instead of starting another manager on the same mods.cfg.
@@ -80,9 +90,11 @@ fn main() {
             commands_launch::launch_game,
             commands_launch::launch_fcs,
             commands_launch::relaunch_as_admin,
+            commands_shell::get_app_version,
             commands_shell::open_external,
             commands_shell::show_in_folder,
             commands_shell::open_mods_folder,
+            commands_shell::create_desktop_shortcut,
             commands_links::check_mod_links,
             commands_links::create_mod_links,
             commands_links::remove_mod_links,
@@ -93,6 +105,9 @@ fn main() {
             commands_webview::hide_embedded_panel,
             commands_webview::close_embedded_panel,
             steam::detect_steam,
+            steam_ugc::check_steam_ugc_ready,
+            steam_ugc::subscribe_workshop_items,
+            steam_ugc::unsubscribe_workshop_items,
             commands_network::fetch_workshop_details,
             commands_network::fetch_steam_collection,
             commands_network::find_missing_dependencies,
@@ -113,6 +128,13 @@ fn main() {
             conflict::invalidate_conflict_cache,
             conflict::diff_sector,
             conflict::diff_sector_conflict,
+            crash_doctor::diagnose_crashes,
+            patcher_interop::detect_external_tools,
+            patcher_interop::run_kenshi_patcher,
+            patcher_interop::launch_kenshi_fixer,
+            patcher_interop::install_dotnet9_desktop,
+            mod_fixer::scan_dangling_references,
+            mod_fixer::generate_autofix_patch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BEEP Kenshi Mod Manager Plus");

@@ -260,6 +260,34 @@
     return true;
   }
 
+  // Dependency names in a .mod header are filenames (e.g. "Lib.mod"), but
+  // some mods list a bare name ("Hats"). An exact filename match must win
+  // over a substring match: "Lib.mod" is also a substring of "MyLib.mod",
+  // and resolving to the latter reports a disabled dependency as satisfied,
+  // enables an unrelated mod, and adds a wrong load-order edge. The
+  // substring pool is only a fallback when no exact filename exists.
+  function dependencyPool(modList, dep) {
+    const depLower = String(dep || '').trim().toLowerCase();
+    if (!depLower || !Array.isArray(modList)) return [];
+    const exact = modList.filter(
+      (m) => String(m.filename || '').toLowerCase() === depLower,
+    );
+    if (exact.length > 0) return exact;
+    return modList.filter(
+      (m) => String(m.filename || '').toLowerCase().includes(depLower),
+    );
+  }
+
+  function resolveDependencyMod(modList, dep, isActiveSlot) {
+    const pool = dependencyPool(modList, dep);
+    if (pool.length === 0) return null;
+    const active = typeof isActiveSlot === 'function'
+      ? isActiveSlot
+      : (m) => Boolean(m.active) && !m.shadowed;
+    // Prefer the copy that is actually enabled/loaded when duplicated.
+    return pool.find((m) => active(m)) || pool.find((m) => !m.shadowed) || pool[0];
+  }
+
   return {
     computeShiftRange,
     toggleCtrlSelection,
@@ -274,5 +302,7 @@
     computeImportedDiffActiveRemovals,
     modMatchesQuery,
     modMatchesFacet,
+    dependencyPool,
+    resolveDependencyMod,
   };
 }));

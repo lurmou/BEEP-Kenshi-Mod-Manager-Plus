@@ -515,8 +515,10 @@ fn is_translatable_prop_key(item_type: i32, key: &str) -> bool {
     }
     if matches!(
         (item_type, lower.as_str()),
-        (0, "building category" | "building group" | "inventory content name")
-            | (13, "unexplored name")
+        (
+            0,
+            "building category" | "building group" | "inventory content name"
+        ) | (13, "unexplored name")
             | (21, "category")
             | (51, "company description")
             | (52, "building name")
@@ -543,9 +545,11 @@ fn looks_like_internal_identifier(trimmed: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
-        let has_camel_word = trimmed
-            .split('_')
-            .any(|seg| seg.len() >= 4 && seg.chars().any(|c| c.is_ascii_uppercase()) && seg.chars().any(|c| c.is_ascii_lowercase()));
+        let has_camel_word = trimmed.split('_').any(|seg| {
+            seg.len() >= 4
+                && seg.chars().any(|c| c.is_ascii_uppercase())
+                && seg.chars().any(|c| c.is_ascii_lowercase())
+        });
         if !has_camel_word {
             return true;
         }
@@ -904,10 +908,7 @@ pub fn build_override_records(
 }
 
 #[cfg(test)]
-pub fn analyze_load_order(
-    mods: &[KenshiModInput],
-    exclude_ids: &[String],
-) -> KenshiOrderAnalysis {
+pub fn analyze_load_order(mods: &[KenshiModInput], exclude_ids: &[String]) -> KenshiOrderAnalysis {
     analyze_load_order_for_lang(mods, exclude_ids, "zh-CN")
 }
 
@@ -959,7 +960,8 @@ pub fn analyze_load_order_for_lang(
             patch_idx = Some(idx);
             if let Some(manifest) = load_patch_manifest(&m.path) {
                 patch_manifest = Some(manifest);
-            } else if let Ok(entries) = parse_kenshi_mod_strings_inner(&m.path, &m.id, &m.name, true)
+            } else if let Ok(entries) =
+                parse_kenshi_mod_strings_inner(&m.path, &m.id, &m.name, true)
             {
                 // Legacy fallback when no `.manifest.json` exists yet.
                 for e in entries {
@@ -1213,10 +1215,7 @@ pub fn extract_official_kenshi_terms_for_lang(
     let Some(locale_dir) = official_kenshi_locale_dir(target_lang) else {
         return Vec::new();
     };
-    let po_path = game_dir
-        .join("locale")
-        .join(locale_dir)
-        .join("gamedata.po");
+    let po_path = game_dir.join("locale").join(locale_dir).join("gamedata.po");
     let Ok(content) = fs::read_to_string(&po_path) else {
         return Vec::new();
     };
@@ -1332,6 +1331,381 @@ pub fn parse_official_kenshi_po_terms_for_lang(
         }
     }
     flush(&mut msgctxt, &mut msgid, &mut msgstr, &mut seen, &mut out);
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CuratedKenshiTerm {
+    pub source: &'static str,
+    pub target: &'static str,
+    pub note: &'static str,
+    pub forbidden: &'static [&'static str],
+}
+
+const fn curated_term(
+    source: &'static str,
+    target: &'static str,
+    note: &'static str,
+    forbidden: &'static [&'static str],
+) -> CuratedKenshiTerm {
+    CuratedKenshiTerm {
+        source,
+        target,
+        note,
+        forbidden,
+    }
+}
+
+/// Curated high-risk Kenshi false-friend terms with explicit `forbidden`
+/// literal translations so Unilang's `termbase::check` can catch and retry
+/// classic LLM slips (e.g. `2000 'cats` -> `2000 猫咪`, `Skeleton` -> `骷髅`).
+pub fn curated_kenshi_terms_for_lang(target_lang: &str) -> Vec<CuratedKenshiTerm> {
+    const CUR: &str = "curated:kenshi-currency";
+    const RACE: &str = "curated:kenshi-race";
+    const CREATURE: &str = "curated:kenshi-creature";
+
+    match canonical_target_lang(target_lang).as_str() {
+        "zh-CN" => vec![
+            curated_term("cats", "凯特币", CUR, &["猫", "猫咪", "小猫"]),
+            curated_term("catans", "凯特币", CUR, &["猫", "猫咪"]),
+            curated_term("Skeleton", "骨人", RACE, &["骷髅", "骨架", "骸骨"]),
+            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窝"]),
+            curated_term("Beak Thing", "喙嘴兽", CREATURE, &["鸟嘴怪", "长喙怪"]),
+        ],
+        "zh-TW" => vec![
+            curated_term("cats", "凱特幣", CUR, &["貓", "貓咪", "小貓"]),
+            curated_term("catans", "凱特幣", CUR, &["貓", "貓咪"]),
+            curated_term("Skeleton", "骨人", RACE, &["骷髏", "骨架", "骸骨"]),
+            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窩"]),
+            curated_term("Beak Thing", "喙嘴獸", CREATURE, &["鳥嘴怪", "長喙怪"]),
+        ],
+        "ja" => vec![
+            curated_term("cats", "キャット", CUR, &["猫", "ネコ", "ねこ"]),
+            curated_term("Skeleton", "スケルトン", RACE, &["骸骨", "ガイコツ"]),
+        ],
+        "ko" => vec![curated_term("cats", "캣", CUR, &["고양이"])],
+        _ => Vec::new(),
+    }
+}
+
+/// Extract authoritative bilingual sentence/dialogue/item TM pairs from Kenshi's
+/// official `locale/<lang>/gamedata.po` and `locale/<lang>/LC_MESSAGES/main.po`.
+/// Returns `(content_hash_hex, pairs)` for idempotent `POST /api/v1/tm/import`.
+pub fn extract_official_kenshi_tm_for_lang(
+    game_dir: &Path,
+    target_lang: &str,
+) -> Option<(String, Vec<(String, String)>)> {
+    let locale_dir = official_kenshi_locale_dir(target_lang)?;
+    let base = game_dir.join("locale").join(locale_dir);
+    let candidates = [
+        base.join("gamedata.po"),
+        base.join("LC_MESSAGES").join("main.po"),
+    ];
+    let mut hasher = Sha256::new();
+    hasher.update(canonical_target_lang(target_lang).as_bytes());
+    hasher.update(b"\n");
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut any_file = false;
+
+    for path in &candidates {
+        let Ok(content) = fs::read_to_string(path) else {
+            continue;
+        };
+        any_file = true;
+        hasher.update(
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .as_bytes(),
+        );
+        hasher.update(b"\0");
+        hasher.update(content.as_bytes());
+        hasher.update(b"\0");
+        for (src, tgt) in parse_official_kenshi_po_tm_for_lang(&content, target_lang) {
+            let key = src
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            if seen.insert(key) {
+                pairs.push((src, tgt));
+            }
+        }
+    }
+
+    if !any_file || pairs.is_empty() {
+        return None;
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Some((hex, pairs))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommunityTmEntry {
+    pub source: String,
+    pub target: String,
+    pub mod_name: String,
+    pub quality: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommunityDictionaryExtract {
+    pub content_hash: String,
+    pub tm_entries: Vec<CommunityTmEntry>,
+    pub terms: Vec<(String, String, String)>,
+    pub source_mod_count: usize,
+}
+
+fn looks_like_mt_mod_name(mod_id: &str, mod_name: &str) -> bool {
+    let combined = format!(
+        "{} {}",
+        mod_id.to_ascii_lowercase(),
+        mod_name.to_ascii_lowercase()
+    );
+    [
+        "机翻",
+        "机译",
+        "ai汉化",
+        "ai翻译",
+        "gpt",
+        "deepl",
+        "auto_trans",
+        "autotrans",
+        "machine_trans",
+    ]
+    .iter()
+    .any(|kw| combined.contains(kw))
+}
+
+/// Extract reusable translation memory (TM) pairs and entity glossary terms
+/// by pairing earlier English `.mod` entries with later community-translated
+/// `.mod` overrides in the active load order (skipping Unilang/AutoFix patches).
+pub fn extract_community_mod_tm_and_terms(
+    mods: &[KenshiModInput],
+    target_lang: &str,
+) -> Option<CommunityDictionaryExtract> {
+    let target_lang = canonical_target_lang(target_lang);
+    let active_patch_filename = patch_filename_for_lang(&target_lang);
+    let mut english_originals: HashMap<(i32, String, KenshiField), String> = HashMap::new();
+    // norm_source_lower -> CommunityTmEntry
+    let mut tm_by_source: BTreeMap<String, CommunityTmEntry> = BTreeMap::new();
+    let mut terms_by_source: BTreeMap<String, (String, String, String)> = BTreeMap::new();
+    let mut contributing_mods: HashSet<String> = HashSet::new();
+
+    for m in mods {
+        if !m.enabled {
+            continue;
+        }
+        let lower_id = m.id.to_ascii_lowercase();
+        if lower_id == active_patch_filename.to_ascii_lowercase()
+            || is_other_unilang_patch(&m.id, &active_patch_filename)
+            || lower_id == "beep_autofix_patch.mod"
+            || lower_id == "kenshifixer.mod"
+        {
+            continue;
+        }
+        let Ok(entries) = parse_kenshi_mod_strings(&m.path, &m.id, &m.name) else {
+            continue;
+        };
+        if entries.is_empty() {
+            continue;
+        }
+        let is_mt_mod = looks_like_mt_mod_name(&m.id, &m.name);
+        let quality: &'static str = if is_mt_mod { "translated" } else { "reviewed" };
+
+        for e in entries {
+            let text = e.text.trim();
+            if text.is_empty() || text.len() > 2000 {
+                continue;
+            }
+            let key = (e.item_type, e.string_id.clone(), e.field.clone());
+            let is_target = text_matches_target_script(text, &target_lang);
+            if !is_target {
+                if text.chars().any(|c| c.is_ascii_alphabetic()) {
+                    english_originals.entry(key).or_insert_with(|| text.to_string());
+                }
+                continue;
+            }
+
+            let Some(src_en) = english_originals.get(&key) else {
+                continue;
+            };
+            if src_en.eq_ignore_ascii_case(text) {
+                continue;
+            }
+
+            let norm_key = src_en
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            let replace_existing = match tm_by_source.get(&norm_key) {
+                None => true,
+                Some(prev) => prev.quality != "reviewed" && quality == "reviewed",
+            };
+            if replace_existing {
+                contributing_mods.insert(m.id.clone());
+                tm_by_source.insert(
+                    norm_key.clone(),
+                    CommunityTmEntry {
+                        source: src_en.clone(),
+                        target: text.to_string(),
+                        mod_name: m.name.clone(),
+                        quality,
+                    },
+                );
+            }
+
+            if quality == "reviewed"
+                && matches!(e.field, KenshiField::Name)
+                && is_translatable_name_type(e.item_type)
+                && !src_en.contains('\n')
+                && !src_en.contains('\r')
+                && (3..=40).contains(&src_en.chars().count())
+                && !text.contains('\n')
+                && text.chars().count() <= 40
+            {
+                terms_by_source.entry(norm_key).or_insert_with(|| {
+                    (
+                        src_en.clone(),
+                        text.to_string(),
+                        format!("Community mod: {}", m.name),
+                    )
+                });
+            }
+        }
+    }
+
+    if tm_by_source.is_empty() {
+        return None;
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(target_lang.as_bytes());
+    let mut tm_entries = Vec::with_capacity(tm_by_source.len());
+    for (k, entry) in tm_by_source {
+        hasher.update(k.as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(entry.target.as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(entry.quality.as_bytes());
+        hasher.update(b"\n");
+        tm_entries.push(entry);
+    }
+    let digest = hasher.finalize();
+    let mut content_hash = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut content_hash, "{b:02x}");
+    }
+
+    let mut terms: Vec<(String, String, String)> = terms_by_source.into_values().collect();
+    terms.truncate(1500);
+
+    Some(CommunityDictionaryExtract {
+        content_hash,
+        tm_entries,
+        terms,
+        source_mod_count: contributing_mods.len(),
+    })
+}
+
+pub fn parse_official_kenshi_po_tm_for_lang(
+    content: &str,
+    target_lang: &str,
+) -> Vec<(String, String)> {
+    let target_lang = canonical_target_lang(target_lang);
+    let non_latin = uses_non_latin_script(&target_lang);
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Field {
+        None,
+        Id,
+        Str,
+    }
+
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cur_field = Field::None;
+    let mut msgid = String::new();
+    let mut msgstr = String::new();
+
+    let flush = |msgid: &mut String,
+                 msgstr: &mut String,
+                 seen: &mut HashSet<String>,
+                 out: &mut Vec<(String, String)>| {
+        let src = msgid.trim();
+        let tgt = msgstr.trim();
+        let src_len = src.chars().count();
+        let script_ok = if non_latin {
+            if target_lang == "ja" {
+                contains_kana(tgt) || contains_cjk(tgt)
+            } else {
+                text_matches_target_script(tgt, &target_lang)
+            }
+        } else {
+            !tgt.eq_ignore_ascii_case(src)
+        };
+        if (3..=600).contains(&src_len)
+            && !tgt.is_empty()
+            && src != tgt
+            && script_ok
+            && src.chars().any(|c| c.is_ascii_alphabetic())
+        {
+            let key = src
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            if seen.insert(key) {
+                out.push((src.to_string(), tgt.to_string()));
+            }
+        }
+        msgid.clear();
+        msgstr.clear();
+    };
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            flush(&mut msgid, &mut msgstr, &mut seen, &mut out);
+            cur_field = Field::None;
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("msgid ") {
+            if let Some(s) = unescape_po_quoted(rest) {
+                msgid.push_str(&s);
+                cur_field = Field::Id;
+            }
+        } else if let Some(rest) = line.strip_prefix("msgstr ") {
+            if let Some(s) = unescape_po_quoted(rest) {
+                msgstr.push_str(&s);
+                cur_field = Field::Str;
+            }
+        } else if line.starts_with("msgctxt ")
+            || line.starts_with("msgid_plural ")
+            || line.starts_with("msgstr[")
+        {
+            cur_field = Field::None;
+        } else if line.starts_with('"') {
+            if let Some(s) = unescape_po_quoted(line) {
+                match cur_field {
+                    Field::Id => msgid.push_str(&s),
+                    Field::Str => msgstr.push_str(&s),
+                    Field::None => {}
+                }
+            }
+        }
+    }
+    flush(&mut msgid, &mut msgstr, &mut seen, &mut out);
     out
 }
 
@@ -1623,7 +1997,10 @@ msgstr "落日"
                 string_id: "100-Sample.mod".into(),
                 item_name: "MK-II".into(),
                 renamed: true,
-                string_props: vec![("description".into(), "Una hoja afilada del desierto.".into())],
+                string_props: vec![(
+                    "description".into(),
+                    "Una hoja afilada del desierto.".into(),
+                )],
             }],
         )
         .unwrap();
@@ -1764,11 +2141,20 @@ msgstr "落日"
         let dir = temp_dir("manifest-sot");
         let base = dir.join("Base.mod");
         let patch = dir.join(PATCH_FILENAME);
-        write_sample_mod(&base, 17, "Storage Shed: Empire Cuisine", "Stores imperial rations.");
+        write_sample_mod(
+            &base,
+            17,
+            "Storage Shed: Empire Cuisine",
+            "Stores imperial rations.",
+        );
 
         let parsed = parse_kenshi_mod_strings(&base, "Base.mod", "Base").unwrap();
         assert_eq!(parsed.len(), 2);
-        let name_entry = parsed.iter().find(|e| e.field == KenshiField::Name).unwrap().clone();
+        let name_entry = parsed
+            .iter()
+            .find(|e| e.field == KenshiField::Name)
+            .unwrap()
+            .clone();
         let desc_entry = parsed
             .iter()
             .find(|e| matches!(e.field, KenshiField::Prop(_)))
@@ -1791,8 +2177,18 @@ msgstr "落日"
 
         let after_echo = analyze_load_order(
             &[
-                KenshiModInput { id: "Base.mod".into(), name: "Base".into(), path: base.clone(), enabled: true },
-                KenshiModInput { id: PATCH_FILENAME.into(), name: PATCH_FOLDER.into(), path: patch.clone(), enabled: true },
+                KenshiModInput {
+                    id: "Base.mod".into(),
+                    name: "Base".into(),
+                    path: base.clone(),
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: PATCH_FILENAME.into(),
+                    name: PATCH_FOLDER.into(),
+                    path: patch.clone(),
+                    enabled: true,
+                },
             ],
             &[],
         );
@@ -1815,25 +2211,96 @@ msgstr "落日"
 
         let all_done = analyze_load_order(
             &[
-                KenshiModInput { id: "Base.mod".into(), name: "Base".into(), path: base.clone(), enabled: true },
-                KenshiModInput { id: PATCH_FILENAME.into(), name: PATCH_FOLDER.into(), path: patch.clone(), enabled: true },
+                KenshiModInput {
+                    id: "Base.mod".into(),
+                    name: "Base".into(),
+                    path: base.clone(),
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: PATCH_FILENAME.into(),
+                    name: PATCH_FOLDER.into(),
+                    path: patch.clone(),
+                    enabled: true,
+                },
             ],
             &[],
         );
         assert_eq!(all_done.total_missing_units, 0);
 
         // Upstream mod updates its Description text -> source_hash changes -> auto-marked missing!
-        write_sample_mod(&base, 17, "Storage Shed: Empire Cuisine", "Stores imperial rations and spices.");
+        write_sample_mod(
+            &base,
+            17,
+            "Storage Shed: Empire Cuisine",
+            "Stores imperial rations and spices.",
+        );
         let after_update = analyze_load_order(
             &[
-                KenshiModInput { id: "Base.mod".into(), name: "Base".into(), path: base, enabled: true },
-                KenshiModInput { id: PATCH_FILENAME.into(), name: PATCH_FOLDER.into(), path: patch, enabled: true },
+                KenshiModInput {
+                    id: "Base.mod".into(),
+                    name: "Base".into(),
+                    path: base,
+                    enabled: true,
+                },
+                KenshiModInput {
+                    id: PATCH_FILENAME.into(),
+                    name: PATCH_FOLDER.into(),
+                    path: patch,
+                    enabled: true,
+                },
             ],
             &[],
         );
         assert_eq!(after_update.total_missing_units, 1);
-        assert!(matches!(after_update.missing[0].field, KenshiField::Prop(_)));
+        assert!(matches!(
+            after_update.missing[0].field,
+            KenshiField::Prop(_)
+        ));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn curated_terms_include_forbidden_false_friends() {
+        let zh = curated_kenshi_terms_for_lang("zh-CN");
+        let cats = zh.iter().find(|t| t.source == "cats").expect("cats term");
+        assert_eq!(cats.target, "凯特币");
+        assert!(cats.forbidden.contains(&"猫咪"));
+        assert!(cats.forbidden.contains(&"猫"));
+
+        let ja = curated_kenshi_terms_for_lang("ja");
+        assert!(ja
+            .iter()
+            .any(|t| t.source == "cats" && t.forbidden.contains(&"猫")));
+    }
+
+    #[test]
+    fn parse_official_po_tm_extracts_dialogues_and_descriptions() {
+        let sample = r#"
+msgctxt "DIALOGUE_LINE,Mercenary,"
+msgid "2000 'cats per day. 1 day minimum charge. No refunds."
+msgstr "每天2000凯特币。最低1天起雇。概不退款。"
+
+msgctxt "BUILDING,Skeleton Repair Bed,"
+msgid "Skeleton Repair Bed"
+msgstr "骨人修理床"
+
+msgid "Untranslated line"
+msgstr ""
+"#;
+        let pairs = parse_official_kenshi_po_tm_for_lang(sample, "zh-CN");
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(
+            pairs[0],
+            (
+                "2000 'cats per day. 1 day minimum charge. No refunds.".into(),
+                "每天2000凯特币。最低1天起雇。概不退款。".into()
+            )
+        );
+        assert_eq!(
+            pairs[1],
+            ("Skeleton Repair Bed".into(), "骨人修理床".into())
+        );
     }
 }

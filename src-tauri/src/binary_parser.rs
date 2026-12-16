@@ -135,12 +135,33 @@ const MAX_STRING_BYTES: i32 = 16 * 1024 * 1024;
 
 fn counted(value: Result<i32, ()>) -> Result<i32, ()> {
     let count = value?;
-    if count > MAX_COUNT {
+    // A negative count is just as corrupt as an oversized one: the loops
+    // below would run zero times and every following read would be
+    // misaligned, silently yielding empty or garbage touches instead of a
+    // parse error.
+    if !(0..=MAX_COUNT).contains(&count) {
         log::warn!("parser rejected count {count} (limit {MAX_COUNT})");
         Err(())
     } else {
         Ok(count)
     }
+}
+
+/// Push one touch, enforcing the total cap as we go. Checking only after
+/// each item is not enough: a single item can encode far more than
+/// MAX_TOUCHES minimal entries (e.g. reference sections) inside the
+/// MAX_FILE_BYTES budget, so the cap must trip during the item, not after.
+fn push_touch(touches: &mut Vec<Touch>, touch: Touch) -> Result<(), ()> {
+    push_touch_limited(touches, touch, MAX_TOUCHES)
+}
+
+fn push_touch_limited(touches: &mut Vec<Touch>, touch: Touch, limit: usize) -> Result<(), ()> {
+    if touches.len() >= limit {
+        log::warn!("parser exceeded {limit} touched properties");
+        return Err(());
+    }
+    touches.push(touch);
+    Ok(())
 }
 
 fn read_mod_bytes(path: &Path) -> Option<Vec<u8>> {
@@ -321,7 +342,10 @@ impl<'a> Cursor<'a> {
 
     fn read_string(&mut self) -> Result<String, ()> {
         let len = self.read_i32()?;
-        if len <= 0 {
+        if len < 0 {
+            return Err(());
+        }
+        if len == 0 {
             return Ok(String::new());
         }
         if len > MAX_STRING_BYTES {
@@ -369,13 +393,16 @@ fn read_item_properties(
     for _ in 0..bool_count {
         let key = cur.read_string()?;
         let value = if cur.read_u8()? != 0 { "true" } else { "false" };
-        touches.push(Touch {
-            kind: kind.clone(),
-            name: name.clone(),
-            key,
-            value: value.to_string(),
-            zones: None,
-        });
+        push_touch(
+            touches,
+            Touch {
+                kind: kind.clone(),
+                name: name.clone(),
+                key,
+                value: value.to_string(),
+                zones: None,
+            },
+        )?;
     }
 
     // Float properties
@@ -383,13 +410,16 @@ fn read_item_properties(
     for _ in 0..float_count {
         let key = cur.read_string()?;
         let value = float_to_js_string(cur.read_f32()?);
-        touches.push(Touch {
-            kind: kind.clone(),
-            name: name.clone(),
-            key,
-            value,
-            zones: None,
-        });
+        push_touch(
+            touches,
+            Touch {
+                kind: kind.clone(),
+                name: name.clone(),
+                key,
+                value,
+                zones: None,
+            },
+        )?;
     }
 
     // Integer properties (level data may embed zone coordinates here)
@@ -399,13 +429,16 @@ fn read_item_properties(
         let key = cur.read_string()?;
         let raw = cur.read_i32()?;
         let value = raw.to_string();
-        touches.push(Touch {
-            kind: kind.clone(),
-            name: name.clone(),
-            key: key.clone(),
-            value,
-            zones: None,
-        });
+        push_touch(
+            touches,
+            Touch {
+                kind: kind.clone(),
+                name: name.clone(),
+                key: key.clone(),
+                value,
+                zones: None,
+            },
+        )?;
         // zone_x_<idx> / zone_y_<idx> keys carry placement sector coordinates.
         // Only .level files use them; the index is capped because the JS build
         // used a sparse array where a crafted key cannot allocate memory.
@@ -448,13 +481,16 @@ fn read_item_properties(
         let y = cur.read_f32()?;
         let z = cur.read_f32()?;
         let value = format!("{:.1}, {:.1}, {:.1}", x, y, z);
-        touches.push(Touch {
-            kind: kind.clone(),
-            name: name.clone(),
-            key,
-            value,
-            zones: None,
-        });
+        push_touch(
+            touches,
+            Touch {
+                kind: kind.clone(),
+                name: name.clone(),
+                key,
+                value,
+                zones: None,
+            },
+        )?;
     }
 
     // Quaternion properties
@@ -466,13 +502,16 @@ fn read_item_properties(
         let y = cur.read_f32()?;
         let z = cur.read_f32()?;
         let value = format!("{:.2}, {:.2}, {:.2}, {:.2}", w, x, y, z);
-        touches.push(Touch {
-            kind: kind.clone(),
-            name: name.clone(),
-            key,
-            value,
-            zones: None,
-        });
+        push_touch(
+            touches,
+            Touch {
+                kind: kind.clone(),
+                name: name.clone(),
+                key,
+                value,
+                zones: None,
+            },
+        )?;
     }
 
     // String properties (truncate long values like the JS build)
@@ -484,13 +523,16 @@ fn read_item_properties(
             let cut: String = value.chars().take(77).collect();
             value = format!("{}...", cut);
         }
-        touches.push(Touch {
-            kind: kind.clone(),
-            name: name.clone(),
-            key,
-            value,
-            zones: None,
-        });
+        push_touch(
+            touches,
+            Touch {
+                kind: kind.clone(),
+                name: name.clone(),
+                key,
+                value,
+                zones: None,
+            },
+        )?;
     }
 
     // File references
@@ -498,13 +540,16 @@ fn read_item_properties(
     for _ in 0..file_count {
         let key = cur.read_string()?;
         let value = cur.read_string()?;
-        touches.push(Touch {
-            kind: kind.clone(),
-            name: name.clone(),
-            key,
-            value,
-            zones: None,
-        });
+        push_touch(
+            touches,
+            Touch {
+                kind: kind.clone(),
+                name: name.clone(),
+                key,
+                value,
+                zones: None,
+            },
+        )?;
     }
 
     // Reference sections
@@ -524,13 +569,16 @@ fn read_item_properties(
             } else {
                 format!("ref:{}:{}", section_name, ref_id)
             };
-            touches.push(Touch {
-                kind: kind.clone(),
-                name: name.clone(),
-                key,
-                value: ref_id,
-                zones: None,
-            });
+            push_touch(
+                touches,
+                Touch {
+                    kind: kind.clone(),
+                    name: name.clone(),
+                    key,
+                    value: ref_id,
+                    zones: None,
+                },
+            )?;
         }
     }
 
@@ -589,16 +637,13 @@ pub fn parse_mod_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Touch
     }
     cur.read_i32().ok()?; // lastID
 
-    let item_count = cur.read_i32().ok()?;
-    if item_count > MAX_COUNT {
-        log::warn!(
-            "skip {}: item count {} exceeds the parser limit of {}",
-            path.display(),
-            item_count,
-            MAX_COUNT
-        );
-        return None;
-    }
+    let item_count = match counted(cur.read_i32()) {
+        Ok(count) => count,
+        Err(()) => {
+            log::warn!("skip {}: invalid item count", path.display());
+            return None;
+        }
+    };
     for _ in 0..item_count {
         cur.read_i32().ok()?; // legacy ID
         let item_type = cur.read_i32().ok()?;
@@ -649,16 +694,13 @@ pub fn parse_level_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Tou
         return None;
     }
     cur.read_i32().ok()?; // lastId
-    let item_count = cur.read_i32().ok()?;
-    if item_count > MAX_COUNT {
-        log::warn!(
-            "skip {}: item count {} exceeds the parser limit of {}",
-            path.display(),
-            item_count,
-            MAX_COUNT
-        );
-        return None;
-    }
+    let item_count = match counted(cur.read_i32()) {
+        Ok(count) => count,
+        Err(()) => {
+            log::warn!("skip {}: invalid item count", path.display());
+            return None;
+        }
+    };
 
     for _ in 0..item_count {
         cur.read_i32().ok()?; // legacy ID
@@ -762,4 +804,136 @@ pub fn parse_fcs_def(game_path: &str) -> Option<FcsDef> {
         }
     }
     Some(FcsDef { descriptions: map })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn i32_bytes(value: i32) -> Vec<u8> {
+        value.to_le_bytes().to_vec()
+    }
+
+    fn string_bytes(text: &str) -> Vec<u8> {
+        let mut out = i32_bytes(text.len() as i32);
+        out.extend_from_slice(text.as_bytes());
+        out
+    }
+
+    /// version 17, empty header, lastID 0, then the given item count.
+    fn mod_header(item_count: i32) -> Vec<u8> {
+        [i32_bytes(17), i32_bytes(0), i32_bytes(0), i32_bytes(item_count)].concat()
+    }
+
+    fn item_head(name: &str, string_id: &str) -> Vec<u8> {
+        [
+            i32_bytes(0), // legacy ID
+            i32_bytes(2), // WEAPON
+            i32_bytes(1), // id number
+            string_bytes(name),
+            string_bytes(string_id),
+            i32_bytes(0), // flags
+        ]
+        .concat()
+    }
+
+    fn zero_properties() -> Vec<u8> {
+        i32_bytes(0).repeat(9)
+    }
+
+    fn write_temp(bytes: &[u8]) -> PathBuf {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "beep-binary-parser-test-{}-{}.mod",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn parse(bytes: &[u8]) -> Option<Vec<Touch>> {
+        let path = write_temp(bytes);
+        let result = parse_mod_data(&path, None);
+        let _ = fs::remove_file(&path);
+        result
+    }
+
+    #[test]
+    fn valid_minimal_mod_parses() {
+        let mut props = i32_bytes(1);
+        props.extend(string_bytes("k"));
+        props.push(1); // bool value true
+        props.extend(i32_bytes(0).repeat(8));
+        let touches = parse(&[mod_header(1), item_head("Item", "id1"), props].concat())
+            .expect("valid mod must parse");
+        assert_eq!(touches.len(), 1);
+        assert_eq!(touches[0].key, "k");
+        assert_eq!(touches[0].value, "true");
+    }
+
+    #[test]
+    fn zero_items_and_empty_names_still_parse() {
+        assert_eq!(parse(&mod_header(0)).map(|t| t.len()), Some(0));
+        let bytes = [mod_header(1), item_head("", ""), zero_properties()].concat();
+        assert_eq!(parse(&bytes).map(|t| t.len()), Some(0));
+    }
+
+    #[test]
+    fn negative_item_count_is_a_parse_error() {
+        assert!(parse(&mod_header(-5)).is_none());
+    }
+
+    #[test]
+    fn negative_property_count_is_a_parse_error() {
+        // bool_count = -1 with every later count zero: previously the loop
+        // ran zero times, reads stayed aligned by luck, and the corrupt
+        // file silently reported no touches and no parse error.
+        let mut props = i32_bytes(-1);
+        props.extend(i32_bytes(0).repeat(8));
+        let bytes = [mod_header(1), item_head("Item", "id1"), props].concat();
+        assert!(parse(&bytes).is_none());
+    }
+
+    #[test]
+    fn negative_string_length_is_a_parse_error() {
+        let head = [
+            i32_bytes(0),
+            i32_bytes(2),
+            i32_bytes(1),
+            i32_bytes(-100), // item name length
+            string_bytes("id1"),
+            i32_bytes(0),
+        ]
+        .concat();
+        let bytes = [mod_header(1), head, zero_properties()].concat();
+        assert!(parse(&bytes).is_none());
+    }
+
+    #[test]
+    fn negative_level_item_count_is_a_parse_error() {
+        // version 15, lastId 0, item_count -1
+        let bytes = [i32_bytes(15), i32_bytes(0), i32_bytes(-1)].concat();
+        let path = write_temp(&bytes);
+        let result = parse_level_data(&path, None);
+        let _ = fs::remove_file(&path);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn touch_limit_trips_during_the_item() {
+        let touch = || Touch {
+            kind: Arc::from("WEAPON"),
+            name: Arc::from("Item"),
+            key: "k".to_string(),
+            value: "v".to_string(),
+            zones: None,
+        };
+        let mut touches = Vec::new();
+        assert!(push_touch_limited(&mut touches, touch(), 2).is_ok());
+        assert!(push_touch_limited(&mut touches, touch(), 2).is_ok());
+        assert!(push_touch_limited(&mut touches, touch(), 2).is_err());
+        assert_eq!(touches.len(), 2);
+    }
 }

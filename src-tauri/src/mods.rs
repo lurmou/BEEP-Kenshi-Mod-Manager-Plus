@@ -175,7 +175,7 @@ fn is_tool_placeholder_mod(
             return true;
         }
     }
-    if source == "steam" && matches!(dir_name, "3851327721" | "3618459884") {
+    if source == "steam" && matches!(dir_name, "3851327721" | "3618459884" | "3585091348") {
         return true;
     }
     matches!(
@@ -262,6 +262,10 @@ fn scan_folder(
 
             let is_tool_placeholder =
                 is_tool_placeholder_mod(&dir, &dir_name, &mod_file, source, self_exe_dir_key);
+            let has_patch_rule = dir.join(format!("{base}.patch")).is_file();
+            let has_unpatched_backup = dir.join(format!("{base}.unpatched")).is_file();
+            let is_fixer_patch = mod_file.eq_ignore_ascii_case("KenshiFixer_Generated.mod")
+                || mod_file.eq_ignore_ascii_case(crate::mod_fixer::AUTOFIX_MOD_NAME);
 
             Some(json!({
                 "filename": mod_file,
@@ -279,6 +283,9 @@ fn scan_folder(
                 "order": order_index.map(|i| i as i64).unwrap_or(-1),
                 "parseError": metadata.is_none(),
                 "isToolPlaceholder": is_tool_placeholder,
+                "hasPatchRule": has_patch_rule,
+                "hasUnpatchedBackup": has_unpatched_backup,
+                "isFixerPatch": is_fixer_patch,
             }))
         })
         .collect();
@@ -379,15 +386,18 @@ fn choose_primary(
     filename: &str,
 ) -> usize {
     // A real folder in Mods/ cannot be overridden by a link; the game reads it.
-    if let Some(&index) = indices.iter().find(|&&i| {
-        mods[i].get("source").and_then(|v| v.as_str()) == Some("local")
-    }) {
+    if let Some(&index) = indices
+        .iter()
+        .find(|&&i| mods[i].get("source").and_then(|v| v.as_str()) == Some("local"))
+    {
         return index;
     }
 
     // The existing Mods/<name> symlink decides, when there is one.
     if let Some(target) = link_target(mods_dir, filename) {
-        if let Some(&index) = indices.iter().find(|&&i| mod_parent(mods, i).as_ref() == Some(&target))
+        if let Some(&index) = indices
+            .iter()
+            .find(|&&i| mod_parent(mods, i).as_ref() == Some(&target))
         {
             return index;
         }

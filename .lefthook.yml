@@ -1,0 +1,24 @@
+# Gate 1: Fast local pre-commit checks (< 5s, staged files only).
+# Install once: lefthook install
+pre-commit:
+  parallel: true
+  commands:
+    gitleaks:
+      run: gitleaks protect --staged --no-banner --redact
+      fail_text: "Secret detected in staged changes! Remove credentials before committing."
+    cargo-fmt:
+      glob: "src-tauri/**/*.rs"
+      run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      fail_text: "Run `cargo fmt --manifest-path src-tauri/Cargo.toml` to format Rust code."
+    frontend-and-i18n:
+      glob: "{renderer/**/*.{js,json,html},tools/*.js}"
+      run: node tools/test-selection.js
+      fail_text: "Frontend selection or i18n integrity test failed."
+    shellcheck:
+      glob: "*.sh"
+      run: shellcheck {staged_files}
+      fail_text: "ShellCheck reported issues in staged shell scripts."
+    workflow-lint:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: actionlint {staged_files}
+      fail_text: "actionlint reported issues in GitHub Actions workflows."
