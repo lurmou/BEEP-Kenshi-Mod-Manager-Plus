@@ -495,8 +495,8 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     html.includes('<button id="save-btn" class="btn"'),
     '#save-btn must start as secondary .btn and gain .btn-primary only when dirty',
   );
-  const i18nJs = fs.readFileSync(path.join(root, 'renderer', 'i18n.js'), 'utf8');
-  assert(i18nJs.includes('document.documentElement.lang = currentLocale'), 'i18n.js must keep <html lang> synced');
+  const i18nJs = fs.readFileSync(path.join(root, 'renderer', 'src', 'lib', 'i18n.ts'), 'utf8');
+  assert(i18nJs.includes('document.documentElement.lang = currentLocale'), 'i18n.ts must keep <html lang> synced');
   const isZhMatches = appJs.match(/\bconst\s+isZh\b|\bisZh\s*\?/g) || [];
   assert.strictEqual(isZhMatches.length, 0, 'All inline isZh branches must use t() keys');
   assert.deepStrictEqual(
@@ -510,11 +510,10 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   assert(html.includes('data-action="select-all"'), 'Missing select-all item in #context-menu');
   assert(html.includes('data-action="quick-sort"'), 'Missing quick-sort item in #context-menu');
   assert(html.includes('id="ai-export-warning" class="ai-export-warning hidden" data-i18n="aiExport.warning"'), '#ai-export-warning must have data-i18n');
-  assert(html.includes('<script src="selection-helpers.js"></script>'), 'Missing selection-helpers.js script tag');
-  assert(html.includes('<script src="quick-sort.js"></script>'), 'Missing quick-sort.js script tag');
+  assert(html.includes('<script src="dist/beep-core.js"></script>'), 'Missing dist/beep-core.js script tag');
   assert(
-    html.indexOf('<script src="quick-sort.js"></script>') < html.indexOf('<script src="app.js"></script>'),
-    'quick-sort.js must load before app.js',
+    html.indexOf('<script src="dist/beep-core.js"></script>') < html.indexOf('<script src="app.js"></script>'),
+    'dist/beep-core.js must load before app.js',
   );
 
   // Batch 1 & 1.5 static regressions

@@ -1,0 +1,26 @@
+// Entry point for compiled TypeScript core modules (Phase 1 of v1.8 TS migration).
+// Exports typed ES modules and bridges globals for progressive migration of renderer/app.js.
+
+import * as i18n from './lib/i18n';
+import * as selection from './lib/selection';
+import * as quickSort from './lib/quick-sort';
+
+export * from './lib/types';
+export { i18n, selection, quickSort };
+
+const g = globalThis as Record<string, unknown>;
+g.SUPPORTED_LOCALES = i18n.SUPPORTED_LOCALES;
+g.initI18n = i18n.initI18n;
+g.setLocale = i18n.setLocale;
+g.t = i18n.t;
+g.setFormattedStrongText = i18n.setFormattedStrongText;
+g.updateDOM = i18n.updateDOM;
+g.getCurrentLocale = i18n.getCurrentLocale;
+if (!Object.getOwnPropertyDescriptor(globalThis, 'currentLocale')) {
+  Object.defineProperty(globalThis, 'currentLocale', {
+    get: () => i18n.getCurrentLocale(),
+    configurable: true,
+  });
+}
+g.BeepSelection = selection;
+g.BeepQuickSort = quickSort;

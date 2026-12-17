@@ -107,11 +107,16 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
         run: npm ci
 
+      - name: Typecheck & build TypeScript UI core
+        run: |
+          npm run typecheck
+          npm run build:ui
+
       - name: Check JavaScript syntax
         run: |
           node --check renderer/selection-helpers.js
+          node --check renderer/quick-sort.js
           node --check renderer/app.js
-          node --check renderer/i18n.js
           node --check renderer/tauri-adapter.js
           node --check tools/zip-tauri.js
           node --check tools/stage-workshop.js

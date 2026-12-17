@@ -4,6 +4,8 @@
   "version": "1.7.2",
   "identifier": "com.beepkenshi.modmanagerplus",
   "build": {
+    "beforeDevCommand": "npm run build:ui",
+    "beforeBuildCommand": "npm run build:ui",
     "frontendDist": "../renderer"
   },
   "app": {
