@@ -5301,13 +5301,18 @@ async function autoEnqueueTranslationPatch(patchFilename) {
   }
   const ordered = computeLoadOrder().filter((f) => f.toLowerCase() !== lower);
   if (patchMod) ordered.push(patchMod.filename);
-  await window.api.saveLoadOrder({
+  const saveResult = await window.api.saveLoadOrder({
     gamePath: config.gamePath,
     activeModFilenames: ordered,
   });
   await loadMods();
   renderColumns();
   updateHealthBadge();
+  if (!saveResult.success) {
+    setStatus(t('status.saveError', { error: saveResult.error }), 'error');
+  } else if (saveResult.backupError) {
+    showToast(t('status.backupFailed', { error: saveResult.backupError }), 'error');
+  }
 }
 
 function patchFilenameForTargetLang(lang) {
@@ -6292,16 +6297,28 @@ async function disableModFromCrashDoctor(filename) {
   if (!target) return;
   setModActive(target.filename, false);
   await persistConfig();
-  await window.api.saveLoadOrder({
+  const ordered = computeLoadOrder();
+  const saveResult = await window.api.saveLoadOrder({
     gamePath: config.gamePath,
-    activeModFilenames: computeLoadOrder(),
+    activeModFilenames: ordered,
   });
+  if (saveResult.success) {
+    lastSavedLoadOrder = [...ordered];
+    updateSaveStateUI();
+  }
   renderColumns();
   updateHealthBadge();
   if (healthModal && !healthModal.classList.contains('hidden')) {
     renderHealthModal();
   }
-  setStatus(t('crashDoctor.disabledMod', { name: target.displayName || target.filename }), 'success');
+  if (!saveResult.success) {
+    setStatus(t('status.saveError', { error: saveResult.error }), 'error');
+  } else if (saveResult.backupError) {
+    showToast(t('status.backupFailed', { error: saveResult.backupError }), 'error');
+    setStatus(t('crashDoctor.disabledMod', { name: target.displayName || target.filename }), 'success');
+  } else {
+    setStatus(t('crashDoctor.disabledMod', { name: target.displayName || target.filename }), 'success');
+  }
 }
 
 const healthExpandedDetails = new Set();
@@ -6570,7 +6587,7 @@ async function placeFixerPatchAtAnchor(fixerFilename) {
   const unilangIdx = ordered.findIndex((f) => /^unilang_[a-z]+_patch\.mod$/i.test(f));
   if (unilangIdx >= 0) ordered.splice(unilangIdx, 0, fixerMod.filename);
   else ordered.push(fixerMod.filename);
-  await window.api.saveLoadOrder({
+  const saveResult = await window.api.saveLoadOrder({
     gamePath: config.gamePath,
     activeModFilenames: ordered,
   });
@@ -6580,7 +6597,14 @@ async function placeFixerPatchAtAnchor(fixerFilename) {
   if (healthModal && !healthModal.classList.contains('hidden')) {
     renderHealthModal();
   }
-  setStatus(t('patcher.healthFixerFixed', { name: fixerMod.filename }), 'success');
+  if (!saveResult.success) {
+    setStatus(t('status.saveError', { error: saveResult.error }), 'error');
+  } else if (saveResult.backupError) {
+    showToast(t('status.backupFailed', { error: saveResult.backupError }), 'error');
+    setStatus(t('patcher.healthFixerFixed', { name: fixerMod.filename }), 'success');
+  } else {
+    setStatus(t('patcher.healthFixerFixed', { name: fixerMod.filename }), 'success');
+  }
 }
 
 async function installDotnet9Runtime() {
@@ -8359,6 +8383,9 @@ function renderRestoreList(backups) {
         syncModCategories();
         await persistConfig();
         renderColumns();
+        if (result.backupError) {
+          showToast(t('status.backupFailed', { error: result.backupError }), 'error');
+        }
         setStatus(t('status.loadOrderRestored'), 'success');
       } catch (err) {
         setStatus(t('status.restoreError', { error: err.message }), 'error');

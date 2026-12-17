@@ -301,14 +301,30 @@ pub fn save_load_order(game_path: String, active_mod_filenames: Vec<String>) -> 
             "error": format!("Kenshi data directory not found: {}", data_dir.to_string_lossy())
         });
     }
+    save_load_order_in_dir(&data_dir, &active_mod_filenames.join("\r\n"))
+}
 
-    let content = active_mod_filenames.join("\r\n");
+/// Back up the current mods.cfg, then replace it. The backup is part of the
+/// commit, not a courtesy: when no backup copy could be written the old file
+/// is left untouched and the save fails, because overwriting would destroy
+/// the only copy of the previous load order. A partial backup (one of the
+/// two copies written) still saves, with the failure reported as
+/// `backupError`.
+fn save_load_order_in_dir(data_dir: &Path, content: &str) -> Value {
     let cfg = data_dir.join("mods.cfg");
-    let backup = backup_current(&cfg, Some(content.as_bytes()));
+    let backup = match backup_current(&cfg, Some(content.as_bytes())) {
+        Ok(backup) => backup,
+        Err(error) => {
+            return json!({
+                "success": false,
+                "error": format!("backup failed, load order not saved: {error}")
+            });
+        }
+    };
     match write_atomic(&cfg, content.as_bytes()) {
         Ok(_) => match backup {
-            Ok(_) => json!({ "success": true }),
-            Err(error) => json!({ "success": true, "backupError": error }),
+            Some(warning) => json!({ "success": true, "backupError": warning }),
+            None => json!({ "success": true }),
         },
         Err(e) => json!({ "success": false, "error": e.to_string() }),
     }
@@ -348,22 +364,28 @@ fn is_allowed_backup(name: &str) -> bool {
 }
 
 /// Copy the existing mods.cfg aside unless the new content is identical (so
-/// repeated saves do not rotate away useful history). Returns whether a backup
-/// was written; a missing mods.cfg is not an error.
-fn backup_current(cfg: &Path, new_bytes: Option<&[u8]>) -> Result<bool, String> {
+/// repeated saves do not rotate away useful history). The legacy and
+/// timestamped copies are attempted independently: one blocked destination
+/// (a directory squatting on the name, a locked file) must not prevent the
+/// other copy. An error is returned only when no copy could be written, so
+/// callers can refuse to overwrite the last copy of the old load order. A
+/// missing mods.cfg is not an error. `Ok(Some(warning))` means exactly one
+/// copy was written; `Ok(None)` means both were, or there was nothing to
+/// back up.
+fn backup_current(cfg: &Path, new_bytes: Option<&[u8]>) -> Result<Option<String>, String> {
     let existing = match fs::read(cfg) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
     if let Some(new_bytes) = new_bytes {
         if existing == new_bytes {
-            return Ok(false);
+            return Ok(None);
         }
     }
 
     let dir = cfg.parent().ok_or_else(|| "mods.cfg has no parent".to_string())?;
-    fs::copy(cfg, dir.join(LEGACY_BACKUP)).map_err(|e| e.to_string())?;
+    let legacy = fs::copy(cfg, dir.join(LEGACY_BACKUP));
 
     let mut stamp = now_millis();
     let mut destination = dir.join(format!("{BACKUP_PREFIX}{stamp}"));
@@ -371,9 +393,28 @@ fn backup_current(cfg: &Path, new_bytes: Option<&[u8]>) -> Result<bool, String> 
         stamp += 1;
         destination = dir.join(format!("{BACKUP_PREFIX}{stamp}"));
     }
-    fs::copy(cfg, &destination).map_err(|e| e.to_string())?;
-    prune_backups(dir);
-    Ok(true)
+    let timestamped = fs::copy(cfg, &destination);
+    if timestamped.is_ok() {
+        prune_backups(dir);
+    }
+
+    combine_backup_results(legacy, timestamped)
+}
+
+/// One surviving copy is enough to proceed (with a warning); zero copies is
+/// an error, so the caller leaves the current mods.cfg untouched.
+fn combine_backup_results(
+    legacy: std::io::Result<u64>,
+    timestamped: std::io::Result<u64>,
+) -> Result<Option<String>, String> {
+    match (legacy, timestamped) {
+        (Ok(_), Ok(_)) => Ok(None),
+        (Ok(_), Err(e)) => Ok(Some(format!("timestamped backup failed: {e}"))),
+        (Err(e), Ok(_)) => Ok(Some(format!("legacy backup failed: {e}"))),
+        (Err(legacy_err), Err(timestamped_err)) => Err(format!(
+            "legacy backup failed: {legacy_err}; timestamped backup failed: {timestamped_err}"
+        )),
+    }
 }
 
 fn prune_backups(dir: &Path) {
@@ -432,23 +473,32 @@ pub fn list_load_order_backups(game_path: String) -> Value {
 
 #[tauri::command]
 pub fn restore_load_order_backup(game_path: String, name: String) -> Value {
-    if !is_allowed_backup(&name) {
+    let data_dir = PathBuf::from(&game_path).join("data");
+    restore_load_order_in_dir(&data_dir, &name)
+}
+
+fn restore_load_order_in_dir(data_dir: &Path, name: &str) -> Value {
+    if !is_allowed_backup(name) {
         return json!({ "success": false, "error": "invalid backup name" });
     }
-    let data_dir = PathBuf::from(&game_path).join("data");
-    let source = data_dir.join(&name);
+    let source = data_dir.join(name);
     let bytes = match fs::read(&source) {
         Ok(bytes) => bytes,
         Err(e) => return json!({ "success": false, "error": e.to_string() }),
     };
 
     let cfg = data_dir.join("mods.cfg");
-    // Keep the current file recoverable as well: restoring is undoable.
-    if let Err(e) = backup_current(&cfg, Some(&bytes)) {
-        return json!({ "success": false, "error": e });
-    }
+    // Keep the current file recoverable as well: restoring is undoable. As
+    // with saving, no backup copy at all means the restore does not happen.
+    let backup = match backup_current(&cfg, Some(&bytes)) {
+        Ok(backup) => backup,
+        Err(e) => return json!({ "success": false, "error": e }),
+    };
     match write_atomic(&cfg, &bytes) {
-        Ok(_) => json!({ "success": true }),
+        Ok(_) => match backup {
+            Some(warning) => json!({ "success": true, "backupError": warning }),
+            None => json!({ "success": true }),
+        },
         Err(e) => json!({ "success": false, "error": e.to_string() }),
     }
 }
@@ -540,6 +590,76 @@ mod tests {
         for name in ["../mods.cfg", "mods.cfg", "mods.cfg.bak-abc", "other.backup"] {
             assert!(!restore_for_test(&dir, name), "{name} should be rejected");
         }
+    }
+
+    #[test]
+    fn backup_result_combinations() {
+        let err = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "blocked");
+        // Healthy: both copies written, no warning.
+        assert_eq!(combine_backup_results(Ok(1), Ok(1)).unwrap(), None);
+        // Either copy alone is enough, with the failure named.
+        let legacy_only = combine_backup_results(Ok(1), Err(err())).unwrap();
+        assert!(legacy_only.unwrap().contains("timestamped"));
+        let timestamped_only = combine_backup_results(Err(err()), Ok(1)).unwrap();
+        assert!(timestamped_only.unwrap().contains("legacy"));
+        // No copy at all is an error naming both failures.
+        let none = combine_backup_results(Err(err()), Err(err())).unwrap_err();
+        assert!(none.contains("legacy") && none.contains("timestamped"));
+    }
+
+    #[test]
+    fn blocked_legacy_backup_still_writes_timestamped_copy() {
+        let dir = temp_data_dir("legacy-blocked");
+        fs::write(dir.join("mods.cfg"), "A.mod").unwrap();
+        // A directory squatting on the legacy name blocks that copy; the old
+        // code aborted the backup there, then overwrote mods.cfg anyway,
+        // losing the previous load order with no backup anywhere.
+        fs::create_dir(dir.join(LEGACY_BACKUP)).unwrap();
+        let result = save_load_order_in_dir(&dir, "B.mod");
+        assert_eq!(result["success"], Value::Bool(true), "{result}");
+        assert!(result["backupError"].as_str().unwrap().contains("legacy"));
+        assert_eq!(fs::read_to_string(dir.join("mods.cfg")).unwrap(), "B.mod");
+        let names = backups(&dir);
+        assert_eq!(names.len(), 1);
+        assert_eq!(fs::read_to_string(dir.join(&names[0])).unwrap(), "A.mod");
+    }
+
+    #[test]
+    fn unreadable_current_cfg_aborts_save_and_restore() {
+        let dir = temp_data_dir("cfg-is-dir");
+        // mods.cfg as a directory: the backup read fails with something other
+        // than NotFound, so neither save nor restore may touch it.
+        fs::create_dir(dir.join("mods.cfg")).unwrap();
+        fs::write(dir.join(LEGACY_BACKUP), "A.mod").unwrap();
+        let save = save_load_order_in_dir(&dir, "B.mod");
+        assert_eq!(save["success"], Value::Bool(false), "{save}");
+        assert!(save["error"].as_str().unwrap().contains("backup failed"));
+        assert!(!dir.join("mods.cfg.tmp").exists());
+        let restore = restore_load_order_in_dir(&dir, LEGACY_BACKUP);
+        assert_eq!(restore["success"], Value::Bool(false), "{restore}");
+        assert!(dir.join("mods.cfg").is_dir());
+    }
+
+    #[test]
+    fn restore_with_blocked_legacy_backup_warns_but_restores() {
+        let dir = temp_data_dir("restore-legacy-blocked");
+        write_load_order_for_test(&dir, "A.mod");
+        write_load_order_for_test(&dir, "B.mod");
+        let names = backups(&dir);
+        assert_eq!(names.len(), 1);
+        fs::remove_file(dir.join(LEGACY_BACKUP)).unwrap();
+        fs::create_dir(dir.join(LEGACY_BACKUP)).unwrap();
+        let result = restore_load_order_in_dir(&dir, &names[0]);
+        assert_eq!(result["success"], Value::Bool(true), "{result}");
+        assert!(result["backupError"].as_str().unwrap().contains("legacy"));
+        assert_eq!(fs::read_to_string(dir.join("mods.cfg")).unwrap(), "A.mod");
+        // The pre-restore content survives in a new timestamped copy.
+        let after = backups(&dir);
+        assert_eq!(after.len(), 2);
+        assert_eq!(
+            fs::read_to_string(dir.join(&after[after.len() - 1])).unwrap(),
+            "B.mod"
+        );
     }
 
     #[test]
@@ -667,23 +787,13 @@ mod tests {
     }
 
     fn write_load_order_for_test(dir: &Path, content: &str) -> bool {
-        let cfg = dir.join("mods.cfg");
-        let backup = backup_current(&cfg, Some(content.as_bytes())).unwrap();
-        fs::write(&cfg, content).unwrap();
-        backup
+        let result = save_load_order_in_dir(dir, content);
+        assert_eq!(result["success"], Value::Bool(true), "{result}");
+        // A backup was written exactly when a timestamped copy exists.
+        !backups(dir).is_empty()
     }
 
     fn restore_for_test(dir: &Path, name: &str) -> bool {
-        if !is_allowed_backup(name) {
-            return false;
-        }
-        let source = dir.join(name);
-        let Ok(bytes) = fs::read(&source) else {
-            return false;
-        };
-        let cfg = dir.join("mods.cfg");
-        backup_current(&cfg, Some(&bytes)).unwrap();
-        fs::write(&cfg, bytes).unwrap();
-        true
+        restore_load_order_in_dir(dir, name)["success"] == Value::Bool(true)
     }
 }
