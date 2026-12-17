@@ -363,6 +363,13 @@ async function finishPendingDuplicateSwitch() {
         name: pending.filename.replace(/\.mod$/i, ''),
       }), 'success');
     } else if (result.needsAdmin) {
+      // Still not elevated (UAC declined, or started normally later):
+      // roll back instead of retrying and erroring on every startup.
+      const key = pending.filename.toLowerCase();
+      if (pending.previousPrimary === undefined) delete duplicatePrimary[key];
+      else duplicatePrimary[key] = pending.previousPrimary;
+      delete config.pendingDuplicateSwitch;
+      await persistConfig();
       setStatus(t('status.duplicateNeedsAdmin'), 'error');
     } else {
       const key = pending.filename.toLowerCase();
@@ -1423,11 +1430,50 @@ modsFolderBtn.addEventListener('click', () => withBusyButton(modsFolderBtn, asyn
   }
 }));
 
+// Relaunching as administrator exits this process, bypassing the close
+// guard, so unsaved load-order edits need the same save/discard/cancel
+// choice first. Returns false when the relaunch must not proceed.
+async function ensureSavedBeforeRelaunch() {
+  if (!isLoadOrderDirty()) return true;
+  const choice = await showConfirmModal(t('closeGuard.title'), false, {
+    confirmLabel: t('closeGuard.saveAndExit'),
+    extraLabel: t('closeGuard.discardAndExit'),
+    extraDanger: true,
+  });
+  if (choice === true) {
+    const res = await saveCurrentLoadOrder();
+    if (!res.success) {
+      setStatus(t('status.saveError', { error: res.error }), 'error');
+      return false;
+    }
+    return true;
+  }
+  return choice === 'extra';
+}
+
+// The UAC prompt was declined or the relaunch helper failed: this process
+// stays alive, so a pending duplicate switch must be rolled back instead of
+// being retried on every later start.
+if (window.api?.onAdminRelaunchFailed) {
+  window.api.onAdminRelaunchFailed(async () => {
+    const pending = config.pendingDuplicateSwitch;
+    if (pending) {
+      const key = (pending.filename || '').toLowerCase();
+      if (pending.previousPrimary === undefined) delete duplicatePrimary[key];
+      else duplicatePrimary[key] = pending.previousPrimary;
+      delete config.pendingDuplicateSwitch;
+      await persistConfig();
+      renderColumns();
+    }
+    setStatus(t('status.adminRelaunchFailed'), 'error');
+  });
+}
+
 async function applyCreateLinksResult(result) {
   if (result.needsAdmin) {
     setStatus(t('status.linksNeedAdmin'), 'error');
     const restart = await showConfirmModal(t('confirm.adminRelaunch'), false);
-    if (restart) window.api.relaunchAsAdmin();
+    if (restart && await ensureSavedBeforeRelaunch()) window.api.relaunchAsAdmin();
     return;
   }
   const created = result.created || [];
@@ -4439,7 +4485,7 @@ async function useDuplicateCopy(mod) {
         t('status.duplicateNeedsAdmin') + '\n\n' + t('confirm.adminRelaunch'),
         false,
       );
-      if (restart) {
+      if (restart && await ensureSavedBeforeRelaunch()) {
         // Finish the switch automatically after the elevated restart.
         config.pendingDuplicateSwitch = {
           gamePath: config.gamePath,

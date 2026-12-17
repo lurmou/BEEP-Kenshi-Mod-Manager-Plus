@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::command;
+#[cfg(windows)]
+use tauri::Emitter;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -118,8 +120,75 @@ pub fn launch_fcs(game_path: String) -> Value {
 /// expandable, so a `$` or backtick in the install path would be rewritten
 /// (`$name` expands, `$(...)` is evaluated) before Start-Process sees it.
 /// Same pattern as the desktop-shortcut script in commands_shell.rs.
-const ADMIN_RELAUNCH_SCRIPT: &str =
-    "Start-Process -FilePath $env:BEEP_RELAUNCH_EXE -Verb RunAs";
+const ADMIN_RELAUNCH_SCRIPT: &str = "try { Start-Process -FilePath $env:BEEP_RELAUNCH_EXE -Verb RunAs -ArgumentList @('--beep-wait-for-pid', $env:BEEP_RELAUNCH_PID) -ErrorAction Stop } catch { exit 1 }";
+
+/// Argument the elevated copy receives so it can wait for this process to
+/// exit before the single-instance plugin sees it.
+pub const WAIT_FOR_PID_FLAG: &str = "--beep-wait-for-pid";
+
+/// Parse `--beep-wait-for-pid <pid>` from argv. Anything malformed (missing,
+/// non-numeric, zero) means "no predecessor to wait for", never a hang.
+pub fn parse_wait_pid(args: &[String]) -> Option<u32> {
+    let pos = args.iter().position(|a| a == WAIT_FOR_PID_FLAG)?;
+    let pid: u32 = args.get(pos + 1)?.parse().ok()?;
+    (pid != 0).then_some(pid)
+}
+
+/// What the old process does once the PowerShell helper finishes: exit only
+/// when the elevated copy actually started (UAC accepted). A declined prompt
+/// or a helper failure keeps this process alive.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelaunchOutcome {
+    ExitForElevatedCopy,
+    StayAlive,
+}
+
+pub fn relaunch_outcome(helper_succeeded: bool) -> RelaunchOutcome {
+    if helper_succeeded {
+        RelaunchOutcome::ExitForElevatedCopy
+    } else {
+        RelaunchOutcome::StayAlive
+    }
+}
+
+/// Called at the top of `main()`, before the single-instance plugin: when
+/// this process is the elevated copy from `relaunch_as_admin`, wait (bounded)
+/// for the predecessor to exit so its single-instance lock is released.
+/// Without this the elevated copy would be rejected as a second instance,
+/// which is why the old code exited before the UAC decision was known.
+pub fn wait_for_predecessor() {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(pid) = parse_wait_pid(&args) else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+            fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        // SAFETY: plain Win32 calls; the handle is checked for null and
+        // closed exactly once. A null handle means the predecessor already
+        // exited. The wait is bounded so a stuck predecessor cannot hang
+        // startup forever; on timeout we proceed and let single-instance
+        // arbitrate, as before.
+        unsafe {
+            let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+            if !handle.is_null() {
+                let _ = WaitForSingleObject(handle, 30_000);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+    }
+}
 
 #[command]
 pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
@@ -137,16 +206,26 @@ pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
             ADMIN_RELAUNCH_SCRIPT,
         ])
         .env("BEEP_RELAUNCH_EXE", &exe)
+        .env("BEEP_RELAUNCH_PID", std::process::id().to_string())
         .creation_flags(CREATE_NO_WINDOW);
         match cmd.spawn() {
-            Ok(_) => {
-                // Exit promptly so the single-instance lock is released before
-                // the elevated copy starts (it is launched only after the user
-                // accepts UAC). Waiting 500 ms left a window where the elevated
-                // instance could be rejected as a "second instance".
+            Ok(mut child) => {
+                // Wait for the helper: Start-Process -Verb RunAs returns
+                // success only after UAC is accepted and the elevated copy
+                // has started; declining the prompt makes it fail. Exit
+                // only on success — the elevated copy waits for this PID
+                // (see wait_for_predecessor), so the single-instance lock
+                // is still released before it proceeds. On failure stay
+                // alive and tell the renderer, instead of closing the app
+                // with nothing relaunched.
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    app.exit(0);
+                    let succeeded = child.wait().map(|st| st.success()).unwrap_or(false);
+                    match relaunch_outcome(succeeded) {
+                        RelaunchOutcome::ExitForElevatedCopy => app.exit(0),
+                        RelaunchOutcome::StayAlive => {
+                            let _ = app.emit("admin-relaunch-failed", ());
+                        }
+                    }
                 });
                 json!({ "success": true })
             }
@@ -162,19 +241,40 @@ pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::ADMIN_RELAUNCH_SCRIPT;
+    use super::{parse_wait_pid, relaunch_outcome, RelaunchOutcome, ADMIN_RELAUNCH_SCRIPT};
 
     #[test]
     fn admin_relaunch_passes_exe_via_environment_not_interpolation() {
         // Healthy path preserved: still Start-Process with elevation.
-        assert!(ADMIN_RELAUNCH_SCRIPT.starts_with("Start-Process -FilePath "));
-        assert!(ADMIN_RELAUNCH_SCRIPT.ends_with(" -Verb RunAs"));
+        assert!(ADMIN_RELAUNCH_SCRIPT.contains("Start-Process -FilePath $env:BEEP_RELAUNCH_EXE"));
+        assert!(ADMIN_RELAUNCH_SCRIPT.contains("-Verb RunAs"));
         // The path itself is never spliced into the script text, so `$`,
         // `$(...)` and backticks in the install path cannot be expanded.
-        assert_eq!(
-            ADMIN_RELAUNCH_SCRIPT,
-            "Start-Process -FilePath $env:BEEP_RELAUNCH_EXE -Verb RunAs"
-        );
         assert!(!ADMIN_RELAUNCH_SCRIPT.contains("{}"));
+        // A declined UAC prompt must surface as a helper failure the old
+        // process can act on, and the elevated copy gets the wait flag.
+        assert!(ADMIN_RELAUNCH_SCRIPT.contains("-ErrorAction Stop"));
+        assert!(ADMIN_RELAUNCH_SCRIPT.contains("catch { exit 1 }"));
+        assert!(ADMIN_RELAUNCH_SCRIPT.contains("--beep-wait-for-pid"));
+        assert!(ADMIN_RELAUNCH_SCRIPT.contains("$env:BEEP_RELAUNCH_PID"));
+    }
+
+    #[test]
+    fn relaunch_exits_only_when_elevated_copy_started() {
+        assert_eq!(relaunch_outcome(true), RelaunchOutcome::ExitForElevatedCopy);
+        assert_eq!(relaunch_outcome(false), RelaunchOutcome::StayAlive);
+    }
+
+    #[test]
+    fn wait_pid_parsing_covers_all_shapes() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Healthy shapes.
+        assert_eq!(parse_wait_pid(&args(&["beep", "--beep-wait-for-pid", "1234"])), Some(1234));
+        assert_eq!(parse_wait_pid(&args(&["beep"])), None);
+        // Malformed shapes never hang or wait on a bogus process.
+        assert_eq!(parse_wait_pid(&args(&["beep", "--beep-wait-for-pid"])), None);
+        assert_eq!(parse_wait_pid(&args(&["beep", "--beep-wait-for-pid", "abc"])), None);
+        assert_eq!(parse_wait_pid(&args(&["beep", "--beep-wait-for-pid", "0"])), None);
+        assert_eq!(parse_wait_pid(&args(&["beep", "--beep-wait-for-pid", "-1"])), None);
     }
 }

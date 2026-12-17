@@ -463,6 +463,7 @@
   "status.duplicateSwitchError": "Geladene Kopie konnte nicht gewechselt werden: {error}",
   "status.duplicateLocalCopy": "Eine echte Kopie mit diesem Namen existiert in Mods/, daher kann die Workshop-Kopie nicht verwendet werden. Entferne den lokalen Ordner, um zu wechseln.",
   "status.duplicateNeedsAdmin": "Das Erstellen der Mods/-Verknüpfung erfordert Administratorrechte. Starte als Administrator neu, dann wird der Wechsel automatisch abgeschlossen.",
+  "status.adminRelaunchFailed": "Der Neustart als Administrator wurde abgebrochen oder ist fehlgeschlagen. Die App läuft weiterhin ohne Administratorrechte.",
   "status.duplicateSwitchCancelled": "Kopiewechsel abgebrochen; die geladene Kopie bleibt unverändert.",
   "duplicate.primary": "Duplikat ×{count}",
   "duplicate.primaryTooltip": "Ebenfalls installiert unter:\n{paths}\nEs kann immer nur eine Kopie geladen werden.",

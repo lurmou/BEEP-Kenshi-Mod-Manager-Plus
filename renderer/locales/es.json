@@ -463,6 +463,7 @@
   "status.duplicateSwitchError": "No se pudo cambiar la copia cargada: {error}",
   "status.duplicateLocalCopy": "Existe una copia real con este nombre en Mods/, por lo que no se puede usar la de Workshop. Elimina la carpeta local para cambiar.",
   "status.duplicateNeedsAdmin": "Crear el enlace en Mods/ requiere permisos de administrador. Reinicia como administrador y el cambio se completará automáticamente.",
+  "status.adminRelaunchFailed": "El reinicio como administrador se canceló o falló. La aplicación sigue ejecutándose sin derechos de administrador.",
   "status.duplicateSwitchCancelled": "Cambio de copia cancelado; la copia cargada no se modificó.",
   "duplicate.primary": "Duplicado ×{count}",
   "duplicate.primaryTooltip": "También instalado en:\n{paths}\nSolo se puede cargar una copia a la vez.",

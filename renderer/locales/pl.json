@@ -463,6 +463,7 @@
   "status.duplicateSwitchError": "Nie udało się przełączyć ładowanej kopii: {error}",
   "status.duplicateLocalCopy": "W folderze Mods/ istnieje fizyczna kopia o tej nazwie, więc nie można użyć kopii z Workshop. Usuń lokalny folder, aby przełączyć.",
   "status.duplicateNeedsAdmin": "Utworzenie dowiązania w Mods/ wymaga uprawnień administratora. Uruchom ponownie jako administrator, a przełączenie dokończy się automatycznie.",
+  "status.adminRelaunchFailed": "Ponowne uruchomienie jako administrator zostało anulowane lub nie powiodło się. Aplikacja nadal działa bez uprawnień administratora.",
   "status.duplicateSwitchCancelled": "Anulowano przełączanie kopii; ładowana kopia pozostała bez zmian.",
   "duplicate.primary": "Duplikat ×{count}",
   "duplicate.primaryTooltip": "Zainstalowano również w:\n{paths}\nJednocześnie może być załadowana tylko jedna kopia.",

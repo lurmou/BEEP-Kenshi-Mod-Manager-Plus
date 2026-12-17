@@ -76,6 +76,19 @@
     launchGame: (gamePath) => invoke('launch_game', { gamePath }),
     launchFcs: (gamePath) => invoke('launch_fcs', { gamePath }),
     relaunchAsAdmin: () => invoke('relaunch_as_admin'),
+    onAdminRelaunchFailed: (callback) => {
+      const globalTauri = window.__TAURI__;
+      if (globalTauri?.event?.listen) {
+        const unlisten = globalTauri.event.listen('admin-relaunch-failed', () => {
+          callback();
+        });
+        if (unlisten && typeof unlisten.then === 'function') {
+          return () => { unlisten.then((fn) => fn()); };
+        }
+        return unlisten;
+      }
+      return subscribable('adminRelaunchFailed')(callback);
+    },
     openModsFolder: (gamePath) => invoke('open_mods_folder', { gamePath }),
     openExternal: (url) => invoke('open_external', { url }),
     showInFolder: (filePath) => invoke('show_in_folder', { filePath }),
