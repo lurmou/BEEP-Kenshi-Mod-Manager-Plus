@@ -3239,6 +3239,8 @@ function randomColor() {
 
 // ===== Persist =====
 
+let lastConfigSaveErrorToastAt = 0;
+
 async function persistConfig() {
   config.categories = categories;
   config.modCategories = modCategories;
@@ -3262,7 +3264,20 @@ async function persistConfig() {
     const existing = config.profiles[config.activeProfileId];
     config.profiles[config.activeProfileId] = profileSnapshot(existing.name, existing);
   }
-  await window.api.saveConfig(config);
+  try {
+    await window.api.saveConfig(config);
+  } catch (e) {
+    // A failed save (e.g. the config backup could not be written, so the
+    // backend refused to overwrite the last recoverable copy) must not be
+    // silent: most callers fire and forget. Toast at most once per 10s so
+    // repeated edits do not spam, and keep rejecting for awaiting callers.
+    const now = Date.now();
+    if (now - lastConfigSaveErrorToastAt > 10000) {
+      lastConfigSaveErrorToastAt = now;
+      showToast(t('status.configSaveFailed', { error: String(e) }), 'error');
+    }
+    throw e;
+  }
 }
 
 // ===== Undo & Redo =====

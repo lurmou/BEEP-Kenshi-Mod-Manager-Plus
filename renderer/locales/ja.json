@@ -437,6 +437,7 @@
   "status.saved": "ロード順を保存しました！",
   "status.saveError": "保存エラー: {error}",
   "status.backupFailed": "保存しましたが、バックアップに失敗しました: {error}",
+  "status.configSaveFailed": "設定は保存されませんでした: {error}",
   "status.loadOrderRestored": "ロード順を復元しました。",
   "status.restoreError": "復元できませんでした: {error}",
   "restore.title": "ロード順を復元",

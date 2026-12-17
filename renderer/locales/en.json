@@ -437,6 +437,7 @@
   "status.saved": "Load order saved successfully!",
   "status.saveError": "Error saving: {error}",
   "status.backupFailed": "Saved, but the backup failed: {error}",
+  "status.configSaveFailed": "Settings were not saved: {error}",
   "status.loadOrderRestored": "Load order restored.",
   "status.restoreError": "Could not restore: {error}",
   "restore.title": "Restore Load Order",

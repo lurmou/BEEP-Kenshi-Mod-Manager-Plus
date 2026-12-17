@@ -437,6 +437,7 @@
   "status.saved": "Yükleme sırası başarıyla kaydedildi!",
   "status.saveError": "Kaydetme hatası: {error}",
   "status.backupFailed": "Kaydedildi, ancak yedekleme başarısız oldu: {error}",
+  "status.configSaveFailed": "Ayarlar kaydedilmedi: {error}",
   "status.loadOrderRestored": "Yükleme sırası geri yüklendi.",
   "status.restoreError": "Geri yüklenemedi: {error}",
   "restore.title": "Yükleme Sırasını Geri Yükle",

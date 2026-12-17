@@ -437,6 +437,7 @@
   "status.saved": "Ordre de chargement sauvegardé avec succès !",
   "status.saveError": "Erreur lors de la sauvegarde : {error}",
   "status.backupFailed": "Enregistré, mais la sauvegarde a échoué : {error}",
+  "status.configSaveFailed": "Les paramètres n'ont pas été enregistrés : {error}",
   "status.loadOrderRestored": "Ordre de chargement restauré.",
   "status.restoreError": "Impossible de restaurer : {error}",
   "restore.title": "Restaurer l'ordre de chargement",

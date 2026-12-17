@@ -437,6 +437,7 @@
   "status.saved": "Ordem de carga salva com sucesso!",
   "status.saveError": "Erro ao salvar: {error}",
   "status.backupFailed": "Salvo, mas o backup falhou: {error}",
+  "status.configSaveFailed": "As configurações não foram salvas: {error}",
   "status.loadOrderRestored": "Ordem de carregamento restaurada.",
   "status.restoreError": "Não foi possível restaurar: {error}",
   "restore.title": "Restaurar ordem de carregamento",
