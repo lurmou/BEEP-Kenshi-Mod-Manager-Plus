@@ -5,6 +5,7 @@
 export type ModSource = 'steam' | 'local' | 'workshop' | 'vanilla';
 export type IssueSeverity = 'error' | 'warning' | 'info';
 export type FeedbackCategory = 'bug' | 'feature' | 'translation' | 'crash' | 'question' | 'other';
+export type UnsubscribeFn = () => void;
 
 export interface ModItem {
   filename: string;
@@ -114,4 +115,143 @@ export interface AppConfig {
   modNotes?: Record<string, string>;
   ignoredMods?: string[];
   [key: string]: unknown;
+}
+
+export interface FileFilter {
+  name: string;
+  extensions: string[];
+}
+
+export interface SaveLoadOrderInput {
+  gamePath: string;
+  activeModFilenames: string[];
+}
+
+export interface RestoreLoadOrderBackupInput {
+  gamePath: string;
+  name: string;
+}
+
+export interface CheckModLinksInput {
+  gamePath: string;
+  steamMods: unknown[];
+}
+
+export interface ModLinksMutationInput {
+  gamePath: string;
+  mods: unknown[];
+}
+
+export interface SetDuplicatePrimaryInput {
+  gamePath: string;
+  filename: string;
+  filePath: string;
+}
+
+export interface TranslateSyncOptions {
+  useMt?: boolean;
+  excludeMods?: string[];
+  targetLang?: string;
+}
+
+export interface EmbeddedPanelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BeepBridgeApi {
+  platform: 'win32' | 'linux' | string;
+
+  getConfig: () => Promise<AppConfig>;
+  saveConfig: (config: AppConfig) => Promise<unknown>;
+  validateGamePath: (gamePath: string) => Promise<unknown>;
+  setUnsavedChanges: (dirty: boolean) => Promise<unknown>;
+  confirmClose: () => Promise<unknown>;
+  onCloseRequested: (callback: () => void) => UnsubscribeFn;
+
+  discoverMods: (config: AppConfig) => Promise<unknown>;
+  saveLoadOrder: (data: SaveLoadOrderInput) => Promise<unknown>;
+  listLoadOrderBackups: (gamePath: string) => Promise<unknown>;
+  restoreLoadOrderBackup: (data: RestoreLoadOrderBackupInput) => Promise<unknown>;
+
+  getPacks: () => Promise<unknown>;
+  savePack: (pack: unknown) => Promise<unknown>;
+  deletePack: (packName: string) => Promise<unknown>;
+  loadModDatabase: () => Promise<unknown>;
+  saveModDatabase: (data: unknown) => Promise<unknown>;
+
+  pickFolder: () => Promise<string | null>;
+  openFileDialog: (filters?: FileFilter[]) => Promise<unknown>;
+  saveFileDialog: (defaultName?: string) => Promise<string | null>;
+  writeFile: (path: string, content: string) => Promise<unknown>;
+  allowAssetFile: (path: string) => Promise<unknown>;
+
+  launchGame: (gamePath: string) => Promise<unknown>;
+  launchFcs: (gamePath: string) => Promise<unknown>;
+  relaunchAsAdmin: () => Promise<unknown>;
+  openModsFolder: (gamePath: string) => Promise<unknown>;
+  openExternal: (url: string) => Promise<unknown>;
+  showInFolder: (filePath: string) => Promise<unknown>;
+
+  checkModLinks: (data: CheckModLinksInput) => Promise<unknown>;
+  createModLinks: (data: ModLinksMutationInput) => Promise<unknown>;
+  removeModLinks: (data: ModLinksMutationInput) => Promise<unknown>;
+  setDuplicatePrimary: (data: SetDuplicatePrimaryInput) => Promise<unknown>;
+
+  detectSteam: () => Promise<unknown>;
+  checkSteamUgcReady: (gamePath: string) => Promise<unknown>;
+  subscribeWorkshopItems: (gamePath: string, workshopIds: string[]) => Promise<unknown>;
+  unsubscribeWorkshopItems: (gamePath: string, workshopIds: string[]) => Promise<unknown>;
+  fetchWorkshopDetails: (workshopIds: string[]) => Promise<unknown>;
+  fetchSteamCollection: (input: string) => Promise<unknown>;
+  findMissingDependencies: (requests: unknown[]) => Promise<unknown>;
+
+  submitFeedback: (payload: FeedbackSubmitPayload) => Promise<FeedbackSubmitResponse>;
+  getFeedbackStatus: (id: string) => Promise<FeedbackSubmitResponse>;
+
+  discoverTranslateProviders: () => Promise<unknown>;
+  ensureTranslateProvider: (providerId: string) => Promise<unknown>;
+  openTranslateProviderUi: (providerId: string, route?: string) => Promise<unknown>;
+  ecoTranslatePreview: (providerId: string, gamePath: string, mods: unknown[], targetLang?: string) => Promise<unknown>;
+  ecoTranslateSync: (providerId: string, gamePath: string, mods: unknown[], options?: TranslateSyncOptions) => Promise<unknown>;
+  ecoTranslateCancel: (providerId: string, jobId: string) => Promise<unknown>;
+  checkUnilangUpdate: () => Promise<unknown>;
+  installUnilangExtension: () => Promise<unknown>;
+  importLocalUnilangExe: () => Promise<unknown>;
+  onUnilangInstallProgress: (callback: (payload: unknown) => void) => UnsubscribeFn;
+  onTranslateProgress: (callback: (payload: unknown) => void) => UnsubscribeFn;
+
+  getAppVersion: () => Promise<string>;
+  createDesktopShortcut: () => Promise<unknown>;
+  checkForUpdate: () => Promise<unknown>;
+  downloadUpdate: (downloadUrl: string) => Promise<unknown>;
+  triggerSteamWorkshopUpdate: () => Promise<unknown>;
+  testProxy: (proxy: string) => Promise<unknown>;
+  setZoomFactor: (factor: number) => Promise<unknown> | void;
+  getZoomFactor: () => number;
+
+  generateConflicts: (activeMods: unknown[], gamePath: string) => Promise<unknown>;
+  cancelConflicts: () => Promise<unknown>;
+  invalidateConflictCache: () => Promise<unknown>;
+  diffSector: (zonePath: string, gamePath: string, zx: number, zy: number) => Promise<unknown>;
+  diffSectorConflict: (zonePathsByMod: unknown, gamePath: string, zx: number, zy: number) => Promise<unknown>;
+  diagnoseCrashes: (gamePath: string, mods: unknown[]) => Promise<unknown>;
+  scanDanglingReferences: (gamePath: string, activeMods: unknown[]) => Promise<unknown>;
+  generateAutofixPatch: (gamePath: string, activeMods: unknown[]) => Promise<unknown>;
+
+  detectExternalTools: (gamePath: string, steamPath?: string | null, customPatcherPath?: string | null) => Promise<unknown>;
+  runKenshiPatcher: (
+    exePath: string,
+    action: string,
+    modFilenames?: string[],
+    gamePath?: string | null,
+    steamPath?: string | null,
+  ) => Promise<unknown>;
+  launchKenshiFixer: (exePath: string, gamePath?: string | null, steamPath?: string | null) => Promise<unknown>;
+  installDotnet9Desktop: () => Promise<unknown>;
+  onDotnetInstallProgress: (callback: (payload: unknown) => void) => UnsubscribeFn;
+  onWorkerProgress: (callback: (payload: unknown) => void) => UnsubscribeFn;
+  onUpdateProgress: (callback: (payload: unknown) => void) => UnsubscribeFn;
 }

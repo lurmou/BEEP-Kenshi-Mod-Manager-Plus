@@ -442,7 +442,7 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   const root = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
-  const adapterJs = fs.readFileSync(path.join(root, 'renderer', 'tauri-adapter.js'), 'utf8');
+  const adapterJs = fs.readFileSync(path.join(root, 'renderer', 'src', 'lib', 'embedded-panel.ts'), 'utf8');
   const en = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'en.json'), 'utf8'));
   const zh = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'zh.json'), 'utf8'));
 
