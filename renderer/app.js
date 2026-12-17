@@ -12753,4 +12753,524 @@ async function init() {
   }
 }
 
+// ==================== In-App Feedback Modal ====================
+const FEEDBACK_HISTORY_KEY = 'beep_feedback_history_v1';
+const FEEDBACK_RELAY_URL = 'https://feedback.944695239.xyz';
+const FEEDBACK_APP_ID = 'beep';
+const FEEDBACK_MAX_SHOTS = 4;
+const recentFeedbackErrors = [];
+
+window.addEventListener('error', (ev) => {
+  const msg = String(ev?.message || 'Runtime error').slice(0, 200);
+  recentFeedbackErrors.push(`${new Date().toISOString().slice(11, 19)} [error] ${msg}`);
+  if (recentFeedbackErrors.length > 12) recentFeedbackErrors.shift();
+});
+
+window.addEventListener('unhandledrejection', (ev) => {
+  const reason = ev?.reason?.message || String(ev?.reason || 'Unhandled rejection');
+  recentFeedbackErrors.push(`${new Date().toISOString().slice(11, 19)} [rejection] ${String(reason).slice(0, 200)}`);
+  if (recentFeedbackErrors.length > 12) recentFeedbackErrors.shift();
+});
+
+const feedbackModal = document.getElementById('feedback-modal');
+const feedbackBtn = document.getElementById('feedback-btn');
+const moreFeedbackBtn = document.getElementById('more-feedback-btn');
+const feedbackXBtn = document.getElementById('feedback-x-btn');
+const feedbackCancelBtn = document.getElementById('feedback-cancel-btn');
+const feedbackSubmitBtn = document.getElementById('feedback-submit-btn');
+const feedbackChips = document.getElementById('feedback-chips');
+const feedbackTitleInput = document.getElementById('feedback-title-input');
+const feedbackDescInput = document.getElementById('feedback-desc-input');
+const feedbackDropzone = document.getElementById('feedback-dropzone');
+const feedbackFileInput = document.getElementById('feedback-file-input');
+const feedbackThumbs = document.getElementById('feedback-thumbs');
+const feedbackShotCount = document.getElementById('feedback-shot-count');
+const feedbackIncludeDiag = document.getElementById('feedback-include-diag');
+const feedbackDiagPreview = document.getElementById('feedback-diag-preview');
+const feedbackResult = document.getElementById('feedback-result');
+const feedbackHistoryWrap = document.getElementById('feedback-history-wrap');
+const feedbackHistoryList = document.getElementById('feedback-history-list');
+const feedbackLightbox = document.getElementById('feedback-lightbox');
+const feedbackLightboxImg = document.getElementById('feedback-lightbox-img');
+
+let feedbackCategory = 'bug';
+let feedbackScreenshots = [];
+let feedbackSubmitting = false;
+
+function scrubFeedbackText(text) {
+  return String(text || '')
+    .replace(/([A-Za-z]:\\Users\\)[^\\/\r\n"']+/gi, '$1%USER%')
+    .replace(/(\/Users\/|\/home\/)[^/\r\n"']+/g, '$1~')
+    .replace(/\b(gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED_TOKEN]');
+}
+
+function collectFeedbackDiagnostics() {
+  const totalMods = Array.isArray(mods) ? mods.length : 0;
+  const activeCount = Array.isArray(mods) ? mods.filter((m) => isActiveSlot(m)).length : 0;
+  const steamCount = Array.isArray(mods) ? mods.filter((m) => m.source === 'steam').length : 0;
+  const locale = (config && config.language) || document.documentElement.lang || 'en';
+  const lines = [
+    `BEEP Version: ${appVersionTag || 'unknown'}`,
+    `Platform: ${window.api?.platform || navigator.platform || 'unknown'}`,
+    `Locale: ${locale}`,
+    `Theme: ${document.body.classList.contains('kenshi-theme') ? 'kenshi' : 'dark'}`,
+    `Game Folder Configured: ${Boolean(config && config.gamePath)}`,
+    `Steam Workshop Configured: ${Boolean(config && config.steamPath)}`,
+    `Proxy Configured: ${Boolean(config && config.proxyUrl)}`,
+    `Mods: ${totalMods} total / ${activeCount} active / ${steamCount} steam`,
+  ];
+
+  if (Array.isArray(translateProviders) && translateProviders.length > 0) {
+    const p = translateProviders[0];
+    lines.push(`Unilang: ${p.status || 'unknown'}${p.version ? ` (${p.version})` : ''}`);
+  }
+  if (externalTools) {
+    const kp = externalTools.kenshiPatcher?.found ? 'found' : 'missing';
+    const kf = externalTools.kenshiFixer?.found ? 'found' : 'missing';
+    lines.push(`External Tools: KenshiPatcher=${kp}, KenshiFixer=${kf}`);
+  }
+  if (recentFeedbackErrors.length > 0) {
+    lines.push('', 'Recent Errors:', ...recentFeedbackErrors);
+  }
+  return scrubFeedbackText(lines.join('\n'));
+}
+
+function loadFeedbackHistory() {
+  try {
+    const raw = localStorage.getItem(FEEDBACK_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveFeedbackHistoryItem(item) {
+  const list = loadFeedbackHistory().filter((x) => x.id !== item.id);
+  list.unshift(item);
+  try {
+    localStorage.setItem(FEEDBACK_HISTORY_KEY, JSON.stringify(list.slice(0, 8)));
+  } catch {
+    // ignore storage quota errors
+  }
+  renderFeedbackHistory();
+}
+
+function renderFeedbackHistory() {
+  if (!feedbackHistoryWrap || !feedbackHistoryList) return;
+  const items = loadFeedbackHistory();
+  if (items.length === 0) {
+    feedbackHistoryWrap.classList.add('hidden');
+    feedbackHistoryList.innerHTML = '';
+    return;
+  }
+  feedbackHistoryWrap.classList.remove('hidden');
+  feedbackHistoryList.innerHTML = '';
+  for (const item of items.slice(0, 5)) {
+    const row = document.createElement('div');
+    row.className = 'feedback-history-row';
+
+    const main = document.createElement('div');
+    main.className = 'feedback-history-main';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'feedback-history-title';
+    titleEl.textContent = item.title || item.id;
+    const metaEl = document.createElement('div');
+    metaEl.className = 'feedback-history-meta';
+    const tag = item.github_issue_number > 0
+      ? `#${item.github_issue_number}`
+      : item.id;
+    metaEl.textContent = `${tag} · ${item.status || 'submitted'}`;
+    main.appendChild(titleEl);
+    main.appendChild(metaEl);
+    row.appendChild(main);
+
+    if (item.github_issue_url) {
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn';
+      openBtn.textContent = t('feedback.openIssue');
+      openBtn.addEventListener('click', () => {
+        window.api?.openExternal?.(item.github_issue_url);
+      });
+      row.appendChild(openBtn);
+    }
+    feedbackHistoryList.appendChild(row);
+  }
+}
+
+function renderFeedbackThumbs() {
+  if (!feedbackThumbs || !feedbackShotCount) return;
+  feedbackShotCount.textContent = `${feedbackScreenshots.length} / ${FEEDBACK_MAX_SHOTS}`;
+  if (feedbackScreenshots.length === 0) {
+    feedbackThumbs.classList.add('hidden');
+    feedbackThumbs.innerHTML = '';
+    return;
+  }
+  feedbackThumbs.classList.remove('hidden');
+  feedbackThumbs.innerHTML = '';
+  feedbackScreenshots.forEach((dataUrl, idx) => {
+    const item = document.createElement('div');
+    item.className = 'feedback-thumb-item';
+
+    const img = document.createElement('img');
+    img.src = dataUrl;
+    img.alt = `Screenshot ${idx + 1}`;
+    img.addEventListener('click', () => {
+      if (feedbackLightbox && feedbackLightboxImg) {
+        feedbackLightboxImg.src = dataUrl;
+        feedbackLightbox.classList.remove('hidden');
+      }
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'feedback-thumb-remove';
+    del.textContent = '×';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      feedbackScreenshots.splice(idx, 1);
+      renderFeedbackThumbs();
+    });
+
+    item.appendChild(img);
+    item.appendChild(del);
+    feedbackThumbs.appendChild(item);
+  });
+}
+
+function compressFeedbackImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image'));
+      img.onload = () => {
+        const maxSide = 1920;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          const scale = Math.min(maxSide / width, maxSide / height);
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        let out = canvas.toDataURL('image/webp', 0.85);
+        if (!out.startsWith('data:image/webp')) {
+          out = canvas.toDataURL('image/jpeg', 0.85);
+        }
+        resolve(out);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addFeedbackImageFiles(files) {
+  const list = Array.from(files || []).filter((f) => f && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(f.type));
+  if (list.length === 0) return;
+
+  for (const file of list) {
+    if (feedbackScreenshots.length >= FEEDBACK_MAX_SHOTS) {
+      showToast(t('feedback.maxScreenshots', { max: FEEDBACK_MAX_SHOTS }), 'warn');
+      break;
+    }
+    try {
+      const compressed = await compressFeedbackImage(file);
+      feedbackScreenshots.push(compressed);
+    } catch {
+      showToast(t('feedback.imageReadError'), 'error');
+    }
+  }
+  renderFeedbackThumbs();
+}
+
+function buildFeedbackMarkdownFallback() {
+  const title = (feedbackTitleInput?.value || '').trim();
+  const desc = (feedbackDescInput?.value || '').trim();
+  const diag = feedbackIncludeDiag?.checked ? collectFeedbackDiagnostics() : '';
+  const parts = [
+    `### [${feedbackCategory}] ${title}`,
+    '',
+    desc || '(No description)',
+  ];
+  if (diag) {
+    parts.push('', '```text', diag, '```');
+  }
+  return parts.join('\n');
+}
+
+function showFeedbackResult(kind, renderFn) {
+  if (!feedbackResult) return;
+  feedbackResult.className = `feedback-result ${kind}`;
+  feedbackResult.innerHTML = '';
+  renderFn(feedbackResult);
+  feedbackResult.classList.remove('hidden');
+}
+
+function openFeedbackModal(initialCategory) {
+  if (!feedbackModal) return;
+  closeDropdowns();
+  if (initialCategory) {
+    feedbackCategory = initialCategory;
+    feedbackChips?.querySelectorAll('.feedback-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.category === feedbackCategory);
+    });
+  }
+  if (feedbackDiagPreview) {
+    feedbackDiagPreview.textContent = collectFeedbackDiagnostics();
+  }
+  if (feedbackResult) {
+    feedbackResult.classList.add('hidden');
+    feedbackResult.innerHTML = '';
+  }
+  renderFeedbackThumbs();
+  renderFeedbackHistory();
+  feedbackModal.classList.remove('hidden');
+  setTimeout(() => feedbackTitleInput?.focus(), 30);
+}
+
+function closeFeedbackModal() {
+  feedbackModal?.classList.add('hidden');
+  feedbackLightbox?.classList.add('hidden');
+}
+
+function showFeedbackSubmitError(errText) {
+  showFeedbackResult('err', (box) => {
+    const msg = document.createElement('div');
+    msg.textContent = `${t('feedback.submitFailed')}: ${errText}`;
+    const actions = document.createElement('div');
+    actions.className = 'feedback-result-actions';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn';
+    copyBtn.textContent = t('feedback.copyFallback');
+    copyBtn.addEventListener('click', () => {
+      void navigator.clipboard?.writeText(buildFeedbackMarkdownFallback());
+      showToast(t('feedback.fallbackCopied'), 'success');
+      window.api?.openExternal?.(`${REPO_URL}/issues/new`);
+    });
+    actions.appendChild(copyBtn);
+    box.appendChild(msg);
+    box.appendChild(actions);
+  });
+}
+
+async function submitFeedbackForm(options = {}) {
+  if (feedbackSubmitting) return;
+  const title = (feedbackTitleInput?.value || '').trim();
+  if (title.length < 2) {
+    showToast(t('feedback.titleRequired'), 'warn');
+    feedbackTitleInput?.focus();
+    return;
+  }
+
+  feedbackSubmitting = true;
+  if (feedbackSubmitBtn) {
+    feedbackSubmitBtn.disabled = true;
+    feedbackSubmitBtn.textContent = t('feedback.submitting');
+  }
+
+  const locale = (config && config.language) || document.documentElement.lang || 'en';
+  const payload = {
+    category: feedbackCategory,
+    title,
+    description: (feedbackDescInput?.value || '').trim(),
+    locale,
+    diagnostics: feedbackIncludeDiag?.checked ? collectFeedbackDiagnostics() : '',
+    screenshotsB64: feedbackScreenshots.slice(0, FEEDBACK_MAX_SHOTS),
+    forceCreate: Boolean(options.forceCreate),
+  };
+
+  try {
+    let res;
+    if (window.api && typeof window.api.submitFeedback === 'function') {
+      res = await window.api.submitFeedback(payload);
+    } else {
+      const resp = await fetch(`${FEEDBACK_RELAY_URL}/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Feedback-App': FEEDBACK_APP_ID },
+        body: JSON.stringify({
+          app: FEEDBACK_APP_ID,
+          category: payload.category,
+          title: payload.title,
+          description: payload.description,
+          app_version: appVersionTag || 'web',
+          channel: 'web',
+          os: navigator.platform || 'unknown',
+          locale: payload.locale,
+          diagnostics: payload.diagnostics,
+          screenshots_b64: payload.screenshotsB64,
+          force_create: payload.forceCreate,
+        }),
+      });
+      res = await resp.json();
+    }
+
+    if (res && res.ok) {
+      if (res.status === 'faq' && res.faq_reply) {
+        showFeedbackResult('info', (box) => {
+          const heading = document.createElement('div');
+          heading.textContent = t('feedback.faqTitle');
+          const pre = document.createElement('div');
+          pre.className = 'feedback-faq-text';
+          pre.textContent = res.faq_reply;
+          const actions = document.createElement('div');
+          actions.className = 'feedback-result-actions';
+          const forceBtn = document.createElement('button');
+          forceBtn.type = 'button';
+          forceBtn.className = 'btn';
+          forceBtn.textContent = t('feedback.forceSubmit');
+          forceBtn.addEventListener('click', () => {
+            void submitFeedbackForm({ forceCreate: true });
+          });
+          actions.appendChild(forceBtn);
+          box.appendChild(heading);
+          box.appendChild(pre);
+          box.appendChild(actions);
+        });
+      } else {
+        const issueNo = Number(res.github_issue_number || 0);
+        const issueUrl = String(res.github_issue_url || '');
+        saveFeedbackHistoryItem({
+          id: res.id || `FB-${Date.now()}`,
+          title,
+          status: res.status || 'synced',
+          github_issue_number: issueNo,
+          github_issue_url: issueUrl,
+          createdAt: Date.now(),
+        });
+
+        showFeedbackResult('ok', (box) => {
+          const msg = document.createElement('div');
+          if (res.status === 'duplicate' && issueNo > 0) {
+            msg.textContent = t('feedback.duplicateMatched', { num: issueNo });
+          } else if (issueNo > 0) {
+            msg.textContent = t('feedback.submittedIssue', { num: issueNo });
+          } else {
+            msg.textContent = t('feedback.submittedQueued', { id: res.id || '' });
+          }
+          box.appendChild(msg);
+          if (issueUrl) {
+            const actions = document.createElement('div');
+            actions.className = 'feedback-result-actions';
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'btn btn-primary';
+            openBtn.textContent = t('feedback.openIssue');
+            openBtn.addEventListener('click', () => window.api?.openExternal?.(issueUrl));
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'btn';
+            copyBtn.textContent = t('feedback.copyLink');
+            copyBtn.addEventListener('click', () => {
+              void navigator.clipboard?.writeText(issueUrl);
+              showToast(t('feedback.linkCopied'), 'success');
+            });
+            actions.appendChild(openBtn);
+            actions.appendChild(copyBtn);
+            box.appendChild(actions);
+          }
+        });
+
+        if (feedbackTitleInput) feedbackTitleInput.value = '';
+        if (feedbackDescInput) feedbackDescInput.value = '';
+        feedbackScreenshots = [];
+        renderFeedbackThumbs();
+      }
+    } else {
+      showFeedbackSubmitError((res && res.error) || t('feedback.submitFailed'));
+    }
+  } catch (err) {
+    showFeedbackSubmitError(err?.message || err);
+  } finally {
+    feedbackSubmitting = false;
+    if (feedbackSubmitBtn) {
+      feedbackSubmitBtn.disabled = false;
+      feedbackSubmitBtn.textContent = t('feedback.submit');
+    }
+  }
+}
+
+feedbackBtn?.addEventListener('click', () => openFeedbackModal());
+moreFeedbackBtn?.addEventListener('click', () => openFeedbackModal());
+feedbackXBtn?.addEventListener('click', closeFeedbackModal);
+feedbackCancelBtn?.addEventListener('click', closeFeedbackModal);
+feedbackSubmitBtn?.addEventListener('click', () => void submitFeedbackForm());
+feedbackLightbox?.addEventListener('click', () => feedbackLightbox.classList.add('hidden'));
+
+feedbackModal?.addEventListener('click', (e) => {
+  if (e.target === feedbackModal) closeFeedbackModal();
+});
+
+feedbackChips?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.feedback-chip');
+  if (!btn || !btn.dataset.category) return;
+  feedbackCategory = btn.dataset.category;
+  feedbackChips.querySelectorAll('.feedback-chip').forEach((b) => {
+    b.classList.toggle('active', b === btn);
+  });
+});
+
+feedbackDropzone?.addEventListener('click', () => feedbackFileInput?.click());
+feedbackDropzone?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    feedbackFileInput?.click();
+  }
+});
+feedbackFileInput?.addEventListener('change', (e) => {
+  void addFeedbackImageFiles(e.target.files);
+  e.target.value = '';
+});
+feedbackDropzone?.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  feedbackDropzone.classList.add('dragover');
+});
+feedbackDropzone?.addEventListener('dragleave', () => {
+  feedbackDropzone.classList.remove('dragover');
+});
+feedbackDropzone?.addEventListener('drop', (e) => {
+  e.preventDefault();
+  feedbackDropzone.classList.remove('dragover');
+  void addFeedbackImageFiles(e.dataTransfer?.files);
+});
+
+document.addEventListener('paste', (e) => {
+  if (!feedbackModal || feedbackModal.classList.contains('hidden')) return;
+  const items = Array.from(e.clipboardData?.items || []);
+  const imageFiles = items
+    .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+    .map((it) => it.getAsFile())
+    .filter(Boolean);
+  if (imageFiles.length > 0) {
+    e.preventDefault();
+    void addFeedbackImageFiles(imageFiles);
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (feedbackLightbox && !feedbackLightbox.classList.contains('hidden')) {
+      feedbackLightbox.classList.add('hidden');
+      return;
+    }
+    if (feedbackModal && !feedbackModal.classList.contains('hidden')) {
+      closeFeedbackModal();
+      return;
+    }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+    if (mainScreen && !mainScreen.classList.contains('hidden')) {
+      e.preventDefault();
+      openFeedbackModal();
+    }
+  }
+});
+
 init();

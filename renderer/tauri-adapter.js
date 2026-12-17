@@ -99,6 +99,8 @@
     fetchWorkshopDetails: (workshopIds) => invoke('fetch_workshop_details', { workshopIds }),
     fetchSteamCollection: (input) => invoke('fetch_steam_collection', { input }),
     findMissingDependencies: (requests) => invoke('find_missing_dependencies', { requests }),
+    submitFeedback: (payload) => invoke('submit_feedback', { payload }),
+    getFeedbackStatus: (id) => invoke('get_feedback_status', { id }),
     discoverTranslateProviders: () => invoke('discover_translate_providers'),
     ensureTranslateProvider: (providerId) => invoke('ensure_translate_provider', { providerId }),
     openTranslateProviderUi: (providerId, route) => invoke('open_translate_provider_ui', { providerId, route }),

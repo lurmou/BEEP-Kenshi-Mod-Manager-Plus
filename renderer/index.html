@@ -126,6 +126,7 @@
           <button id="play-btn" class="btn btn-play">&#9654; <span data-i18n="toolbar.play">Play</span></button>
         </div>
         <div class="btn-group">
+          <button id="feedback-btn" class="btn btn-icon" data-i18n-title="feedback.tooltip" title="Report Issue / Feedback" aria-label="Report Issue / Feedback"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="9" y1="10" x2="15" y2="10"/><line x1="12" y1="7" x2="12" y2="13"/></svg></button>
           <button id="app-settings-btn" class="btn btn-icon" data-i18n-title="settings.tooltip" title="Settings" aria-label="Settings">&#9881;</button>
           <button id="more-menu-btn" class="btn btn-icon dropdown-trigger" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.more" title="More" aria-label="More">&#8943;</button>
         </div>
@@ -163,6 +164,7 @@
           <button id="settings-btn" class="dropdown-item" data-i18n="toolbar.folderSetup">Folder Setup</button>
           <button id="refresh-btn" class="dropdown-item" data-i18n="toolbar.refresh">Refresh</button>
           <button id="create-shortcut-btn" class="dropdown-item" data-i18n="toolbar.createShortcut">Create Desktop Shortcut</button>
+          <button id="more-feedback-btn" class="dropdown-item" data-i18n="toolbar.feedback">Send Feedback…</button>
           <button id="github-btn" class="dropdown-item" data-i18n="toolbar.github">GitHub</button>
           <button id="update-btn" class="dropdown-item" data-i18n="toolbar.update">Check for updates</button>
         </div>
@@ -800,6 +802,85 @@ Test.mod</pre>
         <button id="quick-sort-apply-btn" class="btn btn-primary" data-i18n="quickSort.apply">Apply Selected</button>
       </div>
     </div>
+  </div>
+
+  <!-- In-App Feedback Modal -->
+  <div id="feedback-modal" class="modal-overlay hidden">
+    <div class="modal-box feedback-modal" role="dialog" aria-modal="true" aria-labelledby="feedback-modal-title">
+      <div class="feedback-header">
+        <div>
+          <div id="feedback-modal-title" class="modal-title" data-i18n="feedback.title">Send Feedback</div>
+          <div class="feedback-subtitle" data-i18n="feedback.subtitle">Direct submission — no proxy or GitHub account needed. Press Ctrl+V anywhere to paste screenshots.</div>
+        </div>
+        <button id="feedback-x-btn" class="btn btn-icon feedback-close-x" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="feedback-body">
+        <div class="feedback-field">
+          <div class="feedback-label" data-i18n="feedback.categoryLabel">Type</div>
+          <div id="feedback-chips" class="feedback-chips" role="radiogroup">
+            <button type="button" class="feedback-chip active" data-category="bug" data-i18n="feedback.cat.bug">Bug</button>
+            <button type="button" class="feedback-chip" data-category="feature" data-i18n="feedback.cat.feature">Feature</button>
+            <button type="button" class="feedback-chip" data-category="translation" data-i18n="feedback.cat.translation">Translation / Unilang</button>
+            <button type="button" class="feedback-chip" data-category="crash" data-i18n="feedback.cat.crash">Crash</button>
+            <button type="button" class="feedback-chip" data-category="other" data-i18n="feedback.cat.other">Other</button>
+          </div>
+        </div>
+
+        <div class="feedback-field">
+          <label for="feedback-title-input" class="feedback-label" data-i18n="feedback.titleLabel">Summary *</label>
+          <input type="text" id="feedback-title-input" class="feedback-input" maxlength="120" data-i18n-placeholder="feedback.titlePlaceholder" placeholder="One-line summary of the issue or idea...">
+        </div>
+
+        <div class="feedback-field">
+          <label for="feedback-desc-input" class="feedback-label" data-i18n="feedback.descLabel">Details (optional)</label>
+          <textarea id="feedback-desc-input" class="feedback-textarea" rows="4" maxlength="4000" data-i18n-placeholder="feedback.descPlaceholder" placeholder="What happened, what you expected, or steps to reproduce..."></textarea>
+        </div>
+
+        <div class="feedback-field">
+          <div class="feedback-label-row">
+            <span class="feedback-label" data-i18n="feedback.screenshotsLabel">Screenshots</span>
+            <span id="feedback-shot-count" class="feedback-shot-count">0 / 4</span>
+          </div>
+          <div id="feedback-dropzone" class="feedback-dropzone">
+            <input type="file" id="feedback-file-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple class="hidden" aria-label="Upload screenshots">
+            <span data-i18n="feedback.dropzoneHint">Paste screenshot (Ctrl+V), drop image here, or click to browse</span>
+          </div>
+          <div id="feedback-thumbs" class="feedback-thumbs hidden"></div>
+        </div>
+
+        <div class="feedback-diag-wrap">
+          <label class="feedback-diag-check">
+            <input type="checkbox" id="feedback-include-diag" checked>
+            <span data-i18n="feedback.includeDiag">Attach sanitized diagnostics (version, OS, mod counts, extensions)</span>
+          </label>
+          <details class="feedback-diag-details">
+            <summary data-i18n="feedback.previewDiag">Preview exact diagnostics</summary>
+            <pre id="feedback-diag-preview" class="hc-tech-pre"></pre>
+          </details>
+        </div>
+
+        <div id="feedback-result" class="feedback-result hidden"></div>
+
+        <div id="feedback-history-wrap" class="feedback-history-wrap hidden">
+          <div class="feedback-label" data-i18n="feedback.historyTitle">Recent submissions</div>
+          <div id="feedback-history-list" class="feedback-history-list"></div>
+        </div>
+      </div>
+
+      <div class="modal-buttons feedback-footer">
+        <span class="feedback-privacy-hint" data-i18n="feedback.privacyHint">Valid reports may create a public GitHub Issue; user paths are redacted automatically.</span>
+        <div class="feedback-footer-actions">
+          <button id="feedback-cancel-btn" class="btn" type="button" data-i18n="modal.cancel">Cancel</button>
+          <button id="feedback-submit-btn" class="btn btn-primary" type="button" data-i18n="feedback.submit">Submit Feedback</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox -->
+  <div id="feedback-lightbox" class="feedback-lightbox hidden" role="dialog" aria-modal="true">
+    <img id="feedback-lightbox-img" alt="">
   </div>
 
   <div id="toast-container" class="toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
