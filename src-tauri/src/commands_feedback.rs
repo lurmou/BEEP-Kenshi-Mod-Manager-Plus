@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tauri::command;
 
-pub const DEFAULT_FEEDBACK_ENDPOINT: &str = "https://beep-feedback.944695239.xyz";
+pub const DEFAULT_FEEDBACK_ENDPOINT: &str = "https://feedback.944695239.xyz";
+pub const FEEDBACK_APP_ID: &str = "beep";
 const MAX_SCREENSHOTS: usize = 4;
 const MAX_SCREENSHOT_B64_LEN: usize = 3 * 1024 * 1024;
 
@@ -32,6 +33,7 @@ pub struct FeedbackSubmitRequest {
 
 #[derive(Debug, Serialize)]
 struct RelaySubmitPayload {
+    app: String,
     category: String,
     title: String,
     description: String,
@@ -167,6 +169,7 @@ async fn send_post_json(
 
     let attempt = direct_client
         .post(url)
+        .header("X-Feedback-App", FEEDBACK_APP_ID)
         .header("X-BEEP-Client", &client_header)
         .json(payload)
         .send()
@@ -179,6 +182,7 @@ async fn send_post_json(
                 let proxy_client = build_http_client(Some(&proxy), 20)?;
                 proxy_client
                     .post(url)
+                    .header("X-Feedback-App", FEEDBACK_APP_ID)
                     .header("X-BEEP-Client", &client_header)
                     .json(payload)
                     .send()
@@ -220,6 +224,7 @@ pub async fn submit_feedback(app: tauri::AppHandle, payload: FeedbackSubmitReque
         .collect();
 
     let relay_payload = RelaySubmitPayload {
+        app: FEEDBACK_APP_ID.to_string(),
         category: payload.category.trim().to_ascii_lowercase(),
         title,
         description,
@@ -253,7 +258,12 @@ pub async fn get_feedback_status(app: tauri::AppHandle, id: String) -> Value {
     if !is_valid_feedback_id(&id) {
         return json!({ "ok": false, "error": "Invalid feedback ID" });
     }
-    let url = format!("{}/status/{}", feedback_endpoint(), id.trim());
+    let url = format!(
+        "{}/status/{}/{}",
+        feedback_endpoint(),
+        FEEDBACK_APP_ID,
+        id.trim()
+    );
 
     let direct_client = match build_http_client(None, 12) {
         Ok(c) => c,

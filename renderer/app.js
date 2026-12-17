@@ -12726,7 +12726,8 @@ async function init() {
 
 // ==================== In-App Feedback Modal ====================
 const FEEDBACK_HISTORY_KEY = 'beep_feedback_history_v1';
-const FEEDBACK_RELAY_URL = 'https://beep-feedback.944695239.xyz';
+const FEEDBACK_RELAY_URL = 'https://feedback.944695239.xyz';
+const FEEDBACK_APP_ID = 'beep';
 const FEEDBACK_MAX_SHOTS = 4;
 const recentFeedbackErrors = [];
 
@@ -13043,8 +13044,9 @@ async function submitFeedbackForm(options = {}) {
     } else {
       const resp = await fetch(`${FEEDBACK_RELAY_URL}/submit`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Feedback-App': FEEDBACK_APP_ID },
         body: JSON.stringify({
+          app: FEEDBACK_APP_ID,
           category: payload.category,
           title: payload.title,
           description: payload.description,
