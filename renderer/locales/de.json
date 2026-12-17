@@ -437,6 +437,7 @@
   "status.saved": "Ladereihenfolge erfolgreich gespeichert!",
   "status.saveError": "Fehler beim Speichern: {error}",
   "status.backupFailed": "Gespeichert, aber das Backup ist fehlgeschlagen: {error}",
+  "status.configSaveFailed": "Einstellungen wurden nicht gespeichert: {error}",
   "status.loadOrderRestored": "Ladereihenfolge wiederhergestellt.",
   "status.restoreError": "Wiederherstellung fehlgeschlagen: {error}",
   "restore.title": "Ladereihenfolge wiederherstellen",

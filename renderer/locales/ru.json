@@ -437,6 +437,7 @@
   "status.saved": "Порядок загрузки успешно сохранён!",
   "status.saveError": "Ошибка сохранения: {error}",
   "status.backupFailed": "Сохранено, но не удалось создать резервную копию: {error}",
+  "status.configSaveFailed": "Настройки не сохранены: {error}",
   "status.loadOrderRestored": "Порядок загрузки восстановлен.",
   "status.restoreError": "Не удалось восстановить: {error}",
   "restore.title": "Восстановить порядок загрузки",

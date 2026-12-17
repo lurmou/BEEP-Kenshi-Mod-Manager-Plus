@@ -81,18 +81,56 @@ pub fn get_config(app: tauri::AppHandle) -> Value {
 #[tauri::command]
 pub fn save_config(app: tauri::AppHandle, config: Value) -> Result<(), String> {
     let path = state::config_path(&app);
+    save_config_to_path(&path, &config)?;
+    state::set_config(&app, config);
+    Ok(())
+}
+
+/// Save `config.json` without ever destroying the last recoverable copy.
+///
+/// The one-generation `config.json.bak` is the documented manual recovery
+/// path, so it is part of the commit, not a courtesy:
+///
+/// - A previous config that parses as a JSON object is rotated into
+///   `config.json.bak` through a temp file plus rename, so a failed copy
+///   cannot truncate the previous backup; if the rotation fails the save
+///   aborts and the current config is left untouched.
+/// - A previous config that does not parse (or is not an object) is
+///   preserved verbatim as `config.json.corrupt-<millis>` and the backup
+///   is left alone: rotating corruption into the only backup slot would
+///   destroy the good copy a user is told to restore from.
+/// - A previous config that cannot be read at all aborts the save rather
+///   than overwriting a file whose contents could not be backed up.
+fn save_config_to_path(path: &Path, config: &Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    // One-generation safety net: a bad migration must not be able to destroy
-    // the only copy of the user's categories and load orders.
-    if path.exists() {
-        let _ = fs::copy(&path, path.with_file_name("config.json.bak"));
+    let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    match fs::read(path) {
+        Ok(existing) => {
+            let usable =
+                serde_json::from_slice::<Value>(&existing).is_ok_and(|value| value.is_object());
+            if usable {
+                let backup = path.with_file_name("config.json.bak");
+                write_atomic(&backup, &existing)
+                    .map_err(|e| format!("config backup failed, config not saved: {e}"))?;
+            } else {
+                let mut stamp = now_millis();
+                let mut aside = path.with_file_name(format!("config.json.corrupt-{stamp}"));
+                while aside.exists() {
+                    stamp += 1;
+                    aside = path.with_file_name(format!("config.json.corrupt-{stamp}"));
+                }
+                write_atomic(&aside, &existing)
+                    .map_err(|e| format!("config backup failed, config not saved: {e}"))?;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(format!("config backup failed, config not saved: {e}"));
+        }
     }
-    let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
-    write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())?;
-    state::set_config(&app, config);
-    Ok(())
+    write_atomic(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// Portable data folder: next to the executable, matching Electron's
@@ -352,7 +390,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .unwrap_or("mods.cfg");
     let tmp = path.with_file_name(format!("{name}.tmp"));
     fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path)
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn backup_millis(name: &str) -> Option<u128> {
@@ -783,6 +825,118 @@ mod tests {
         assert_eq!(invalid_res["valid"], Value::Bool(false));
         assert_eq!(invalid_res["isModsSubfolder"], Value::Bool(false));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn corrupt_asides(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("config.json.corrupt-"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn save_config_rotates_previous_object_into_backup() {
+        // Healthy path: unknown fields from other versions survive in both
+        // the new config and the one-generation backup.
+        let dir = temp_data_dir("config-healthy");
+        let path = dir.join("config.json");
+        fs::write(&path, r#"{"gamePath":"K","futureField":{"x":1}}"#).unwrap();
+        save_config_to_path(&path, &json!({ "gamePath": "K2", "futureField": { "x": 1 } }))
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("config.json.bak")).unwrap(),
+            r#"{"gamePath":"K","futureField":{"x":1}}"#
+        );
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["gamePath"], "K2");
+        assert_eq!(saved["futureField"]["x"], 1);
+        assert!(corrupt_asides(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_config_first_write_has_nothing_to_back_up() {
+        let dir = temp_data_dir("config-first");
+        let path = dir.join("config.json");
+        save_config_to_path(&path, &json!({ "gamePath": "K" })).unwrap();
+        assert!(!dir.join("config.json.bak").exists());
+        assert!(corrupt_asides(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_config_corrupt_previous_preserves_backup_and_sets_corruption_aside() {
+        // Every unusable shape: unparseable, empty, and valid JSON that is
+        // not an object. None of them may rotate into config.json.bak, the
+        // documented manual recovery copy.
+        for (tag, previous) in [
+            ("config-corrupt", "{corrupt"),
+            ("config-empty", ""),
+            ("config-array", "[1,2]"),
+            ("config-null", "null"),
+        ] {
+            let dir = temp_data_dir(tag);
+            let path = dir.join("config.json");
+            fs::write(&path, previous).unwrap();
+            fs::write(dir.join("config.json.bak"), r#"{"categories":["good"]}"#).unwrap();
+            save_config_to_path(&path, &json!({ "gamePath": "K" })).unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.join("config.json.bak")).unwrap(),
+                r#"{"categories":["good"]}"#,
+                "{tag}: good backup must survive"
+            );
+            let asides = corrupt_asides(&dir);
+            assert_eq!(asides.len(), 1, "{tag}");
+            assert_eq!(
+                fs::read_to_string(dir.join(&asides[0])).unwrap(),
+                previous,
+                "{tag}: corrupt bytes preserved verbatim"
+            );
+            let saved: Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(saved["gamePath"], "K", "{tag}");
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn save_config_blocked_backup_aborts_and_leaves_config_untouched() {
+        let dir = temp_data_dir("config-bak-blocked");
+        let path = dir.join("config.json");
+        fs::write(&path, r#"{"categories":["only-copy"]}"#).unwrap();
+        // A directory squatting on the backup name blocks the rotation; the
+        // old code ignored the failed copy and overwrote the only copy.
+        fs::create_dir(dir.join("config.json.bak")).unwrap();
+        let error = save_config_to_path(&path, &json!({ "categories": [] })).unwrap_err();
+        assert!(error.contains("config backup failed"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            r#"{"categories":["only-copy"]}"#
+        );
+        assert!(!dir.join("config.json.bak.tmp").exists());
+        assert!(!dir.join("config.json.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_config_unreadable_previous_aborts() {
+        let dir = temp_data_dir("config-is-dir");
+        let path = dir.join("config.json");
+        fs::create_dir(&path).unwrap();
+        fs::write(dir.join("config.json.bak"), r#"{"categories":["good"]}"#).unwrap();
+        let error = save_config_to_path(&path, &json!({ "gamePath": "K" })).unwrap_err();
+        assert!(error.contains("config backup failed"), "{error}");
+        assert!(path.is_dir());
+        assert_eq!(
+            fs::read_to_string(dir.join("config.json.bak")).unwrap(),
+            r#"{"categories":["good"]}"#
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

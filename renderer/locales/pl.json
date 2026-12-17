@@ -437,6 +437,7 @@
   "status.saved": "Kolejność ładowania zapisana pomyślnie!",
   "status.saveError": "Błąd zapisywania: {error}",
   "status.backupFailed": "Zapisano, ale tworzenie kopii zapasowej nie powiodło się: {error}",
+  "status.configSaveFailed": "Nie zapisano ustawień: {error}",
   "status.loadOrderRestored": "Przywrócono kolejność ładowania.",
   "status.restoreError": "Nie udało się przywrócić: {error}",
   "restore.title": "Przywróć kolejność ładowania",

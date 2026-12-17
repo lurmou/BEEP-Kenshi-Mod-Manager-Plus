@@ -437,6 +437,7 @@
   "status.saved": "로드 순서가 성공적으로 저장되었습니다!",
   "status.saveError": "저장 오류: {error}",
   "status.backupFailed": "저장되었지만 백업에 실패했습니다: {error}",
+  "status.configSaveFailed": "설정이 저장되지 않았습니다: {error}",
   "status.loadOrderRestored": "로드 순서를 복원했습니다.",
   "status.restoreError": "복원할 수 없습니다: {error}",
   "restore.title": "로드 순서 복원",
