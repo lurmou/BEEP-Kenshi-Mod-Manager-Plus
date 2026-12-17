@@ -13011,6 +13011,27 @@ function closeFeedbackModal() {
   feedbackLightbox?.classList.add('hidden');
 }
 
+function showFeedbackSubmitError(errText) {
+  showFeedbackResult('err', (box) => {
+    const msg = document.createElement('div');
+    msg.textContent = `${t('feedback.submitFailed')}: ${errText}`;
+    const actions = document.createElement('div');
+    actions.className = 'feedback-result-actions';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn';
+    copyBtn.textContent = t('feedback.copyFallback');
+    copyBtn.addEventListener('click', () => {
+      void navigator.clipboard?.writeText(buildFeedbackMarkdownFallback());
+      showToast(t('feedback.fallbackCopied'), 'success');
+      window.api?.openExternal?.(`${REPO_URL}/issues/new`);
+    });
+    actions.appendChild(copyBtn);
+    box.appendChild(msg);
+    box.appendChild(actions);
+  });
+}
+
 async function submitFeedbackForm(options = {}) {
   if (feedbackSubmitting) return;
   const title = (feedbackTitleInput?.value || '').trim();
@@ -13119,7 +13140,7 @@ async function submitFeedbackForm(options = {}) {
             copyBtn.className = 'btn';
             copyBtn.textContent = t('feedback.copyLink');
             copyBtn.addEventListener('click', () => {
-              navigator.clipboard?.writeText(issueUrl);
+              void navigator.clipboard?.writeText(issueUrl);
               showToast(t('feedback.linkCopied'), 'success');
             });
             actions.appendChild(openBtn);
@@ -13134,45 +13155,10 @@ async function submitFeedbackForm(options = {}) {
         renderFeedbackThumbs();
       }
     } else {
-      const errMsg = (res && res.error) || t('feedback.submitFailed');
-      showFeedbackResult('err', (box) => {
-        const msg = document.createElement('div');
-        msg.textContent = `${t('feedback.submitFailed')}: ${errMsg}`;
-        const actions = document.createElement('div');
-        actions.className = 'feedback-result-actions';
-        const copyBtn = document.createElement('button');
-        copyBtn.type = 'button';
-        copyBtn.className = 'btn';
-        copyBtn.textContent = t('feedback.copyFallback');
-        copyBtn.addEventListener('click', () => {
-          navigator.clipboard?.writeText(buildFeedbackMarkdownFallback());
-          showToast(t('feedback.fallbackCopied'), 'success');
-          window.api?.openExternal?.(`${REPO_URL}/issues/new`);
-        });
-        actions.appendChild(copyBtn);
-        box.appendChild(msg);
-        box.appendChild(actions);
-      });
+      showFeedbackSubmitError((res && res.error) || t('feedback.submitFailed'));
     }
   } catch (err) {
-    showFeedbackResult('err', (box) => {
-      const msg = document.createElement('div');
-      msg.textContent = `${t('feedback.submitFailed')}: ${err?.message || err}`;
-      const actions = document.createElement('div');
-      actions.className = 'feedback-result-actions';
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'btn';
-      copyBtn.textContent = t('feedback.copyFallback');
-      copyBtn.addEventListener('click', () => {
-        navigator.clipboard?.writeText(buildFeedbackMarkdownFallback());
-        showToast(t('feedback.fallbackCopied'), 'success');
-        window.api?.openExternal?.(`${REPO_URL}/issues/new`);
-      });
-      actions.appendChild(copyBtn);
-      box.appendChild(msg);
-      box.appendChild(actions);
-    });
+    showFeedbackSubmitError(err?.message || err);
   } finally {
     feedbackSubmitting = false;
     if (feedbackSubmitBtn) {

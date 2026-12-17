@@ -94,6 +94,12 @@ function randomHex(byteCount) {
   return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+function trimTrailingSlashes(input) {
+  let s = String(input || '');
+  while (s.endsWith('/')) s = s.slice(0, -1);
+  return s;
+}
+
 async function sha256Hex(input) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(input)));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -101,7 +107,7 @@ async function sha256Hex(input) {
 
 async function checkAndRecordRateLimit(env, appId, ip) {
   if (!env.FEEDBACK_BUCKET) return { allowed: true };
-  const maxPerHour = Math.max(1, parseInt(env.RATE_LIMIT_PER_HOUR || '6', 10) || 6);
+  const maxPerHour = Math.max(1, Number.parseInt(env.RATE_LIMIT_PER_HOUR || '6', 10) || 6);
   const key = `ratelimit/${appId}/${(await sha256Hex(ip || 'unknown')).slice(0, 24)}.json`;
   const now = Date.now();
   const windowStart = now - 3600 * 1000;
@@ -129,7 +135,7 @@ async function checkAndRecordRateLimit(env, appId, ip) {
 async function saveScreenshots(env, appId, screenshotsB64) {
   if (!env.FEEDBACK_BUCKET || !Array.isArray(screenshotsB64)) return [];
   const saved = [];
-  const baseUrl = String(env.PUBLIC_BASE_URL || '').replace(/\/+$/, '');
+  const baseUrl = trimTrailingSlashes(env.PUBLIC_BASE_URL);
 
   for (const rawItem of screenshotsB64.slice(0, MAX_SCREENSHOTS)) {
     if (typeof rawItem !== 'string') continue;
@@ -272,7 +278,7 @@ async function runAiTriage(env, appId, appCfg, rec, openIssuesByKey) {
   try {
     let rawText = '';
     if (provider === 'gemini') {
-      const base = (env.AI_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+      const base = trimTrailingSlashes(env.AI_BASE_URL || 'https://generativelanguage.googleapis.com');
       const url = `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const resp = await fetch(url, {
         method: 'POST',
@@ -288,7 +294,7 @@ async function runAiTriage(env, appId, appCfg, rec, openIssuesByKey) {
       const data = await resp.json();
       rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     } else {
-      const base = (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+      const base = trimTrailingSlashes(env.AI_BASE_URL || 'https://api.openai.com/v1');
       const resp = await fetch(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
@@ -450,7 +456,7 @@ async function saveReceipt(env, appId, receipt) {
 }
 
 async function handleSubmit(request, env, registry) {
-  const contentLen = parseInt(request.headers.get('content-length') || '0', 10);
+  const contentLen = Number.parseInt(request.headers.get('content-length') || '0', 10);
   if (contentLen > MAX_BODY_BYTES) return jsonResp(413, { ok: false, error: 'Payload too large (max 6 MB).' });
 
   let payload;
