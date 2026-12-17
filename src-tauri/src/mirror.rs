@@ -155,6 +155,52 @@ pub async fn open_fastest_stream(
     Err(last_err)
 }
 
+/// Windowed speed floor: throughput is judged per `stall_grace` window, not
+/// as a whole-transfer average. A fast start followed by a trickle keeps the
+/// cumulative average above the floor for minutes (5 MiB in the first second,
+/// then 1 KiB/s, stays above 24 KiB/s for ~226 s), so an average-based check
+/// never switches to the fallback mirror in time. Each window is judged on
+/// the bytes that arrived inside it; the warmed prefix is excluded because it
+/// was measured during the race, not during the drain. A burst that arrives
+/// after a pause longer than one window is judged over the full elapsed span,
+/// so bursty-but-healthy CDNs are not aborted for the pause alone.
+struct SpeedFloor {
+    grace: Duration,
+    min_bytes_per_sec: u64,
+    checkpoint_at: Instant,
+    checkpoint_bytes: u64,
+}
+
+impl SpeedFloor {
+    fn new(now: Instant, received: u64, policy: StreamPolicy) -> Self {
+        Self {
+            grace: policy.stall_grace,
+            min_bytes_per_sec: policy.min_bytes_per_sec,
+            checkpoint_at: now,
+            checkpoint_bytes: received,
+        }
+    }
+
+    /// Observe progress at `now`. Returns `Some(bps)` when the just-finished
+    /// window ran below the floor, `None` while a window is still open or
+    /// when it passed (the next window then starts from this observation).
+    fn observe(&mut self, now: Instant, received: u64) -> Option<f64> {
+        let elapsed = now.duration_since(self.checkpoint_at);
+        if elapsed < self.grace {
+            return None;
+        }
+        let bps = received.saturating_sub(self.checkpoint_bytes) as f64
+            / elapsed.as_secs_f64().max(0.001);
+        self.checkpoint_at = now;
+        self.checkpoint_bytes = received;
+        if bps < self.min_bytes_per_sec as f64 {
+            Some(bps)
+        } else {
+            None
+        }
+    }
+}
+
 /// Drain an already-warmed stream to `dest_path`, aborting early if a faster
 /// fallback candidate exists (`has_fallback == true`) and throughput drops below
 /// `policy.min_bytes_per_sec` after `policy.stall_grace`.
@@ -175,7 +221,7 @@ where
     let total = warm.total_bytes;
     on_progress(received, total);
 
-    let started = Instant::now();
+    let mut speed_floor = SpeedFloor::new(Instant::now(), received, policy);
     let mut last_emit = Instant::now();
 
     loop {
@@ -190,15 +236,11 @@ where
                 received += chunk.len() as u64;
 
                 if has_fallback {
-                    let elapsed = started.elapsed();
-                    if elapsed >= policy.stall_grace {
-                        let bps = (received as f64) / elapsed.as_secs_f64().max(0.001);
-                        if bps < policy.min_bytes_per_sec as f64 {
-                            return Err(format!(
-                                "当前源速度过慢（{:.1} KB/s），切换备用源",
-                                bps / 1024.0
-                            ));
-                        }
+                    if let Some(bps) = speed_floor.observe(Instant::now(), received) {
+                        return Err(format!(
+                            "当前源速度过慢（{:.1} KB/s），切换备用源",
+                            bps / 1024.0
+                        ));
                     }
                 }
 
@@ -316,6 +358,76 @@ mod tests {
             assert_eq!(std::fs::read(&dest).unwrap(), fast_payload);
             let _ = std::fs::remove_file(&dest);
         });
+    }
+
+    fn floor_policy() -> StreamPolicy {
+        StreamPolicy {
+            warm_bytes: 64 * 1024,
+            warm_timeout: Duration::from_secs(6),
+            chunk_idle_timeout: Duration::from_secs(20),
+            stall_grace: Duration::from_secs(8),
+            min_bytes_per_sec: 24 * 1024,
+        }
+    }
+
+    #[test]
+    fn speed_floor_judges_each_window_not_the_whole_transfer_average() {
+        let policy = floor_policy();
+        let t0 = Instant::now();
+        // Warm prefix (64 KiB) is the checkpoint baseline, not drain progress.
+        let mut floor = SpeedFloor::new(t0, 64 * 1024, policy);
+
+        // Fast start: 5 MiB inside the first window passes at the boundary.
+        let fast = 64 * 1024 + 5 * 1024 * 1024;
+        assert_eq!(floor.observe(t0 + Duration::from_secs(8), fast), None);
+
+        // Then a 1 KiB/s trickle: the next window must fail on its own bytes
+        // even though the cumulative average is still far above the floor.
+        let bps = floor
+            .observe(t0 + Duration::from_secs(16), fast + 8 * 1024)
+            .expect("trickle window must be judged below the floor");
+        assert!(bps < 24.0 * 1024.0, "unexpected bps: {bps}");
+    }
+
+    #[test]
+    fn speed_floor_healthy_forms_pass() {
+        let policy = floor_policy();
+        let t0 = Instant::now();
+
+        // Slow from the start still fails in the first window.
+        let mut floor = SpeedFloor::new(t0, 64 * 1024, policy);
+        assert!(floor
+            .observe(t0 + Duration::from_secs(8), 64 * 1024 + 80 * 1024)
+            .is_some());
+
+        // Steady above the floor passes window after window; observations
+        // inside an open window never produce a verdict.
+        let mut floor = SpeedFloor::new(t0, 0, policy);
+        assert_eq!(floor.observe(t0 + Duration::from_secs(4), 0), None);
+        assert_eq!(
+            floor.observe(t0 + Duration::from_secs(8), 8 * 100 * 1024),
+            None
+        );
+        assert_eq!(
+            floor.observe(t0 + Duration::from_secs(16), 16 * 100 * 1024),
+            None
+        );
+
+        // Exactly at the floor passes.
+        let mut floor = SpeedFloor::new(t0, 0, policy);
+        assert_eq!(
+            floor.observe(t0 + Duration::from_secs(8), 8 * 24 * 1024),
+            None
+        );
+
+        // Bursty CDN: a 1 MiB burst arriving after a 20 s pause is judged
+        // over the whole 20 s span (still above the floor), not aborted
+        // for the pause alone.
+        let mut floor = SpeedFloor::new(t0, 0, policy);
+        assert_eq!(
+            floor.observe(t0 + Duration::from_secs(20), 1024 * 1024),
+            None
+        );
     }
 
     #[test]
