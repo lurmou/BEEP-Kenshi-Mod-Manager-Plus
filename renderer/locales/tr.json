@@ -463,6 +463,7 @@
   "status.duplicateSwitchError": "Yüklenen kopya değiştirilemedi: {error}",
   "status.duplicateLocalCopy": "Mods/ içinde bu ada sahip gerçek bir kopya olduğundan Workshop kopyası kullanılamıyor. Geçiş yapmak için yerel klasörü kaldırın.",
   "status.duplicateNeedsAdmin": "Mods/ bağlantısı oluşturmak için yönetici hakları gerekir. Yönetici olarak yeniden başlatın; geçiş otomatik olarak tamamlanır.",
+  "status.adminRelaunchFailed": "Yönetici olarak yeniden başlatma iptal edildi veya başarısız oldu. Uygulama yönetici hakları olmadan çalışmaya devam ediyor.",
   "status.duplicateSwitchCancelled": "Kopya değiştirme iptal edildi; yüklenen kopya değişmedi.",
   "duplicate.primary": "Yineleme ×{count}",
   "duplicate.primaryTooltip": "Ayrıca şu konumda yüklü:\n{paths}\nAynı anda yalnızca bir kopya yüklenebilir.",

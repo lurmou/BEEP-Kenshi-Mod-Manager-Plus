@@ -463,6 +463,7 @@
   "status.duplicateSwitchError": "Could not switch the loaded copy: {error}",
   "status.duplicateLocalCopy": "A real copy with this name exists in Mods/, so the Workshop copy cannot be used. Remove the local folder to switch.",
   "status.duplicateNeedsAdmin": "Creating the Mods/ link needs administrator rights. Restart as administrator and the switch finishes automatically.",
+  "status.adminRelaunchFailed": "Administrator relaunch was cancelled or failed. The app is still running without administrator rights.",
   "status.duplicateSwitchCancelled": "Copy switch cancelled; the loaded copy is unchanged.",
   "duplicate.primary": "Duplicate ×{count}",
   "duplicate.primaryTooltip": "Also installed at:\n{paths}\nOnly one copy can load at a time.",

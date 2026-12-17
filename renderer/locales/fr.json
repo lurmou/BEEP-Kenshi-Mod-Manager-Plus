@@ -463,6 +463,7 @@
   "status.duplicateSwitchError": "Impossible de changer la copie chargée : {error}",
   "status.duplicateLocalCopy": "Une véritable copie portant ce nom existe dans Mods/, la copie Workshop ne peut donc pas être utilisée. Supprimez le dossier local pour basculer.",
   "status.duplicateNeedsAdmin": "La création du lien dans Mods/ nécessite les droits administrateur. Redémarrez en tant qu'administrateur et le basculement s'achèvera automatiquement.",
+  "status.adminRelaunchFailed": "Le redémarrage en tant qu'administrateur a été annulé ou a échoué. L'application fonctionne toujours sans droits d'administrateur.",
   "status.duplicateSwitchCancelled": "Changement de copie annulé ; la copie chargée reste inchangée.",
   "duplicate.primary": "Doublon ×{count}",
   "duplicate.primaryTooltip": "Également installé dans :\n{paths}\nUne seule copie peut être chargée à la fois.",
