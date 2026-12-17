@@ -418,10 +418,19 @@ pub async fn discover_translate_providers() -> Value {
             },
             None => (false, String::new(), 0),
         };
+        let version = if !live_version.is_empty() {
+            live_version
+        } else if !card.version.trim().is_empty() {
+            card.version
+        } else if let Some(hl) = &card.headless_launch {
+            query_exe_version(Path::new(&hl.exe)).unwrap_or_default()
+        } else {
+            String::new()
+        };
         providers.push(json!({
             "id": card.id,
             "name": card.name,
-            "version": if !live_version.is_empty() { live_version } else { card.version },
+            "version": version,
             "capabilities": card.capabilities,
             "online": online,
             "port": port,

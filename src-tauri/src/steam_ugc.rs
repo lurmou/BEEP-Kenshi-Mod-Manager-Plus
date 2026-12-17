@@ -31,6 +31,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub enum UgcAction {
     Subscribe,
     Unsubscribe,
+    Download,
 }
 
 impl UgcAction {
@@ -38,6 +39,7 @@ impl UgcAction {
         match self {
             UgcAction::Subscribe => "subscribe",
             UgcAction::Unsubscribe => "unsubscribe",
+            UgcAction::Download => "download",
         }
     }
 
@@ -45,6 +47,7 @@ impl UgcAction {
         match s.trim().to_ascii_lowercase().as_str() {
             "subscribe" => Some(UgcAction::Subscribe),
             "unsubscribe" => Some(UgcAction::Unsubscribe),
+            "download" => Some(UgcAction::Download),
             _ => None,
         }
     }
@@ -402,30 +405,56 @@ pub fn run_steam_ugc_in_process(
             );
         }
 
-        let action_sym: &[u8] = match action {
-            UgcAction::Subscribe => b"SteamAPI_ISteamUGC_SubscribeItem\0",
-            UgcAction::Unsubscribe => b"SteamAPI_ISteamUGC_UnsubscribeItem\0",
-        };
-        let action_fn = match lib
-            .get::<unsafe extern "C" fn(*mut c_void, u64) -> u64>(action_sym)
-        {
-            Ok(f) => f,
-            Err(e) => {
-                if let Some(sh) = shutdown_fn {
-                    sh();
-                }
-                return make_err(
-                    "ugc_interface_failed",
-                    format!("Missing ISteamUGC export: {e}"),
-                );
-            }
-        };
-
         let download_fn = lib
             .get::<unsafe extern "C" fn(*mut c_void, u64, bool) -> bool>(
                 b"SteamAPI_ISteamUGC_DownloadItem\0",
             )
             .ok();
+
+        let action_fn = match action {
+            UgcAction::Subscribe => match lib
+                .get::<unsafe extern "C" fn(*mut c_void, u64) -> u64>(
+                    b"SteamAPI_ISteamUGC_SubscribeItem\0",
+                ) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    if let Some(sh) = shutdown_fn {
+                        sh();
+                    }
+                    return make_err(
+                        "ugc_interface_failed",
+                        format!("Missing ISteamUGC export: {e}"),
+                    );
+                }
+            },
+            UgcAction::Unsubscribe => match lib
+                .get::<unsafe extern "C" fn(*mut c_void, u64) -> u64>(
+                    b"SteamAPI_ISteamUGC_UnsubscribeItem\0",
+                ) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    if let Some(sh) = shutdown_fn {
+                        sh();
+                    }
+                    return make_err(
+                        "ugc_interface_failed",
+                        format!("Missing ISteamUGC export: {e}"),
+                    );
+                }
+            },
+            UgcAction::Download => {
+                if download_fn.is_none() {
+                    if let Some(sh) = shutdown_fn {
+                        sh();
+                    }
+                    return make_err(
+                        "ugc_interface_failed",
+                        "Missing ISteamUGC_DownloadItem export.".into(),
+                    );
+                }
+                None
+            }
+        };
 
         let mut submitted_ids = Vec::with_capacity(workshop_ids.len());
         let mut failed_ids = Vec::new();
@@ -433,16 +462,28 @@ pub fn run_steam_ugc_in_process(
         // 3. Submit in throttled batches of 10 so Steam IPC does not drop calls.
         for chunk in workshop_ids.chunks(10) {
             for &id in chunk {
-                let call_handle = action_fn(ugc_ptr, id);
-                if call_handle != 0 {
-                    submitted_ids.push(id.to_string());
-                    if matches!(action, UgcAction::Subscribe) {
-                        if let Some(dl) = &download_fn {
-                            let _ = dl(ugc_ptr, id, true);
-                        }
+                if matches!(action, UgcAction::Download) {
+                    let ok = download_fn
+                        .as_ref()
+                        .map(|dl| dl(ugc_ptr, id, true))
+                        .unwrap_or(false);
+                    if ok {
+                        submitted_ids.push(id.to_string());
+                    } else {
+                        failed_ids.push(id.to_string());
                     }
-                } else {
-                    failed_ids.push(id.to_string());
+                } else if let Some(ref f) = action_fn {
+                    let call_handle = f(ugc_ptr, id);
+                    if call_handle != 0 {
+                        submitted_ids.push(id.to_string());
+                        if matches!(action, UgcAction::Subscribe) {
+                            if let Some(dl) = &download_fn {
+                                let _ = dl(ugc_ptr, id, true);
+                            }
+                        }
+                    } else {
+                        failed_ids.push(id.to_string());
+                    }
                 }
             }
             if let Some(rc) = &run_callbacks_fn {
