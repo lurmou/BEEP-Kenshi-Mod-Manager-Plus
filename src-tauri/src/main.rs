@@ -123,6 +123,7 @@ fn main() {
             commands_ecosystem::import_local_unilang_exe,
             updater::check_for_update,
             updater::download_update,
+            updater::trigger_steam_workshop_update,
             mods::discover_mods,
             conflict::generate_conflicts,
             conflict::cancel_conflicts,

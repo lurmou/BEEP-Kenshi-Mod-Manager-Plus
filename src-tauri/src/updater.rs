@@ -18,6 +18,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const GITHUB_REPO: &str = "lurmou/BEEP-Kenshi-Mod-Manager-Plus";
 const GITEE_REPO: &str = "lurmoumu/BEEP-Kenshi-Mod-Manager-Plus";
+const WORKSHOP_ITEM_ID: u64 = 3851327721;
 const USER_AGENT: &str = "beep-kenshi-mod-manager-plus";
 // Static manifests are tried before GitHub. Add URLs here to self-host updates.
 const CUSTOM_SOURCES: &[&str] = &[];
@@ -282,29 +283,57 @@ pub(crate) fn is_workshop_install() -> bool {
         .unwrap_or(false)
 }
 
-/// Look for a newer version. Custom manifests win; GitHub is the fallback.
+fn mark_workshop_managed(mut info: Value) -> Value {
+    if let Some(obj) = info.as_object_mut() {
+        obj.insert("managedBySteam".into(), json!(true));
+        obj.insert("workshopItemId".into(), json!(WORKSHOP_ITEM_ID.to_string()));
+        obj.insert(
+            "workshopUrl".into(),
+            json!(format!(
+                "https://steamcommunity.com/sharedfiles/filedetails/?id={WORKSHOP_ITEM_ID}"
+            )),
+        );
+        // Never allow in-app zip overwrite on a Steam Workshop copy; trigger Steam instead.
+        obj.insert("downloadUrl".into(), Value::Null);
+    }
+    info
+}
+
+/// Look for a newer version. Custom manifests win; GitHub/Gitee are the fallback.
+/// Workshop copies still check remote versions so the UI can detect newer releases
+/// and trigger a high-priority Steamworks `DownloadItem` request.
 #[command]
 pub async fn check_for_update(app: tauri::AppHandle) -> Value {
-    if is_workshop_install() {
-        return json!({
-            "hasUpdate": false,
-            "currentVersion": app_version(),
-            "latestVersion": app_version(),
-            "downloadUrl": null,
-            "releaseUrl": format!("https://github.com/{}/releases/latest", GITHUB_REPO),
-            "releaseName": "",
-            "body": "",
-            "source": "steam-workshop",
-            "managedBySteam": true,
-        });
-    }
+    let workshop = is_workshop_install();
+    let mut resolved: Option<Value> = None;
+
     for url in CUSTOM_SOURCES {
         if let Some(result) = check_custom_source(&app, url).await {
-            remember_resolved(&result);
-            return result;
+            resolved = Some(result);
+            break;
         }
     }
-    match check_github_and_gitee(&app).await {
+    if resolved.is_none() {
+        resolved = check_github_and_gitee(&app).await;
+    }
+
+    if workshop {
+        return match resolved {
+            Some(result) => mark_workshop_managed(result),
+            None => mark_workshop_managed(json!({
+                "hasUpdate": false,
+                "currentVersion": app_version(),
+                "latestVersion": app_version(),
+                "downloadUrl": null,
+                "releaseUrl": format!("https://github.com/{}/releases/latest", GITHUB_REPO),
+                "releaseName": "",
+                "body": "",
+                "source": "steam-workshop",
+            })),
+        };
+    }
+
+    match resolved {
         Some(result) => {
             remember_resolved(&result);
             result
@@ -313,6 +342,62 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Value {
             log::warn!("update check failed: no update source was reachable");
             Value::Null
         }
+    }
+}
+
+/// Ask the running Steam client to immediately pull the latest Steam Workshop
+/// copy of BEEP (AppID 233860, PublishedFileId 3851327721) via `ISteamUGC::DownloadItem`.
+#[command]
+pub async fn trigger_steam_workshop_update(app: tauri::AppHandle) -> Value {
+    let cfg = crate::state::read_config(&app);
+    let game_dir = cfg
+        .get("gamePath")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .or_else(|| {
+            crate::steam::detect_steam()
+                .and_then(|v| v.get("gamePath").and_then(|s| s.as_str()).map(PathBuf::from))
+                .filter(|p| p.is_dir())
+        });
+
+    let Some(game_dir) = game_dir else {
+        return json!({
+            "ok": false,
+            "workshopItemId": WORKSHOP_ITEM_ID.to_string(),
+            "error": "Could not locate Kenshi installation directory for Steamworks API.",
+        });
+    };
+
+    let task = tokio::task::spawn_blocking(move || {
+        crate::steam_ugc::spawn_steam_ugc_worker(
+            crate::steam_ugc::KENSHI_APP_ID,
+            &game_dir,
+            &[WORKSHOP_ITEM_ID],
+            crate::steam_ugc::UgcAction::Download,
+        )
+    })
+    .await;
+
+    match task {
+        Ok(Ok(res)) => json!({
+            "ok": res.ok,
+            "workshopItemId": WORKSHOP_ITEM_ID.to_string(),
+            "message": res.message,
+            "errorCode": res.error_code,
+        }),
+        Ok(Err(e)) => json!({
+            "ok": false,
+            "workshopItemId": WORKSHOP_ITEM_ID.to_string(),
+            "error": e,
+        }),
+        Err(e) => json!({
+            "ok": false,
+            "workshopItemId": WORKSHOP_ITEM_ID.to_string(),
+            "error": format!("Steamworks worker panicked: {e}"),
+        }),
     }
 }
 
@@ -571,7 +656,8 @@ fn find_app_root(dir: &Path, exe_name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::is_workshop_path;
+    use super::{is_workshop_path, mark_workshop_managed, WORKSHOP_ITEM_ID};
+    use serde_json::json;
     use std::path::Path;
 
     #[test]
@@ -588,5 +674,23 @@ mod tests {
         assert!(!is_workshop_path(Path::new(
             r"C:\SteamLibrary\steamapps\workshop\content\2338600\beep.exe"
         )));
+    }
+
+    #[test]
+    fn workshop_managed_clears_download_url_and_keeps_update_flag() {
+        let wrapped = mark_workshop_managed(json!({
+            "hasUpdate": true,
+            "currentVersion": "1.7.1",
+            "latestVersion": "1.7.2",
+            "downloadUrl": "https://example.test/BEEP-Plus-1.7.2-win.zip",
+        }));
+        assert_eq!(wrapped["hasUpdate"], json!(true));
+        assert_eq!(wrapped["managedBySteam"], json!(true));
+        assert_eq!(wrapped["workshopItemId"], json!(WORKSHOP_ITEM_ID.to_string()));
+        assert!(wrapped["downloadUrl"].is_null());
+        assert!(wrapped["workshopUrl"]
+            .as_str()
+            .unwrap()
+            .contains(&WORKSHOP_ITEM_ID.to_string()));
     }
 }
