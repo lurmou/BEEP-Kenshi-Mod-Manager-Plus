@@ -6,9 +6,11 @@ import * as i18n from './lib/i18n';
 import * as selection from './lib/selection';
 import * as quickSort from './lib/quick-sort';
 import * as bridge from './lib/bridge';
+import * as feedback from './features/feedback';
+import * as zoneMap from './features/zone-map';
 
 export * from './lib/types';
-export { i18n, selection, quickSort, bridge };
+export { i18n, selection, quickSort, bridge, feedback, zoneMap };
 
 const g = globalThis as Record<string, unknown>;
 g.SUPPORTED_LOCALES = i18n.SUPPORTED_LOCALES;
@@ -27,6 +29,8 @@ if (!Object.getOwnPropertyDescriptor(globalThis, 'currentLocale')) {
 g.BeepSelection = selection;
 g.BeepQuickSort = quickSort;
 g.BeepBridge = bridge;
+g.BeepFeedback = feedback;
+g.BeepZoneMap = zoneMap;
 
 // Install Tauri IPC bridge & native embedded-panel fallback synchronously before app.js runs.
 bridge.installTauriBridge();
