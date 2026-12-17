@@ -2103,8 +2103,33 @@ updateBtn.addEventListener('click', async () => {
   }
 
   if (info.managedBySteam) {
-    const msg = t('status.updateManagedBySteam', { version: info.currentVersion || appVersionTag });
-    setStatus(msg, 'success');
+    if (!info.hasUpdate) {
+      const msg = t('status.updateManagedBySteam', { version: info.currentVersion || appVersionTag });
+      setStatus(msg, 'success');
+      updateBtn.disabled = false;
+      return;
+    }
+    const latestVer = info.latestVersion || appVersionTag;
+    const workshopUrl = info.workshopUrl || 'https://steamcommunity.com/sharedfiles/filedetails/?id=3851327721';
+    if (typeof window.api.triggerSteamWorkshopUpdate === 'function') {
+      setStatus(t('status.updateSteamTriggering', { version: latestVer }));
+      try {
+        const res = await window.api.triggerSteamWorkshopUpdate();
+        if (res && res.ok) {
+          const okMsg = t('status.updateSteamTriggered', { version: latestVer });
+          setStatus(okMsg, 'success');
+          showToast(okMsg, 'success');
+          updateBtn.disabled = false;
+          return;
+        }
+      } catch {
+        // fall through to manual Steam Workshop page
+      }
+    }
+    const failMsg = t('status.updateSteamTriggerFailed', { version: latestVer });
+    setStatus(failMsg, 'error');
+    showToast(failMsg, 'error');
+    window.api.openExternal(workshopUrl);
     updateBtn.disabled = false;
     return;
   }
@@ -2193,7 +2218,7 @@ async function autoCheckForUpdate() {
   } catch {
     return; // offline is normal, never surface it on startup
   }
-  if (!info || info.managedBySteam || !info.hasUpdate) return;
+  if (!info || !info.hasUpdate) return;
 
   // A modal on every launch is noise — the user opened the app to sort mods, not to
   // update. Mark the toolbar entry and raise a toast; the full dialog is one click away.
@@ -5615,9 +5640,11 @@ function appendTranslateSection(container = healthBody) {
     return;
   }
 
+  const rawVer = (provider.version || unilangUpdateInfo?.currentVersion || '').trim();
+  const verLabel = rawVer ? (rawVer.startsWith('v') ? rawVer : `v${rawVer}`) : '';
   const statusText = provider.online
-    ? t('health.translateOnline', { version: provider.version || '' })
-    : t('health.translateOffline');
+    ? t('health.translateOnline', { version: rawVer })
+    : (verLabel ? `${verLabel} · ${t('health.translateOffline')}` : t('health.translateOffline'));
   const previewDetail = (() => {
     if (unilangInstalling && unilangInstallStatus) return unilangInstallStatus;
     if (!translatePreview) {
@@ -6003,9 +6030,11 @@ function appendTranslateHealthShortcut() {
   heading.textContent = t('extensions.title');
   section.appendChild(heading);
 
+  const rawVer = (provider.version || unilangUpdateInfo?.currentVersion || '').trim();
+  const verLabel = rawVer ? (rawVer.startsWith('v') ? rawVer : `v${rawVer}`) : '';
   const statusText = provider.online
-    ? t('health.translateOnline', { version: provider.version || '' })
-    : t('health.translateOffline');
+    ? t('health.translateOnline', { version: rawVer })
+    : (verLabel ? `${verLabel} · ${t('health.translateOffline')}` : t('health.translateOffline'));
   const detail = translatePreview
     ? (translatePreview.totalMissingUnits === 0 && Number(translatePreview.patchCoveredUnits || 0) > 0
       ? t('health.translateAllCovered', { covered: Number(translatePreview.patchCoveredUnits || 0) })

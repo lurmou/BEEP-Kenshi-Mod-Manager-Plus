@@ -147,6 +147,7 @@
     createDesktopShortcut: () => invoke('create_desktop_shortcut'),
     checkForUpdate: () => invoke('check_for_update'),
     downloadUpdate: (downloadUrl) => invoke('download_update', { downloadUrl }),
+    triggerSteamWorkshopUpdate: () => invoke('trigger_steam_workshop_update'),
     testProxy: (proxy) => invoke('test_proxy', { proxy }),
     setZoomFactor: (factor) => {
       // Zoom belongs to the webview API; getCurrentWindow() has no setZoom().
