@@ -5,6 +5,7 @@ use tauri::{Emitter, Manager};
 mod binary_parser;
 mod commands;
 mod commands_ecosystem;
+mod commands_feedback;
 mod commands_fs;
 mod commands_launch;
 mod commands_links;
@@ -112,6 +113,8 @@ fn main() {
             commands_network::fetch_steam_collection,
             commands_network::find_missing_dependencies,
             commands_network::test_proxy,
+            commands_feedback::submit_feedback,
+            commands_feedback::get_feedback_status,
             commands_ecosystem::discover_translate_providers,
             commands_ecosystem::ensure_translate_provider,
             commands_ecosystem::open_translate_provider_ui,

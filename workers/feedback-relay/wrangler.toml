@@ -1,0 +1,20 @@
+name = "beep-feedback-relay"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+routes = [
+  { pattern = "beep-feedback.944695239.xyz", custom_domain = true }
+]
+
+[[r2_buckets]]
+binding = "FEEDBACK_BUCKET"
+bucket_name = "beep-feedback"
+
+[vars]
+PUBLIC_BASE_URL = "https://beep-feedback.944695239.xyz"
+BEEP_REPO = "lurmou/BEEP-Kenshi-Mod-Manager-Plus"
+UNILANG_REPO = "lurmou/Unilang"
+AI_PROVIDER = "gemini"
+AI_MODEL = "gemini-2.5-flash"
+AI_BASE_URL = ""
+RATE_LIMIT_PER_HOUR = "6"
