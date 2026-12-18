@@ -208,8 +208,12 @@ fn run_command_with_timeout(
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = stdout_thread.join();
-            let _ = stderr_thread.join();
+            // Do not join the reader threads here: a descendant that
+            // inherited the pipe write end would keep read_to_end from
+            // ever seeing EOF, reintroducing the hang we just bounded.
+            // Detached readers exit on their own once the pipes close.
+            drop(stdout_thread);
+            drop(stderr_thread);
             return Ok(None);
         }
         thread::sleep(Duration::from_millis(50));
