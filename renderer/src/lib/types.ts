@@ -19,9 +19,12 @@ export interface ModItem {
   url?: string;
   dependencies?: string[];
   referenced?: string[];
+  references?: string[];
   description?: string;
   category?: string;
   workshopId?: string;
+  imagePath?: string;
+  __noteShown?: boolean;
 }
 
 export interface CategoryItem {

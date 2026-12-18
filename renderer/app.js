@@ -1533,148 +1533,70 @@ unlinkAllBtn.addEventListener('click', () => withBusyButton(unlinkAllBtn, async 
   }
 }));
 
-// ===== Conflict Detection =====
+// ===== Conflict Detection & Conflicts Tab (migrated to renderer/src/features/conflicts-tab.ts) =====
 
-const generateConflictsBtn = document.getElementById('generate-conflicts-btn');
-const scanProgressEl = document.getElementById('scan-progress');
-const scanProgressFill = document.getElementById('scan-progress-fill');
 let scanInProgress = false;
+const conflictsTabController = window.BeepConflictsTab.installConflictsTabFeature({
+  UNCATEGORIZED,
+  getConfig: () => config,
+  getMods: () => mods,
+  getCategories: () => categories,
+  getModOrders: () => modOrders,
+  setModOrders: (next) => { modOrders = next; },
+  getConflictData: () => conflictData,
+  setConflictData: (next) => { conflictData = next; },
+  getConflictsStale: () => conflictsStale,
+  setConflictsStale: (val) => { conflictsStale = val; },
+  getSelectedMod: () => selectedMod,
+  setSelectedMod: (mod) => { selectedMod = mod; },
+  getSelectedMods: () => selectedMods,
+  setLastClickedMod: (mod) => { lastClickedMod = mod; },
+  computeLoadOrder: () => computeLoadOrder(),
+  isActiveSlot: (mod) => isActiveSlot(mod),
+  categoryLabel: (cat) => categoryLabel(cat),
+  setModActive: (filename, active) => setModActive(filename, active),
+  moveModRelativeTo: (selected, otherFilename, afterOther) => moveModRelativeTo(selected, otherFilename, afterOther),
+  pushUndo: () => pushUndo(),
+  syncModCategories: () => syncModCategories(),
+  persistConfig: () => persistConfig(),
+  renderColumns: () => renderColumns(),
+  updateConflictsTabBadge: () => updateConflictsTabBadge(),
+  isHealthModalOpen: () => Boolean(healthModal && !healthModal.classList.contains('hidden')),
+  renderHealthModal: () => renderHealthModal(),
+  switchToTab: (tabName) => detailPanelController.switchToTabName(tabName),
+  isConflictsTabActive: () => detailPanelController.isConflictsTabActive(),
+  showZoneOnMap: (zoneFile) => showZoneOnMap(zoneFile),
+  showConfirmModal: (msg, isDanger) => showConfirmModal(msg, isDanger),
+  setStatus: (msg, type) => setStatus(msg, type),
+  setBusy: (msg) => setBusy(msg),
+  clearBusy: () => clearBusy(),
+  onScanInProgressChange: (val) => { scanInProgress = val; },
+});
 
-function setScanProgress(percent) {
-  if (!scanProgressEl || !scanProgressFill) return;
-  scanProgressEl.classList.remove('hidden');
-  scanProgressFill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+function runConflictCheck(opts) {
+  return conflictsTabController.runConflictCheck(opts);
 }
-
-function hideScanProgress() {
-  if (!scanProgressEl || !scanProgressFill) return;
-  scanProgressEl.classList.add('hidden');
-  scanProgressFill.style.width = '0%';
+function getConflictRelationship(selfFilename, otherFilename, selfConflicts) {
+  return conflictsTabController.getConflictRelationship(selfFilename, otherFilename, selfConflicts);
 }
-
-// Rough overall weighting: parsing, asset walk, level data.
-function scanPercent(msg) {
-  if (!msg.total) return null;
-  const ratio = Math.min(1, Math.max(0, msg.done / msg.total));
-  if (msg.phase === 'mods') return ratio * 50;
-  if (msg.phase === 'assets') return 50 + ratio * 25;
-  if (msg.phase === 'levels') return 75 + ratio * 25;
-  return null;
+function modConflictSeverity(filename) {
+  return conflictsTabController.modConflictSeverity(filename);
 }
-
-async function runConflictCheck(opts = {}) {
-  const silent = Boolean(opts && opts.silent);
-  if (scanInProgress) {
-    if (silent) return;
-    setStatus(t('status.cancelling'));
-    try {
-      await window.api.cancelConflicts();
-    } catch { /* scan already finished */ }
-    return;
-  }
-
-  const ordered = computeLoadOrder();
-  // A duplicated filename has two folders: scan the copy that is actually loaded.
-  const modByFilename = new Map();
-  for (const mod of mods) {
-    const existing = modByFilename.get(mod.filename);
-    if (!existing || existing.shadowed) modByFilename.set(mod.filename, mod);
-  }
-  const activeMods = ordered.map((filename) => {
-    const mod = modByFilename.get(filename);
-    return mod ? { filename: mod.filename, filePath: mod.filePath } : null;
-  }).filter(Boolean);
-
-  if (activeMods.length === 0) {
-    if (!silent) setStatus(t('status.noActiveMods'), 'error');
-    return;
-  }
-
-  scanInProgress = true;
-  if (!silent) {
-    setBusy(t('status.scanning', { count: activeMods.length }));
-    setScanProgress(0);
-  }
-  if (generateConflictsBtn) {
-    generateConflictsBtn.dataset.scanning = '1';
-    generateConflictsBtn.textContent = t('toolbar.cancelConflicts');
-  }
-  if (healthModal && !healthModal.classList.contains('hidden')) {
-    renderHealthModal();
-  }
-
-  // Live progress streamed over a Channel; the scan runs off the command thread
-  // so the window stays interactive.
-  const unsubscribe = typeof window.api.onWorkerProgress === 'function'
-    ? window.api.onWorkerProgress((msg) => {
-      if (silent) return;
-      if (msg.phase === 'cache') {
-        setStatus(t('status.conflictCache'));
-        setScanProgress(100);
-        return;
-      }
-      const percent = scanPercent(msg);
-      if (percent !== null) setScanProgress(percent);
-      // Every phase reports progress; keep the counter moving so a multi-second
-      // asset or level scan never looks like a hang.
-      if (msg.phase === 'mods' && msg.total) {
-        setStatus(t('status.scanProgress', { done: msg.done, total: msg.total }));
-      } else if (msg.phase === 'assets' && msg.total) {
-        setStatus(t('status.scanAssets', { done: msg.done, total: msg.total }));
-      } else if (msg.phase === 'levels' && msg.total) {
-        setStatus(t('status.scanLevels', { done: msg.done, total: msg.total }));
-      }
-    })
-    : () => {};
-
-  try {
-    conflictData = await window.api.generateConflicts(activeMods, config.gamePath);
-    if (conflictData && conflictData.cancelled) {
-      if (!silent) {
-        setStatus(t('status.scanCancelled'));
-        clearBusy();
-      }
-      return;
-    }
-    conflictsStale = false;
-    const conflictModCount = Object.keys(conflictData.modConflicts).length;
-    const fullyOverridden = deadConflictMods().length;
-    renderColumns(); // re-render conflict highlights
-    if (tabConflicts.classList.contains('active')) renderConflictsTab();
-    updateConflictsTabBadge();
-    // renderColumns() updates the status bar, so set the summary afterwards.
-    if (!silent) {
-      if (conflictData.totalConflicts > 0) {
-        // Overlaps are informational: do not present them as errors.
-        setStatus(t('status.conflictsFound', {
-          conflicts: conflictData.totalConflicts,
-          mods: conflictModCount,
-          dead: fullyOverridden,
-        }));
-      } else {
-        setStatus(t('status.noConflicts'), 'success');
-      }
-    }
-  } catch (err) {
-    if (!silent) setStatus(t('status.conflictError', { error: err.message }), 'error');
-  } finally {
-    scanInProgress = false;
-    unsubscribe();
-    if (generateConflictsBtn) {
-      delete generateConflictsBtn.dataset.scanning;
-      generateConflictsBtn.textContent = t('toolbar.checkConflicts');
-    }
-    if (!silent) {
-      hideScanProgress();
-      clearBusy();
-    }
-    if (healthModal && !healthModal.classList.contains('hidden')) {
-      renderHealthModal();
-    }
-  }
+function deadConflictMods() {
+  return conflictsTabController.deadConflictMods();
 }
-
-generateConflictsBtn?.addEventListener('click', () => runConflictCheck());
+function uniqueConflictList() {
+  return conflictsTabController.uniqueConflictList();
+}
+function optimizeConflicts() {
+  return conflictsTabController.optimizeConflicts();
+}
+function openModPage(mod) {
+  conflictsTabController.openModPage(mod);
+}
+function renderConflictsTab() {
+  conflictsTabController.renderConflictsTab();
+}
 
 // ===== Export / Import Mod List (migrated to renderer/src/features/mod-list-io.ts) =====
 
@@ -2284,7 +2206,7 @@ function selectAllVisibleInCategory(catId) {
   }
   selectedMod = unique[0] || null;
   lastClickedMod = unique[unique.length - 1] || null;
-  detailBackStack.length = 0;
+  detailPanelController.clearBackStack();
   renderColumns();
   if (unique.length > 0) {
     setStatus(t('status.selectedMods', { count: unique.length }), 'success');
@@ -2995,7 +2917,7 @@ function createModCard(mod, catColor, globalOrder) {
       selectedMod = mod;
       lastClickedMod = mod;
     }
-    detailBackStack.length = 0;
+    detailPanelController.clearBackStack();
     renderColumns();
     if (tabConflicts.classList.contains('active')) renderConflictsTab();
     updateConflictsTabBadge();
@@ -7759,188 +7681,82 @@ resetCategoriesBtn.addEventListener('click', async () => {
   setStatus(t('status.categoriesReset'), 'success');
 });
 
-// ===== Detail Panel Tabs =====
+// ===== Detail Panel Tabs, Mod Packs & Detail Panel (migrated to renderer/src/features/detail-panel.ts) =====
 
 const tabDetails = document.getElementById('tab-details');
-const tabModpage = document.getElementById('tab-modpage');
 const tabTutorial = document.getElementById('tab-tutorial');
 const tabConflicts = document.getElementById('tab-conflicts');
-const tabGuide = document.getElementById('tab-guide');
-const tabPacks = document.getElementById('tab-packs');
-const tabWorkshop = document.getElementById('tab-workshop');
-const detailView = document.getElementById('detail-view');
-const modpageView = document.getElementById('modpage-view');
-const modpageEmpty = document.getElementById('modpage-empty');
-const tutorialView = document.getElementById('tutorial-view');
-const conflictsView = document.getElementById('conflicts-view');
-const guideView = document.getElementById('guide-view');
-const packsView = document.getElementById('packs-view');
-const workshopView = document.getElementById('workshop-view');
+
+const detailPanelController = window.BeepDetailPanel.installDetailPanelFeature({
+  UNCATEGORIZED,
+  getMods: () => mods,
+  getCategories: () => categories,
+  setCategories: (next) => { categories = next; },
+  getModCategories: () => modCategories,
+  setModCategories: (next) => { modCategories = next; },
+  getModOrders: () => modOrders,
+  setModOrders: (next) => { modOrders = next; },
+  getModNotes: () => modNotes,
+  setModNotes: (next) => { modNotes = next; },
+  getSelectedMod: () => selectedMod,
+  setSelectedMod: (mod) => { selectedMod = mod; },
+  setSelectedMods: (next) => { selectedMods = next; },
+  setLastClickedMod: (mod) => { lastClickedMod = mod; },
+  getMinimizedCategories: () => minimizedCategories,
+  getActiveOnlyFilter: () => activeOnlyFilter,
+  setActiveOnlyFilter: (val) => { activeOnlyFilter = val; },
+  getBoardFilter: () => boardFilter,
+  setBoardFilter: (val) => { boardFilter = val; },
+  getSearchScope: () => searchScope,
+  setSearchScope: (val) => { searchScope = val; },
+  getIgnoredMods: () => ignoredMods,
+  getBoardFilterContext: () => getBoardFilterContext(),
+  getVerticalLayout: () => verticalLayout,
+  getColumnsContainer: () => columnsContainer,
+  getDetailPanel: () => detailPanel,
+  getDetailContent: () => detailContent,
+  activePrimaryMods: () => activePrimaryMods(),
+  clearConflictsState: () => {
+    conflictData = null;
+    conflictsStale = false;
+  },
+  applyCategoriesToMods: () => applyCategoriesToMods(),
+  sanitizeModOrders: () => sanitizeModOrders(),
+  syncModCategories: () => syncModCategories(),
+  pushUndo: () => pushUndo(),
+  persistConfig: () => persistConfig(),
+  renderColumns: (opts) => renderColumns(opts),
+  renderConflictsTab: () => renderConflictsTab(),
+  updateActiveOnlyBtn: () => updateActiveOnlyBtn(),
+  updateBoardFilterUI: () => updateBoardFilterUI(),
+  findDepMod: (depName) => findDepMod(depName),
+  isDepInstalled: (depName) => isDepInstalled(depName),
+  showInputModal: (promptText, defaultValue) => showInputModal(promptText, defaultValue),
+  showConfirmModal: (msg, isDanger) => showConfirmModal(msg, isDanger),
+  setStatus: (msg, type) => setStatus(msg, type),
+  cloneJson: (val) => cloneJson(val),
+});
 
 function syncModpageState() {
-  const modpageActive = tabModpage.classList.contains('active');
-  if (selectedMod && selectedMod.url) {
-    if (modpageActive) modpageView.src = selectedMod.url;
-    modpageView.classList.toggle('hidden', !modpageActive);
-    modpageEmpty?.classList.add('hidden');
-  } else {
-    modpageView.src = 'about:blank';
-    modpageView.classList.add('hidden');
-    if (modpageEmpty) {
-      modpageEmpty.textContent = t('detail.noModPage');
-      modpageEmpty.classList.toggle('hidden', !modpageActive);
-    }
-  }
+  detailPanelController.syncModpageState();
 }
-
 function switchTab(activeTab) {
-  const tabs = [tabDetails, tabModpage, tabTutorial, tabConflicts, tabGuide, tabPacks, tabWorkshop];
-  const views = [detailView, modpageView, tutorialView, conflictsView, guideView, packsView, workshopView];
-  tabs.forEach((tabEl, i) => {
-    const selected = tabEl === activeTab;
-    tabEl.classList.toggle('active', selected);
-    tabEl.setAttribute('aria-selected', String(selected));
-    views[i].classList.toggle('hidden', !selected);
-  });
-  if (activeTab === tabModpage) {
-    syncModpageState();
-  } else {
-    modpageEmpty?.classList.add('hidden');
-  }
+  detailPanelController.switchTab(activeTab);
 }
-
-tabDetails.addEventListener('click', () => switchTab(tabDetails));
-tabTutorial.addEventListener('click', () => switchTab(tabTutorial));
-tabGuide.addEventListener('click', () => switchTab(tabGuide));
-tabModpage.addEventListener('click', () => {
-  switchTab(tabModpage);
-});
-tabConflicts.addEventListener('click', () => {
-  switchTab(tabConflicts);
-  renderConflictsTab();
-});
-
-// Conflict focus toggle — dims non-conflicting mods
-const conflictFocusCb = document.getElementById('conflict-focus-cb');
-conflictFocusCb.addEventListener('change', () => {
-  document.getElementById('category-columns').classList.toggle('conflict-focus-active', conflictFocusCb.checked);
-  const pinnedPanel = document.getElementById('pinned-uncat-panel');
-  pinnedPanel.classList.toggle('conflict-focus-active', conflictFocusCb.checked);
-});
-tabPacks.addEventListener('click', () => {
-  switchTab(tabPacks);
-  refreshPacksList();
-});
-tabWorkshop.addEventListener('click', () => switchTab(tabWorkshop));
-
-// ===== Mod Packs =====
-
-const savePackBtn = document.getElementById('save-pack-btn');
-const packsList = document.getElementById('packs-list');
-
-savePackBtn.addEventListener('click', async () => {
-  const name = await showInputModal(t('packs.savePrompt'), '');
-  if (!name || !name.trim()) return;
-
-  const pack = {
-    name: name.trim(),
-    savedAt: new Date().toISOString(),
-    categories: JSON.parse(JSON.stringify(categories)),
-    modCategories: { ...modCategories },
-    modOrders: JSON.parse(JSON.stringify(modOrders)),
-    modNotes: { ...modNotes },
-    activeMods: activePrimaryMods().map((m) => m.filename),
-  };
-
-  await window.api.savePack(pack);
-  setStatus(t('status.packSaved', { name: pack.name }), 'success');
-  refreshPacksList();
-});
-
-async function refreshPacksList() {
-  const packs = await window.api.getPacks();
-  packsList.innerHTML = '';
-
-  if (packs.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'detail-placeholder';
-    empty.textContent = t('packs.noPacks');
-    empty.style.marginTop = '20px';
-    packsList.appendChild(empty);
-    return;
-  }
-
-  for (const pack of packs) {
-    const item = document.createElement('div');
-    item.className = 'pack-item';
-
-    const info = document.createElement('div');
-    const nameEl = document.createElement('div');
-    nameEl.className = 'pack-name';
-    nameEl.textContent = pack.name;
-    const meta = document.createElement('div');
-    meta.className = 'pack-meta';
-    const date = new Date(pack.savedAt);
-    meta.textContent = t('packs.meta', {
-      count: pack.activeMods?.length || 0,
-      date: date.toLocaleDateString(),
-    });
-    info.append(nameEl, meta);
-
-    const actions = document.createElement('div');
-    actions.className = 'pack-actions';
-
-    const loadBtn = document.createElement('button');
-    loadBtn.className = 'btn';
-    loadBtn.textContent = t('packs.load');
-    loadBtn.addEventListener('click', async () => {
-      const confirmed = await showConfirmModal(t('confirm.loadPack', { name: pack.name }), true);
-      if (!confirmed) return;
-      applyPack(pack);
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.className = 'btn btn-danger-subtle';
-    delBtn.textContent = t('packs.del');
-    delBtn.addEventListener('click', async () => {
-      const confirmed = await showConfirmModal(t('confirm.deletePack', { name: pack.name }), true);
-      if (!confirmed) return;
-      await window.api.deletePack(pack.name);
-      refreshPacksList();
-      setStatus(t('status.packDeleted', { name: pack.name }), 'success');
-    });
-
-    actions.append(loadBtn, delBtn);
-    item.append(info, actions);
-    packsList.appendChild(item);
-  }
+function refreshPacksList() {
+  return detailPanelController.refreshPacksList();
 }
-
-async function applyPack(pack) {
-  pushUndo();
-  // Restore categories, orders, and notes
-  categories = cloneJson(pack.categories || []);
-  modCategories = { ...(pack.modCategories || {}) };
-  modOrders = cloneJson(pack.modOrders || {});
-  if (pack.modNotes && typeof pack.modNotes === 'object') {
-    modNotes = { ...pack.modNotes };
-  }
-
-  // Restore active/inactive state
-  const activeSet = new Set(pack.activeMods || []);
-  for (const mod of mods) {
-    mod.active = activeSet.has(mod.filename);
-  }
-
-  conflictData = null;
-  conflictsStale = false;
-  applyCategoriesToMods();
-  sanitizeModOrders();
-  syncModCategories();
-  await persistConfig();
-  renderColumns();
-
-  setStatus(t('status.packLoaded', { name: pack.name }), 'success');
+function applyPack(pack) {
+  return detailPanelController.applyPack(pack);
+}
+function persistNotesNow() {
+  return detailPanelController.persistNotesNow();
+}
+function locateAndSelectMod(targetMod, pushHistory = true) {
+  detailPanelController.locateAndSelectMod(targetMod, pushHistory);
+}
+function updateDetailPanel() {
+  detailPanelController.updateDetailPanel();
 }
 
 // ===== AI Sort & Quick Sort (migrated to renderer/src/features/ai-sort.ts) =====
@@ -7991,1223 +7807,7 @@ function closeQuickSortModal() { aiSortController.closeQuickSortModal(); }
 function parseAiResponse(text) { return aiSortController.parseAiResponse(text); }
 function applyAiAssignments(parsed) { return aiSortController.applyAiAssignments(parsed); }
 
-// ===== Detail Panel =====
-
-// --- Mod notes ----------------------------------------------------------
-// A note is the user's own reminder for a mod ("load above X, below Y").
-// It is written to memory on every keystroke and persisted on a short delay,
-// so switching mods mid-edit cannot lose text.
-
-const detailNoteInput = document.getElementById('detail-note');
-const detailNoteStatus = document.getElementById('detail-note-status');
-let notePersistTimer = null;
-let noteSavedFadeTimer = null;
-
-async function persistNotesNow() {
-  if (notePersistTimer) {
-    clearTimeout(notePersistTimer);
-    notePersistTimer = null;
-  }
-  await persistConfig();
-  if (detailNoteStatus) {
-    detailNoteStatus.textContent = t('detail.noteSaved');
-    if (noteSavedFadeTimer) clearTimeout(noteSavedFadeTimer);
-    noteSavedFadeTimer = setTimeout(() => {
-      if (detailNoteStatus) detailNoteStatus.textContent = '';
-    }, 1800);
-  }
-}
-
-function schedulePersistNotes() {
-  if (detailNoteStatus) detailNoteStatus.textContent = t('detail.noteSaving');
-  if (notePersistTimer) clearTimeout(notePersistTimer);
-  notePersistTimer = setTimeout(() => {
-    persistNotesNow();
-  }, 400);
-}
-
-if (detailNoteInput) {
-  detailNoteInput.addEventListener('input', () => {
-    if (!selectedMod) return;
-    const value = detailNoteInput.value;
-    if (value.trim()) modNotes[selectedMod.filename] = value;
-    else delete modNotes[selectedMod.filename];
-    schedulePersistNotes();
-  });
-
-  // Flush pending note edits immediately on blur, and re-render only if note badge state flipped.
-  detailNoteInput.addEventListener('blur', () => {
-    if (!selectedMod) return;
-    if (notePersistTimer) {
-      persistNotesNow();
-    }
-    const hasNote = Boolean((modNotes[selectedMod.filename] || '').trim());
-    if (hasNote !== Boolean(selectedMod.__noteShown)) {
-      selectedMod.__noteShown = hasNote;
-      renderColumns();
-    }
-  });
-}
-
-const detailBackStack = [];
-
-function resolveInstalledModByDep(depName) {
-  // Same exact-first resolution as the health/dependency views.
-  return findDepMod(depName);
-}
-
-function renderDetailBackBar() {
-  const bar = document.getElementById('detail-back-bar');
-  if (!bar) return;
-  while (
-    detailBackStack.length > 0 &&
-    selectedMod &&
-    detailBackStack[detailBackStack.length - 1].filename === selectedMod.filename
-  ) {
-    detailBackStack.pop();
-  }
-  if (detailBackStack.length === 0) {
-    bar.classList.add('hidden');
-    bar.innerHTML = '';
-    return;
-  }
-  const prev = detailBackStack[detailBackStack.length - 1];
-  bar.classList.remove('hidden');
-  bar.innerHTML = '';
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'detail-back-btn';
-  btn.textContent = `← ${prev.displayName || prev.filename}`;
-  btn.addEventListener('click', () => {
-    const target = detailBackStack.pop();
-    if (target) locateAndSelectMod(target, false);
-  });
-  bar.appendChild(btn);
-}
-
-function locateAndSelectMod(targetMod, pushHistory = true) {
-  if (!targetMod) return;
-  if (pushHistory && selectedMod && selectedMod.filename !== targetMod.filename) {
-    detailBackStack.push(selectedMod);
-    if (detailBackStack.length > 20) detailBackStack.shift();
-  }
-
-  // Auto-expand minimized target category so the card is visible in DOM.
-  const catId = targetMod.category || UNCATEGORIZED;
-  if (minimizedCategories.has(catId)) {
-    minimizedCategories.delete(catId);
-  }
-
-  // Clear blocking visibility filters if they would hide the target mod.
-  if (activeOnlyFilter && !targetMod.active) {
-    activeOnlyFilter = false;
-    updateActiveOnlyBtn();
-  }
-  if (boardFilter !== 'ignored' && ignoredMods.has(targetMod.filename)) {
-    boardFilter = 'ignored';
-    updateBoardFilterUI();
-  } else if (boardFilter !== 'all' && !window.BeepSelection.modMatchesFacet(targetMod, boardFilter, getBoardFilterContext())) {
-    boardFilter = 'all';
-    updateBoardFilterUI();
-  }
-
-  // Clear blocking search filters (global search bar + pinned uncategorized search)
-  // if they would hide the target mod or its category column.
-  const globalInputEl = document.getElementById('global-search-input');
-  if (globalInputEl && globalInputEl.value.trim() && !window.BeepSelection.modMatchesQuery(targetMod, globalInputEl.value, modNotes, searchScope)) {
-    searchScope = 'all';
-    updateBoardFilterUI();
-    globalInputEl.value = '';
-    globalInputEl.dispatchEvent(new Event('input'));
-  }
-  const pinnedInputEl = document.querySelector('#pinned-uncat-panel .pinned-search-input');
-  if (pinnedInputEl && pinnedInputEl.value.trim() && !window.BeepSelection.modMatchesQuery(targetMod, pinnedInputEl.value, modNotes, 'all')) {
-    pinnedInputEl.value = '';
-    pinnedInputEl.dispatchEvent(new Event('input'));
-  }
-
-  selectedMod = targetMod;
-  selectedMods = new Set([targetMod.filename]);
-  lastClickedMod = targetMod;
-  renderColumns({ skipScrollRestore: true });
-  switchTab(tabDetails);
-  renderDetailBackBar();
-
-  const scrollAndHighlight = (playPulse) => {
-    const matches = Array.from(document.querySelectorAll('.mod-card')).filter(
-      (el) => el.dataset.filename === targetMod.filename,
-    );
-    const card =
-      matches.find((el) => !el.classList.contains('mod-shadowed')) || matches[0];
-    if (!card) return;
-
-    const col = card.closest('.category-column');
-    const modsList = card.closest('.column-mods');
-
-    // 1. Scroll the target category column into center of #category-columns directly
-    // (direct scrollLeft/scrollTop assignment cannot be cancelled by WebView2 smooth-scroll quirks).
-    if (col && columnsContainer && columnsContainer.contains(col)) {
-      const cRect = columnsContainer.getBoundingClientRect();
-      const colRect = col.getBoundingClientRect();
-      if (verticalLayout) {
-        const deltaTop = colRect.top - cRect.top - (cRect.height - colRect.height) / 2;
-        const maxTop = Math.max(0, columnsContainer.scrollHeight - columnsContainer.clientHeight);
-        columnsContainer.scrollTop = Math.min(maxTop, Math.max(0, columnsContainer.scrollTop + deltaTop));
-      } else {
-        const deltaLeft = colRect.left - cRect.left - (cRect.width - colRect.width) / 2;
-        const maxLeft = Math.max(0, columnsContainer.scrollWidth - columnsContainer.clientWidth);
-        columnsContainer.scrollLeft = Math.min(maxLeft, Math.max(0, columnsContainer.scrollLeft + deltaLeft));
-      }
-    }
-
-    // 2. Scroll the target card vertically into center of its column mod list.
-    if (modsList) {
-      const listRect = modsList.getBoundingClientRect();
-      const cardRect = card.getBoundingClientRect();
-      const deltaTop = cardRect.top - listRect.top - (listRect.height - cardRect.height) / 2;
-      const maxTop = Math.max(0, modsList.scrollHeight - modsList.clientHeight);
-      modsList.scrollTop = Math.min(maxTop, Math.max(0, modsList.scrollTop + deltaTop));
-    } else {
-      card.scrollIntoView({ block: 'center', inline: 'center' });
-    }
-
-    if (playPulse) {
-      card.classList.remove('jump-highlight');
-      void card.offsetWidth;
-      card.classList.add('jump-highlight');
-      card.addEventListener('animationend', () => card.classList.remove('jump-highlight'), {
-        once: true,
-      });
-
-      if (col) {
-        col.classList.remove('jump-col-highlight');
-        void col.offsetWidth;
-        col.classList.add('jump-col-highlight');
-        setTimeout(() => col.classList.remove('jump-col-highlight'), 2000);
-      }
-
-      const colTitle = col?.querySelector('.column-header-name')?.textContent?.trim() || '';
-      const label = targetMod.displayName || targetMod.filename;
-      setStatus(
-        colTitle
-          ? t('status.locatedInCol', { name: label, col: colTitle })
-          : t('status.located', { name: label }),
-        'info',
-      );
-    }
-  };
-
-  requestAnimationFrame(() => scrollAndHighlight(true));
-  setTimeout(() => scrollAndHighlight(false), 80);
-}
-
-function renderCollapsibleDepList(container, items, renderItem, limit = 6) {
-  container.innerHTML = '';
-  let expanded = false;
-  const draw = () => {
-    container.innerHTML = '';
-    const visible = expanded ? items : items.slice(0, limit);
-    for (const item of visible) {
-      if (container.childNodes.length > 0) {
-        container.appendChild(document.createTextNode(', '));
-      }
-      container.appendChild(renderItem(item));
-    }
-    if (items.length > limit) {
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'dep-toggle-btn';
-      toggle.textContent = expanded
-        ? t('detail.depCollapse')
-        : t('detail.depExpandAll', { count: items.length });
-      toggle.addEventListener('click', (e) => {
-        e.stopPropagation();
-        expanded = !expanded;
-        draw();
-      });
-      container.appendChild(document.createTextNode(' '));
-      container.appendChild(toggle);
-    }
-  };
-  draw();
-}
-
-function updateDetailPanel() {
-  const placeholder = detailPanel.querySelector('.detail-placeholder');
-
-  if (!selectedMod) {
-    placeholder.classList.remove('hidden');
-    detailContent.classList.add('hidden');
-    if (detailNoteInput) detailNoteInput.value = '';
-    syncModpageState();
-    return;
-  }
-
-  placeholder.classList.add('hidden');
-  detailContent.classList.remove('hidden');
-
-  const detailImage = document.getElementById('detail-image');
-  if (selectedMod.imagePath) {
-    // Tauri serves the page over http://tauri.localhost, where file:/// images
-    // are blocked. convertFileSrc routes them through the asset protocol, whose
-    // scope starts empty, so the exact path is granted first.
-    const imagePath = selectedMod.imagePath;
-    const toSrc = window.__TAURI__?.core?.convertFileSrc;
-    const applyImage = () => {
-      if (selectedMod.imagePath !== imagePath) return;
-      detailImage.src = toSrc(imagePath);
-    };
-    if (toSrc && window.api.allowAssetFile) {
-      window.api.allowAssetFile(imagePath).then(applyImage, applyImage);
-    } else if (toSrc) {
-      applyImage();
-    } else {
-      detailImage.src = 'file:///' + imagePath.replace(/\\/g, '/');
-    }
-    detailImage.classList.remove('hidden');
-  } else {
-    detailImage.classList.add('hidden');
-    detailImage.src = '';
-  }
-
-  // Update mod page webview (or show local-mod placeholder)
-  syncModpageState();
-
-  document.getElementById('detail-name').textContent = selectedMod.displayName;
-  document.getElementById('detail-author').textContent = selectedMod.author || t('detail.unknown');
-  document.getElementById('detail-version').textContent = selectedMod.version || t('detail.na');
-  document.getElementById('detail-source').textContent = selectedMod.source === 'steam' ? t('detail.sourceStream') : t('detail.sourceLocal');
-  document.getElementById('detail-path').textContent = selectedMod.filePath;
-  document.getElementById('detail-desc').textContent = selectedMod.description || t('detail.noDescription');
-
-  if (detailNoteInput) {
-    const savedNote = modNotes[selectedMod.filename] || '';
-    detailNoteInput.value = savedNote;
-    selectedMod.__noteShown = Boolean(savedNote.trim());
-  }
-
-  renderDetailBackBar();
-
-  const renderDepSpan = (depName) => {
-    const targetMod = resolveInstalledModByDep(depName);
-    const span = document.createElement('span');
-    span.textContent = depName;
-    if (!targetMod) {
-      span.className = 'dep-missing';
-      span.title = t('deps.notInstalledTooltip');
-    } else {
-      span.className = 'dep-link' + (targetMod.active ? '' : ' dep-inactive');
-      span.title = targetMod.displayName || targetMod.filename;
-      span.addEventListener('click', () => locateAndSelectMod(targetMod, true));
-    }
-    return span;
-  };
-
-  const sortDepsProblemFirst = (list) =>
-    [...list].sort((a, b) => {
-      const ma = resolveInstalledModByDep(a);
-      const mb = resolveInstalledModByDep(b);
-      const sa = !ma ? 0 : !ma.active ? 1 : 2;
-      const sb = !mb ? 0 : !mb.active ? 1 : 2;
-      return sa - sb;
-    });
-
-  const depsRow = document.getElementById('detail-deps-row');
-  const depsEl = document.getElementById('detail-deps');
-  if (selectedMod.dependencies && selectedMod.dependencies.length > 0) {
-    depsRow.classList.remove('hidden');
-    renderCollapsibleDepList(depsEl, sortDepsProblemFirst(selectedMod.dependencies), renderDepSpan);
-  } else {
-    depsRow.classList.add('hidden');
-  }
-
-  const refsRow = document.getElementById('detail-refs-row');
-  const refsEl = document.getElementById('detail-refs');
-  if (selectedMod.references && selectedMod.references.length > 0) {
-    refsRow.classList.remove('hidden');
-    renderCollapsibleDepList(refsEl, sortDepsProblemFirst(selectedMod.references), renderDepSpan);
-  } else {
-    refsRow.classList.add('hidden');
-  }
-
-  // Missing dependencies warning (clickable if installed but currently disabled!)
-  const allDeps = (selectedMod.dependencies || []).concat(selectedMod.references || []);
-  const missingDeps = allDeps.filter((dep) => !isDepInstalled(dep));
-  const missingRow = document.getElementById('detail-missing-row');
-  const missingEl = document.getElementById('detail-missing');
-  if (missingDeps.length > 0) {
-    missingRow.classList.remove('hidden');
-    renderCollapsibleDepList(missingEl, missingDeps, (dep) => {
-      const targetMod = resolveInstalledModByDep(dep);
-      const span = document.createElement('span');
-      span.textContent = dep;
-      if (targetMod) {
-        span.className = 'dep-link dep-missing-clickable';
-        span.title = targetMod.displayName || targetMod.filename;
-        span.addEventListener('click', () => locateAndSelectMod(targetMod, true));
-      } else {
-        span.className = 'dep-missing';
-        span.title = t('deps.notInstalledTooltip');
-      }
-      return span;
-    });
-  } else {
-    missingRow.classList.add('hidden');
-  }
-
-  // "Needed by" — mods that depend on the selected mod (clickable jump!)
-  const neededByRow = document.getElementById('detail-needed-by-row');
-  const neededByEl = document.getElementById('detail-needed-by');
-  const dependents = mods.filter((m) => {
-    const allDeps = (m.dependencies || []).concat(m.references || []);
-    // Resolve each dep exact-first: a mod depending on "Lib.mod" is not a
-    // dependent of the unrelated "MyLib.mod".
-    return allDeps.some((d) => findDepMod(d)?.filename === selectedMod.filename);
-  });
-  if (dependents.length > 0) {
-    neededByRow.classList.remove('hidden');
-    const sortedDependents = [...dependents].sort((a, b) => Number(b.active) - Number(a.active));
-    renderCollapsibleDepList(neededByEl, sortedDependents, (depMod) => {
-      const span = document.createElement('span');
-      span.textContent = depMod.displayName || depMod.filename;
-      span.className = 'dep-link' + (depMod.active ? '' : ' dep-inactive');
-      span.title = depMod.filename;
-      span.addEventListener('click', () => locateAndSelectMod(depMod, true));
-      return span;
-    });
-  } else {
-    neededByRow.classList.add('hidden');
-  }
-
-  // Update conflicts tab if it's active
-  if (tabConflicts.classList.contains('active')) {
-    renderConflictsTab();
-  }
-}
-
-// ===== Conflicts Tab =====
-
-function getConflictRelationship(selfFilename, otherFilename, selfConflicts) {
-  // Check if these two mods share any conflict
-  let hasConflict = false;
-  let selfWinsAny = false;
-  let otherWinsAny = false;
-
-  for (const c of selfConflicts) {
-    const otherEntry = c.allMods.find((m) => m.filename === otherFilename);
-    if (!otherEntry) continue;
-    hasConflict = true;
-    if (c.winner === selfFilename) selfWinsAny = true;
-    if (c.winner === otherFilename) otherWinsAny = true;
-  }
-
-  if (!hasConflict) return null;
-  // If self is the overall winner for any shared conflict
-  if (selfWinsAny) return 'overwriting';
-  // If other is the overall winner for any shared conflict
-  if (otherWinsAny) return 'overwritten';
-  // Neither wins — a third mod overrides both
-  return 'dead';
-}
-
-// A mod is "dead" when it never wins any of its conflict entries: another mod
-// later in the load order overrides all of them, so it has no effect.
-function modConflictSeverity(filename) {
-  const conflicts = conflictData?.modConflicts?.[filename] || [];
-  if (conflicts.length === 0) return { total: 0, wins: 0, dead: false };
-  let wins = 0;
-  for (const conflict of conflicts) {
-    if (conflict.winner === filename) wins += 1;
-  }
-  return { total: conflicts.length, wins, dead: wins === 0 };
-}
-
-function deadConflictMods() {
-  if (!conflictData) return [];
-  return Object.keys(conflictData.modConflicts || {})
-    .filter((filename) => {
-      const mod = mods.find((m) => m.filename === filename && !m.shadowed);
-      return mod && isActiveSlot(mod) && modConflictSeverity(filename).dead;
-    });
-}
-
-// ---- Conflict-aware load order heuristic -------------------------------
-// Overlaps cannot be removed by reordering; only the winner changes. The
-// heuristic loads mods with more contested entries later inside each category,
-// which gives them more wins and usually reduces the number of fully
-// overridden mods. Categories and enabled mods stay untouched.
-
-function uniqueConflictList() {
-  const seen = new Set();
-  const conflicts = [];
-  for (const list of Object.values(conflictData?.modConflicts || {})) {
-    for (const conflict of list) {
-      const key = `${conflict.type}|${conflict.name}|${conflict.key}|${(conflict.allMods || [])
-        .map((m) => m.filename)
-        .sort()
-        .join('|')}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      conflicts.push(conflict);
-    }
-  }
-  return conflicts;
-}
-
-function evaluateOrders(orders, conflicts = uniqueConflictList()) {
-  if (!conflictData) return { dead: 0, wins: 0, deadMods: [] };
-  const modMap = new Map();
-  for (const mod of mods) {
-    if (!mod.shadowed) modMap.set(mod.filename, mod);
-  }
-
-  const sortedCats = [...categories].sort((a, b) => a.order - b.order);
-  sortedCats.push({ id: UNCATEGORIZED });
-  const pos = new Map();
-  let index = 0;
-  for (const cat of sortedCats) {
-    for (const filename of orders[cat.id] || []) {
-      const mod = modMap.get(filename);
-      if (!mod || !isActiveSlot(mod) || pos.has(filename)) continue;
-      pos.set(filename, index++);
-    }
-  }
-
-  const wins = new Map();
-  for (const conflict of conflicts) {
-    let winner = null;
-    let best = -1;
-    for (const entry of conflict.allMods || []) {
-      const position = pos.get(entry.filename);
-      if (position != null && position > best) {
-        best = position;
-        winner = entry.filename;
-      }
-    }
-    if (winner) wins.set(winner, (wins.get(winner) || 0) + 1);
-  }
-
-  const deadMods = [];
-  for (const filename of Object.keys(conflictData.modConflicts || {})) {
-    const mod = modMap.get(filename);
-    if (!mod || !isActiveSlot(mod)) continue;
-    if ((wins.get(filename) || 0) === 0) deadMods.push(filename);
-  }
-  let totalWins = 0;
-  for (const count of wins.values()) totalWins += count;
-  return { dead: deadMods.length, wins: totalWins, deadMods };
-}
-
-function cloneOrders(orders) {
-  const copy = {};
-  for (const [catId, list] of Object.entries(orders)) copy[catId] = [...list];
-  return copy;
-}
-
-function moveWithinCategory(orders, catId, filename, anchor) {
-  const list = orders[catId];
-  if (!list || !list.includes(filename)) return null;
-  if (anchor && !list.includes(anchor)) return null;
-  const next = cloneOrders(orders);
-  const target = next[catId];
-  const index = target.indexOf(filename);
-  if (index >= 0) target.splice(index, 1);
-  let insert = target.length;
-  if (anchor) {
-    const anchorIndex = target.indexOf(anchor);
-    if (anchorIndex >= 0) insert = anchorIndex + 1;
-  }
-  target.splice(insert, 0, filename);
-  return next;
-}
-
-// Greedy local search: for each fully overridden mod, try to place it right
-// after a same-category winner of one of its conflicts (or at the category end)
-// and keep any move that reduces the number of fully overridden mods.
-function optimizedConflictOrders() {
-  const conflicts = uniqueConflictList();
-  const before = evaluateOrders(modOrders, conflicts);
-  if (before.dead === 0) {
-    return { orders: cloneOrders(modOrders), before, after: before };
-  }
-
-  let best = cloneOrders(modOrders);
-  let bestEval = before;
-  const maxMoves = 40;
-  for (let move = 0; move < maxMoves; move += 1) {
-    let improved = false;
-    for (const filename of bestEval.deadMods) {
-      const mod = mods.find((m) => m.filename === filename && !m.shadowed);
-      if (!mod) continue;
-      const catId = mod.category;
-      const anchors = new Set([null]);
-      for (const conflict of conflictData.modConflicts[filename] || []) {
-        if (!conflict.winner || conflict.winner === filename) continue;
-        const winnerMod = mods.find((m) => m.filename === conflict.winner && !m.shadowed);
-        if (winnerMod && winnerMod.category === catId) anchors.add(conflict.winner);
-      }
-      for (const anchor of anchors) {
-        const candidate = moveWithinCategory(best, catId, filename, anchor);
-        if (!candidate) continue;
-        const score = evaluateOrders(candidate, conflicts);
-        if (score.dead < bestEval.dead) {
-          best = candidate;
-          bestEval = score;
-          improved = true;
-          break;
-        }
-      }
-      if (improved) break;
-    }
-    if (!improved) break;
-  }
-  return { orders: best, before, after: bestEval };
-}
-
-function countOrderChanges(current, proposed) {
-  let moved = 0;
-  for (const [catId, list] of Object.entries(proposed)) {
-    const before = current[catId] || [];
-    list.forEach((filename, index) => {
-      if (before[index] !== filename) moved += 1;
-    });
-  }
-  return moved;
-}
-
-async function optimizeConflicts() {
-  if (!conflictData) return;
-  const { orders, before, after } = optimizedConflictOrders();
-  if (after.dead >= before.dead) {
-    setStatus(t('conflicts.optimizeNoGain'), 'error');
-    return;
-  }
-  const moved = countOrderChanges(modOrders, orders);
-  const confirmed = await showConfirmModal(t('conflicts.optimizeConfirm', {
-    moved,
-    before: before.dead,
-    after: after.dead,
-  }), false);
-  if (!confirmed) return;
-
-  pushUndo();
-  modOrders = orders;
-  conflictsStale = true;
-  persistConfig();
-  renderColumns();
-  renderConflictsTab();
-  setStatus(t('status.conflictsOptimized', {
-    before: before.dead,
-    after: after.dead,
-  }), 'success');
-}
-
-function openModPage(mod) {
-  if (!mod || !mod.url) return;
-  modpageView.src = mod.url;
-  switchTab(tabModpage);
-}
-
-// Compact in-place mod summary so a conflict decision does not require
-// switching tabs and losing the conflict context.
-function buildConflictModInfo(mod, options = {}) {
-  const box = document.createElement('div');
-  box.className = 'conflict-mod-info' + (options.compact ? ' compact' : '');
-  if (!mod) return box;
-
-  const head = document.createElement('div');
-  head.className = 'conflict-mod-info-head';
-  head.textContent = mod.displayName;
-
-  const meta = document.createElement('div');
-  meta.className = 'conflict-mod-info-meta';
-  const author = mod.author || t('detail.unknown');
-  const source = mod.source === 'steam' ? t('detail.sourceStream') : t('detail.sourceLocal');
-  const category = categories.find((c) => c.id === mod.category);
-  const categoryName = category ? categoryLabel(category) : t('category.uncategorized');
-  const parts = [author, source, categoryName];
-  if (options.position) parts.push(t('conflicts.loadOrder', { n: options.position }));
-  meta.textContent = parts.join(' · ');
-
-  const desc = document.createElement('div');
-  desc.className = 'conflict-mod-info-desc';
-  desc.textContent = (mod.description || '').trim() || t('conflicts.noDescription');
-
-  const actions = document.createElement('div');
-  actions.className = 'conflict-mod-info-actions';
-  if (mod.url) {
-    const page = document.createElement('button');
-    page.className = 'btn btn-small';
-    page.textContent = t('conflicts.viewModPage');
-    page.addEventListener('click', () => openModPage(mod));
-    actions.appendChild(page);
-  }
-  if (!options.compact) {
-    const details = document.createElement('button');
-    details.className = 'btn btn-small';
-    details.textContent = t('conflicts.viewDetails');
-    details.addEventListener('click', () => switchTab(tabDetails));
-    actions.appendChild(details);
-  }
-
-  box.append(head, meta, desc);
-  if (actions.childElementCount > 0) box.appendChild(actions);
-  return box;
-}
-
-function renderConflictsTab() {
-  const placeholder = document.getElementById('conflicts-placeholder');
-  const content = document.getElementById('conflicts-content');
-  const title = document.getElementById('conflicts-title');
-
-  content.innerHTML = '';
-
-  if (!conflictData) {
-    placeholder.textContent = t('conflicts.clickCheck');
-    placeholder.classList.remove('hidden');
-    return;
-  }
-
-  if (conflictsStale) {
-    const banner = document.createElement('div');
-    banner.className = 'conflict-stale-banner';
-    const text = document.createElement('span');
-    text.textContent = t('conflicts.staleBanner');
-    const button = document.createElement('button');
-    button.className = 'btn btn-small';
-    button.textContent = t('conflicts.rescan');
-    button.addEventListener('click', () => runConflictCheck());
-    banner.append(text, button);
-    content.appendChild(banner);
-  }
-
-  if (!selectedMod) {
-    // No mod selected yet: separate mods that are fully overridden (no effect)
-    // from harmless overlaps, so the tab answers "what needs action?".
-    const perMod = conflictData.modConflicts || {};
-    const rows = Object.keys(perMod)
-      .filter((file) => {
-        const mod = mods.find((m) => m.filename === file && !m.shadowed);
-        return mod && isActiveSlot(mod);
-      })
-      .map((file) => ({ file, ...modConflictSeverity(file) }))
-      .sort((a, b) => (Number(b.dead) - Number(a.dead)) || (b.total - a.total));
-    if (rows.length === 0) {
-      placeholder.textContent = t('conflicts.selectMod');
-      placeholder.classList.remove('hidden');
-      return;
-    }
-    placeholder.classList.add('hidden');
-    title.textContent = t('conflicts.overviewTitle', { mods: rows.length });
-
-    const hint = document.createElement('div');
-    hint.className = 'conflict-solution-hint';
-    hint.textContent = t('conflicts.overviewHint');
-    content.appendChild(hint);
-
-    const optimize = document.createElement('button');
-    optimize.className = 'btn btn-small conflict-optimize-btn';
-    optimize.textContent = t('conflicts.optimize');
-    optimize.title = t('conflicts.optimizeTip');
-    optimize.addEventListener('click', optimizeConflicts);
-    content.appendChild(optimize);
-
-    const selectRow = (file) => {
-      const mod = mods.find((m) => m.filename === file && !m.shadowed)
-        || mods.find((m) => m.filename === file);
-      if (!mod) return;
-      selectedMods.clear();
-      selectedMods.add(mod.filename);
-      selectedMod = mod;
-      lastClickedMod = mod;
-      renderColumns();
-      renderConflictsTab();
-    };
-
-    const addGroup = (headingText, groupRows, dead) => {
-      const heading = document.createElement('div');
-      heading.className = 'conflict-group-title' + (dead ? ' conflict-group-dead' : '');
-      heading.textContent = headingText;
-      content.appendChild(heading);
-      for (const row of groupRows) {
-        const el = document.createElement('div');
-        el.className = 'conflict-overview-row' + (dead ? ' conflict-overview-dead' : '');
-        const name = document.createElement('span');
-        name.className = 'conflict-dropdown-name';
-        name.textContent = row.file.replace(/\.mod$/i, '');
-        el.appendChild(name);
-        if (dead) {
-          const chip = document.createElement('span');
-          chip.className = 'conflict-dead-chip';
-          chip.textContent = t('conflicts.deadChip');
-          el.appendChild(chip);
-        }
-        const count = document.createElement('span');
-        count.className = 'conflict-count-badge' + (dead ? ' conflict-dead' : ' conflict-partial');
-        count.textContent = row.total;
-        el.appendChild(count);
-        el.addEventListener('click', () => selectRow(row.file));
-        if (dead) {
-          const disable = document.createElement('button');
-          disable.className = 'btn btn-small';
-          disable.textContent = t('conflicts.disableMod');
-          disable.addEventListener('click', (e) => {
-            e.stopPropagation();
-            pushUndo();
-            setModActive(row.file, false);
-            conflictsStale = true;
-            syncModCategories();
-            persistConfig();
-            renderColumns();
-            renderConflictsTab();
-            setStatus(t('status.conflictModDisabled', {
-              name: row.file.replace(/\.mod$/i, ''),
-            }), 'success');
-          });
-          el.appendChild(disable);
-        }
-        content.appendChild(el);
-      }
-    };
-
-    const deadRows = rows.filter((row) => row.dead);
-    const partialRows = rows.filter((row) => !row.dead);
-    if (deadRows.length > 0) {
-      addGroup(t('conflicts.needsAction', { count: deadRows.length }), deadRows, true);
-    }
-    if (partialRows.length > 0) {
-      addGroup(t('conflicts.partialOnly', { count: partialRows.length }), partialRows, false);
-    }
-    return;
-  }
-
-  placeholder.classList.add('hidden');
-
-  const loadOrder = computeLoadOrder();
-  const loadPos = new Map(loadOrder.map((filename, index) => [filename, index + 1]));
-
-  const backRow = document.createElement('div');
-  backRow.className = 'conflict-back-row';
-  const backButton = document.createElement('button');
-  backButton.className = 'btn btn-small';
-  backButton.textContent = t('conflicts.backToOverview');
-  backButton.addEventListener('click', () => {
-    selectedMod = null;
-    selectedMods.clear();
-    renderColumns();
-    renderConflictsTab();
-  });
-  backRow.appendChild(backButton);
-  content.appendChild(backRow);
-  content.appendChild(buildConflictModInfo(selectedMod, {
-    position: loadPos.get(selectedMod.filename),
-  }));
-
-  const legend = document.createElement('div');
-  legend.className = 'conflict-legend';
-  legend.textContent = t('conflicts.detailLegend');
-  content.appendChild(legend);
-
-  const modConflicts = conflictData.modConflicts[selectedMod.filename];
-
-  if (!modConflicts || modConflicts.length === 0) {
-    title.textContent = t('conflicts.modConflicts', { mod: selectedMod.displayName });
-    const noConf = document.createElement('div');
-    noConf.className = 'no-conflicts';
-    noConf.textContent = t('conflicts.noConflicts');
-    content.appendChild(noConf);
-    return;
-  }
-
-  // Group conflicts by other mod
-  const byMod = {}; // otherModFilename -> { conflicts: [], loadOrder }
-
-  for (const c of modConflicts) {
-    for (const m of c.allMods) {
-      if (m.filename === selectedMod.filename) continue;
-      if (!byMod[m.filename]) {
-        byMod[m.filename] = { conflicts: [], loadOrder: m.loadOrder };
-      }
-      byMod[m.filename].conflicts.push(c);
-    }
-  }
-
-  const modNames = Object.keys(byMod);
-  title.textContent = t('conflicts.modConflictsWith', {
-    mod: selectedMod.displayName,
-    count: modNames.length,
-  });
-
-  // Sort by load order
-  modNames.sort((a, b) => byMod[a].loadOrder - byMod[b].loadOrder);
-
-  const hint = document.createElement('div');
-  hint.className = 'conflict-solution-hint';
-  hint.textContent = t('conflicts.solutionHint');
-  content.appendChild(hint);
-
-  const optimize = document.createElement('button');
-  optimize.className = 'btn btn-small conflict-optimize-btn';
-  optimize.textContent = t('conflicts.optimize');
-  optimize.title = t('conflicts.optimizeTip');
-  optimize.addEventListener('click', optimizeConflicts);
-  content.appendChild(optimize);
-
-  const selectedSeverity = modConflictSeverity(selectedMod.filename);
-  if (selectedSeverity.dead) {
-    const banner = document.createElement('div');
-    banner.className = 'conflict-dead-banner';
-    const text = document.createElement('span');
-    text.textContent = t('conflicts.selectedDeadBanner', { count: selectedSeverity.total });
-    const disable = document.createElement('button');
-    disable.className = 'btn btn-small';
-    disable.textContent = t('conflicts.disableMod');
-    disable.addEventListener('click', () => {
-      pushUndo();
-      setModActive(selectedMod.filename, false);
-      conflictsStale = true;
-      syncModCategories();
-      persistConfig();
-      renderColumns();
-      renderConflictsTab();
-      setStatus(t('status.conflictModDisabled', { name: selectedMod.displayName }), 'success');
-    });
-    banner.append(text, disable);
-    content.appendChild(banner);
-  }
-
-  for (const otherMod of modNames) {
-    const info = byMod[otherMod];
-    const displayName = otherMod.replace(/\.mod$/i, '');
-
-    // Categorize conflicts by winner
-    const greenConflicts = info.conflicts.filter((c) => c.winner === selectedMod.filename);
-    const redConflicts = info.conflicts.filter((c) => c.winner === otherMod);
-    const deadConflicts = info.conflicts.filter((c) => c.winner !== selectedMod.filename && c.winner !== otherMod);
-
-    // Dropdown container
-    const dropdown = document.createElement('div');
-    dropdown.className = 'conflict-dropdown';
-
-    // Header (clickable)
-    const header = document.createElement('div');
-    header.className = 'conflict-dropdown-header';
-
-    const arrow = document.createElement('span');
-    arrow.className = 'conflict-dropdown-arrow';
-    arrow.textContent = '\u25B6';
-
-    const nameEl = document.createElement('span');
-    nameEl.className = 'conflict-dropdown-name';
-    nameEl.textContent = `#${info.loadOrder} ${displayName}`;
-
-    const countEl = document.createElement('span');
-    countEl.className = 'conflict-count-badge';
-    countEl.textContent = info.conflicts.length;
-
-    // Build header status labels based on winner categories
-    const statusWrap = document.createElement('span');
-    statusWrap.style.marginLeft = '6px';
-    statusWrap.style.fontSize = '10px';
-
-    if (greenConflicts.length > 0) {
-      const s = document.createElement('span');
-      s.className = 'conflict-mod-winner';
-      s.textContent = t('conflicts.overrides', { count: greenConflicts.length });
-      statusWrap.appendChild(s);
-    }
-    if (redConflicts.length > 0) {
-      if (statusWrap.childNodes.length > 0) statusWrap.append(' · ');
-      const s = document.createElement('span');
-      s.className = 'conflict-mod-loser';
-      s.textContent = t('conflicts.overridden', { count: redConflicts.length });
-      statusWrap.appendChild(s);
-    }
-    if (deadConflicts.length > 0) {
-      if (statusWrap.childNodes.length > 0) statusWrap.append(' · ');
-      const s = document.createElement('span');
-      s.className = 'conflict-mod-dead';
-      s.textContent = t('conflicts.bothOverridden', { count: deadConflicts.length });
-      statusWrap.appendChild(s);
-    }
-
-    const actions = document.createElement('span');
-    actions.className = 'conflict-row-actions';
-    if (redConflicts.length > 0) {
-      const win = document.createElement('button');
-      win.className = 'btn btn-small';
-      win.textContent = t('conflicts.makeSelectedWin');
-      win.title = t('conflicts.makeSelectedWinTip', { other: displayName });
-      win.addEventListener('click', (e) => {
-        e.stopPropagation();
-        moveModRelativeTo(selectedMod, otherMod, true);
-      });
-      actions.appendChild(win);
-    }
-    if (greenConflicts.length > 0) {
-      const win = document.createElement('button');
-      win.className = 'btn btn-small';
-      win.textContent = t('conflicts.makeOtherWin', { other: displayName });
-      win.title = t('conflicts.makeOtherWinTip', { other: displayName });
-      win.addEventListener('click', (e) => {
-        e.stopPropagation();
-        moveModRelativeTo(selectedMod, otherMod, false);
-      });
-      actions.appendChild(win);
-    }
-
-    header.append(arrow, nameEl, countEl, statusWrap, actions);
-
-    // Body (hidden by default)
-    const body = document.createElement('div');
-    body.className = 'conflict-dropdown-body hidden';
-
-    const otherModData = mods.find((m) => m.filename === otherMod && !m.shadowed)
-      || mods.find((m) => m.filename === otherMod);
-    if (otherModData) {
-      body.appendChild(buildConflictModInfo(otherModData, {
-        compact: true,
-        position: loadPos.get(otherModData.filename),
-      }));
-    }
-
-    // Green section — this mod wins
-    if (greenConflicts.length > 0) {
-      const sec = document.createElement('div');
-      sec.className = 'conflict-sub-section';
-      const secTitle = document.createElement('div');
-      secTitle.className = 'conflict-mod-winner';
-      secTitle.textContent = t('conflicts.modOverrides', {
-        mod1: selectedMod.displayName,
-        mod2: displayName,
-        count: greenConflicts.length,
-      });
-      sec.appendChild(secTitle);
-      renderPropertyList(sec, greenConflicts);
-      body.appendChild(sec);
-    }
-
-    // Red section — other mod wins
-    if (redConflicts.length > 0) {
-      const sec = document.createElement('div');
-      sec.className = 'conflict-sub-section';
-      const secTitle = document.createElement('div');
-      secTitle.className = 'conflict-mod-loser';
-      secTitle.textContent = t('conflicts.modOverridden', {
-        mod1: selectedMod.displayName,
-        mod2: displayName,
-        count: redConflicts.length,
-      });
-      sec.appendChild(secTitle);
-      renderPropertyList(sec, redConflicts);
-      body.appendChild(sec);
-    }
-
-    // Yellow section — both overridden by a third mod
-    if (deadConflicts.length > 0) {
-      // Group dead conflicts by actual winner for clarity
-      const byWinner = {};
-      for (const c of deadConflicts) {
-        if (!byWinner[c.winner]) byWinner[c.winner] = [];
-        byWinner[c.winner].push(c);
-      }
-      for (const [winnerFile, conflicts] of Object.entries(byWinner)) {
-        const winnerName = winnerFile.replace(/\.mod$/i, '');
-        const sec = document.createElement('div');
-        sec.className = 'conflict-sub-section';
-        const secTitle = document.createElement('div');
-        secTitle.className = 'conflict-mod-dead';
-        secTitle.textContent = t('conflicts.bothOverriddenBy', {
-          winner: winnerName,
-          count: conflicts.length,
-        });
-        sec.appendChild(secTitle);
-        renderPropertyList(sec, conflicts);
-        body.appendChild(sec);
-      }
-    }
-
-    header.addEventListener('click', () => {
-      const isOpen = !body.classList.contains('hidden');
-      body.classList.toggle('hidden');
-      arrow.textContent = isOpen ? '\u25B6' : '\u25BC';
-    });
-
-    dropdown.append(header, body);
-    content.appendChild(dropdown);
-  }
-}
-
-const CONFLICT_TYPE_KEYS = {
-  ASSET: 'conflicts.typeAsset',
-  DIALOGUE_LINE: 'conflicts.typeDialogueLine',
-  SQUAD_TEMPLATE: 'conflicts.typeSquadTemplate',
-  FACTION_CAMPAIGN: 'conflicts.typeFactionCampaign',
-  DIALOG_ACTION: 'conflicts.typeDialogueAction',
-  'LEVEL:EXTERIORS': 'conflicts.typeLevelExterior',
-  RESEARCH: 'conflicts.typeResearch',
-  CHARACTER: 'conflicts.typeCharacter',
-};
-
-function conflictTypeLabel(type) {
-  const key = CONFLICT_TYPE_KEYS[type];
-  return key ? t(key) : type;
-}
-
-function renderPropertyList(container, conflicts) {
-  // Group by item type+name
-  const grouped = new Map();
-  for (const c of conflicts) {
-    const key = `${c.type}|${c.name}`;
-    if (!grouped.has(key)) grouped.set(key, { type: c.type, name: c.name, entries: [] });
-    grouped.get(key).entries.push(c);
-  }
-
-  const allGroups = [...grouped.values()];
-  const PAGE_SIZE = 40;
-  let renderedCount = 0;
-
-  const renderGroupItem = (group) => {
-    const entries = group.entries;
-    const item = document.createElement('div');
-    item.className = 'conflict-prop-group';
-
-    const itemTitle = document.createElement('div');
-    itemTitle.className = 'conflict-key';
-    itemTitle.textContent = t('conflicts.dataTypeFormat', {
-      type: conflictTypeLabel(group.type),
-      name: group.name,
-      count: entries.length,
-    });
-    itemTitle.title = `${group.type}: ${group.name}`;
-    item.appendChild(itemTitle);
-
-    for (const c of entries) {
-      const prop = document.createElement('div');
-      prop.className = 'conflict-prop';
-
-      const hasValues = c.values && Object.keys(c.values).length > 0;
-
-      // Check if this is a clickable zone file
-      const isZone = /^zone\.\d+\.\d+\.zone$/i.test(c.key);
-
-      if (hasValues) {
-        // Expandable property with value details
-        const propHeader = document.createElement('div');
-        propHeader.className = 'conflict-prop-header';
-
-        const arrow = document.createElement('span');
-        arrow.className = 'conflict-prop-arrow';
-        arrow.textContent = '\u25B6';
-
-        const keySpan = document.createElement('span');
-        keySpan.textContent = c.key;
-        if (c.keyDesc) {
-          keySpan.title = c.keyDesc;
-          const desc = document.createElement('span');
-          desc.className = 'conflict-prop-desc';
-          desc.textContent = ` — ${c.keyDesc}`;
-          keySpan.appendChild(desc);
-        }
-        if (isZone) {
-          keySpan.className = 'conflict-prop-zone';
-          keySpan.title = t('zoneMap.clickToView');
-          keySpan.addEventListener('click', (e) => { e.stopPropagation(); showZoneOnMap(c.key); });
-        }
-
-        propHeader.append(arrow, keySpan);
-
-        const valuesDiv = document.createElement('div');
-        valuesDiv.className = 'conflict-values-list hidden';
-
-        // Winner row first (green, larger)
-        const winnerVal = c.values[c.winner];
-        if (winnerVal !== undefined) {
-          const winnerName = c.winner.replace(/\.mod$/i, '');
-          const winRow = document.createElement('div');
-          winRow.className = 'conflict-value-row conflict-value-winner';
-
-          const winMod = document.createElement('span');
-          winMod.className = 'conflict-value-mod';
-          winMod.textContent = winnerName + ':';
-
-          const winVal = document.createElement('span');
-          winVal.className = 'conflict-value-val';
-          winVal.textContent = winnerVal;
-
-          winRow.append(winMod, winVal);
-          valuesDiv.appendChild(winRow);
-
-          // Divider
-          const divider = document.createElement('div');
-          divider.className = 'conflict-value-divider';
-          valuesDiv.appendChild(divider);
-        }
-
-        // Other mod values
-        for (const [modFile, val] of Object.entries(c.values)) {
-          if (modFile === c.winner) continue;
-          const modName = modFile.replace(/\.mod$/i, '');
-          const row = document.createElement('div');
-          row.className = 'conflict-value-row';
-
-          const modSpan = document.createElement('span');
-          modSpan.className = 'conflict-value-mod';
-          modSpan.textContent = modName + ':';
-
-          const valSpan = document.createElement('span');
-          valSpan.className = 'conflict-value-val';
-          valSpan.textContent = val;
-
-          row.append(modSpan, valSpan);
-          valuesDiv.appendChild(row);
-        }
-
-        propHeader.addEventListener('click', () => {
-          const open = !valuesDiv.classList.contains('hidden');
-          valuesDiv.classList.toggle('hidden');
-          arrow.textContent = open ? '\u25B6' : '\u25BC';
-        });
-
-        prop.append(propHeader, valuesDiv);
-      } else if (isZone) {
-        const keySpan = document.createElement('span');
-        keySpan.className = 'conflict-prop-zone';
-        keySpan.textContent = c.key;
-        keySpan.title = t('zoneMap.clickToView');
-        keySpan.addEventListener('click', () => showZoneOnMap(c.key));
-        prop.appendChild(keySpan);
-      } else {
-        prop.textContent = c.key;
-      }
-
-      item.appendChild(prop);
-    }
-
-    container.appendChild(item);
-  };
-
-  const appendMoreSlice = () => {
-    const nextEnd = Math.min(allGroups.length, renderedCount + PAGE_SIZE);
-    for (let i = renderedCount; i < nextEnd; i++) {
-      renderGroupItem(allGroups[i]);
-    }
-    renderedCount = nextEnd;
-    if (renderedCount < allGroups.length) {
-      const moreBtn = document.createElement('button');
-      moreBtn.type = 'button';
-      moreBtn.className = 'btn btn-small conflict-show-more-btn';
-      moreBtn.textContent = t('conflicts.showMoreProps', { count: allGroups.length - renderedCount });
-      moreBtn.addEventListener('click', () => {
-        moreBtn.remove();
-        appendMoreSlice();
-      });
-      container.appendChild(moreBtn);
-    }
-  };
-
-  appendMoreSlice();
-}
+// Detail Panel & Conflicts Tab migrated above (renderer/src/features/detail-panel.ts & conflicts-tab.ts)
 
 // ===== Default Categories =====
 

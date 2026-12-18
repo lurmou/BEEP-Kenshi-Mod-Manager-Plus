@@ -14,6 +14,8 @@ import * as aiSort from './features/ai-sort';
 import * as modListIO from './features/mod-list-io';
 import * as settingsUpdate from './features/settings-update';
 import * as dependencyGraph from './features/dependency-graph';
+import * as conflictsTab from './features/conflicts-tab';
+import * as detailPanel from './features/detail-panel';
 
 export * from './lib/types';
 export {
@@ -29,6 +31,8 @@ export {
   modListIO,
   settingsUpdate,
   dependencyGraph,
+  conflictsTab,
+  detailPanel,
 };
 
 const g = globalThis as Record<string, unknown>;
@@ -56,6 +60,8 @@ g.BeepAiSort = aiSort;
 g.BeepModListIO = modListIO;
 g.BeepSettingsUpdate = settingsUpdate;
 g.BeepDependencyGraph = dependencyGraph;
+g.BeepConflictsTab = conflictsTab;
+g.BeepDetailPanel = detailPanel;
 
 // Install Tauri IPC bridge & native embedded-panel fallback synchronously before app.js runs.
 bridge.installTauriBridge();
