@@ -91,6 +91,10 @@ export interface CrashFinding {
   detail?: string;
   sourceLog?: string;
   matchedModFilename?: string;
+  matchedModName?: string;
+  dllName?: string;
+  dllPath?: string;
+  stackFrames?: string[];
 }
 
 export interface CrashReport {
@@ -98,8 +102,11 @@ export interface CrashReport {
   dumpFile?: string;
   dumpModifiedMs?: number;
   exceptionCode?: string;
+  exceptionModule?: string;
   ogreException?: string;
   findings?: CrashFinding[];
+  kenshiLogTail?: string[];
+  reKenshiLogTail?: string[];
 }
 
 export interface ExternalToolsInfo {
@@ -353,6 +360,8 @@ export interface ExtensionsController {
   crashReportSignature: (report: CrashReport | null) => string;
   isCrashReportDismissed: (report: CrashReport | null) => boolean;
   getActiveCrashFindings: (report: CrashReport | null) => CrashFinding[];
+  buildCrashAiPrompt: () => string;
+  openCrashAiExportModal: () => void;
   appendCrashDoctorSection: (container: HTMLElement) => void;
   refreshExternalTools: () => Promise<ExternalToolsInfo | null>;
   placeFixerPatchAtAnchor: (fixerFilename: string) => Promise<void>;
@@ -1582,6 +1591,206 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
     }
   }
 
+  function sanitizeCrashPath(input: string): string {
+    return String(input || '').replace(/([A-Za-z]:[\\/]+Users[\\/]+)([^\\/]+)/gi, '$1<USER>');
+  }
+
+  function buildCrashAiPrompt(): string {
+    const report = crashReport;
+    const lines: string[] = [];
+
+    lines.push(t('crashDoctor.promptHeading'));
+    lines.push('');
+    lines.push(t('crashDoctor.promptIntro'));
+
+    lines.push('');
+    lines.push(t('crashDoctor.promptSectionSummary'));
+    if (report?.dumpFile) lines.push(`- Dump: \`${report.dumpFile}\``);
+    if (report?.dumpModifiedMs) {
+      lines.push(`- Time: ${new Date(report.dumpModifiedMs).toISOString()}`);
+    }
+    if (report?.exceptionCode) lines.push(`- Exception Code: \`${report.exceptionCode}\``);
+    if (report?.exceptionModule) lines.push(`- Exception Module: \`${sanitizeCrashPath(report.exceptionModule)}\``);
+    if (report?.ogreException) {
+      lines.push(`- OGRE Exception: \`${sanitizeCrashPath(report.ogreException)}\``);
+    }
+
+    const findings = report?.findings || [];
+    lines.push('');
+    lines.push(t('crashDoctor.promptSectionFindings', { count: findings.length }));
+    if (findings.length === 0) {
+      lines.push(t('crashDoctor.promptNoFindings'));
+    } else {
+      for (const f of findings) {
+        const sev = (f.severity || 'info').toUpperCase();
+        lines.push(`- **[${sev}]** (${f.category}) ${sanitizeCrashPath(f.title)}`);
+        if (f.matchedModFilename) {
+          lines.push(`  - Matched Mod: \`${f.matchedModFilename}\`${f.matchedModName ? ` (${f.matchedModName})` : ''}`);
+        }
+        if (f.dllName) {
+          lines.push(`  - DLL: \`${f.dllName}\`${f.dllPath ? ` — \`${sanitizeCrashPath(f.dllPath)}\`` : ''}`);
+        }
+        if (f.sourceLog) lines.push(`  - Source: \`${f.sourceLog}\``);
+        if (f.detail) lines.push(`  - Detail: ${sanitizeCrashPath(f.detail)}`);
+        if (Array.isArray(f.stackFrames) && f.stackFrames.length > 0) {
+          lines.push(`  - Stack Frames: ${f.stackFrames.slice(0, 8).map((s) => `\`${sanitizeCrashPath(s)}\``).join(' -> ')}`);
+        }
+      }
+    }
+
+    const activeOrder = deps.computeLoadOrder();
+    const modsByFn = new Map<string, ModItem>();
+    for (const m of deps.getMods()) {
+      if (!modsByFn.has(m.filename) || !m.shadowed) modsByFn.set(m.filename, m);
+    }
+    const catNameById = new Map<string, string>();
+    for (const c of deps.getCategories()) catNameById.set(c.id, c.name);
+
+    lines.push('');
+    lines.push(t('crashDoctor.promptSectionLoadOrder', { count: activeOrder.length }));
+    if (autofixReport && (autofixReport.totalDanglingRefs ?? 0) > 0) {
+      lines.push(`- Dangling References (AutoFix): ${autofixReport.totalDanglingRefs}`);
+    }
+    const conflictData = deps.getConflictData() as { totalConflicts?: number } | null;
+    if (conflictData && (conflictData.totalConflicts ?? 0) > 0) {
+      lines.push(`- Detected Mod File Conflicts: ${conflictData.totalConflicts}`);
+    }
+    if (activeOrder.length > 0) {
+      lines.push('```text');
+      activeOrder.forEach((fn, idx) => {
+        const m = modsByFn.get(fn);
+        const cat = m?.category ? (catNameById.get(m.category) || m.category) : 'uncategorized';
+        const wid = m?.workshopId ? ` [WS:${m.workshopId}]` : (m?.source === 'local' ? ' [Local]' : '');
+        lines.push(`${idx + 1}. ${fn} (${cat})${wid}`);
+      });
+      lines.push('```');
+    }
+
+    const kenshiTail = report?.kenshiLogTail || [];
+    if (kenshiTail.length > 0) {
+      lines.push('');
+      lines.push(t('crashDoctor.promptSectionKenshiLog'));
+      lines.push('```text');
+      for (const l of kenshiTail.slice(-25)) lines.push(sanitizeCrashPath(l));
+      lines.push('```');
+    }
+
+    const reTail = report?.reKenshiLogTail || [];
+    if (reTail.length > 0) {
+      lines.push('');
+      lines.push(t('crashDoctor.promptSectionReKenshiLog'));
+      lines.push('```text');
+      for (const l of reTail.slice(-25)) lines.push(sanitizeCrashPath(l));
+      lines.push('```');
+    }
+
+    return lines.join('\n');
+  }
+
+  function openCrashAiExportModal(): void {
+    const existing = document.getElementById('crash-ai-export-modal');
+    if (existing) existing.remove();
+
+    const promptText = buildCrashAiPrompt();
+    const chars = promptText.length;
+    const estTokens = Math.max(1, Math.round(chars / 3.5));
+
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay dynamic-modal-overlay';
+    overlay.id = 'crash-ai-export-modal';
+
+    const box = document.createElement('div');
+    box.className = 'modal-box crash-ai-modal-box';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+
+    const title = document.createElement('div');
+    title.className = 'modal-title';
+    title.textContent = t('crashDoctor.exportAiTitle');
+
+    const hint = document.createElement('div');
+    hint.className = 'crash-ai-modal-hint';
+    hint.textContent = t('crashDoctor.exportAiHint');
+
+    const stats = document.createElement('div');
+    stats.className = 'crash-ai-modal-stats';
+    stats.textContent = t('crashDoctor.promptStats', { chars, tokens: estTokens });
+
+    const textarea = document.createElement('textarea');
+    textarea.className = 'crash-ai-modal-textarea';
+    textarea.readOnly = true;
+    textarea.value = promptText;
+
+    const buttons = document.createElement('div');
+    buttons.className = 'modal-buttons';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn';
+    saveBtn.textContent = t('crashDoctor.saveReport');
+    saveBtn.addEventListener('click', async () => {
+      const a = api();
+      if (!a?.saveFileDialog || !a?.writeFile) return;
+      const targetPath = await a.saveFileDialog('kenshi-crash-diagnosis.md');
+      if (!targetPath) return;
+      await a.writeFile(targetPath, promptText);
+      deps.showToast(t('crashDoctor.savedReport'), 'success');
+    });
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn-primary';
+    copyBtn.dataset.crashCopyBtn = 'true';
+    copyBtn.textContent = t('crashDoctor.copyPrompt');
+    copyBtn.addEventListener('click', async () => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(promptText);
+        } else {
+          textarea.select();
+          document.execCommand('copy');
+        }
+      } catch {
+        textarea.select();
+        try { document.execCommand('copy'); } catch { /* ignore */ }
+      }
+      copyBtn.textContent = t('crashDoctor.copiedPrompt');
+      deps.showToast(t('crashDoctor.copiedPrompt'), 'success');
+      setTimeout(() => {
+        if (document.contains(copyBtn)) copyBtn.textContent = t('crashDoctor.copyPrompt');
+      }, 2400);
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn';
+    closeBtn.textContent = t('modal.close');
+
+    function close(): void {
+      document.removeEventListener('keydown', onKey);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    }
+
+    function onKey(e: KeyboardEvent): void {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+      }
+    }
+
+    closeBtn.addEventListener('click', close);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+    document.addEventListener('keydown', onKey);
+
+    buttons.append(closeBtn, saveBtn, copyBtn);
+    box.append(title, hint, stats, textarea, buttons);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    copyBtn.focus();
+  }
+
   function appendCrashDoctorSection(container: HTMLElement): void {
     const a = api();
     if (!a?.diagnoseCrashes) return;
@@ -1634,6 +1843,10 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
       });
       const metaActions = metaRow.querySelector('.health-inline-actions');
       if (metaActions) {
+        const exportAiBtn = healthButton(t('crashDoctor.exportAiBtn'), () => openCrashAiExportModal());
+        exportAiBtn.classList.add('btn-primary');
+        exportAiBtn.dataset.crashExportAiBtn = 'true';
+        metaActions.appendChild(exportAiBtn);
         if (crashSig) {
           const dismissBtn = healthButton(
             crashDismissed ? t('crashDoctor.restoreHistory') : t('crashDoctor.dismissHistory'),
@@ -2196,6 +2409,8 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
     crashReportSignature,
     isCrashReportDismissed,
     getActiveCrashFindings,
+    buildCrashAiPrompt,
+    openCrashAiExportModal,
     appendCrashDoctorSection,
     refreshExternalTools,
     placeFixerPatchAtAnchor,

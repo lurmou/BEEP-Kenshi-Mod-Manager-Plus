@@ -56,6 +56,8 @@ pub struct CrashDiagnosisReport {
     pub exception_module: Option<String>,
     pub ogre_exception: Option<String>,
     pub findings: Vec<CrashFinding>,
+    pub kenshi_log_tail: Vec<String>,
+    pub re_kenshi_log_tail: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -711,6 +713,9 @@ pub fn run_diagnosis(game_dir: &Path, mods: &[ModLookupInput]) -> CrashDiagnosis
         }
     }
 
+    let kenshi_log_tail = extract_clean_log_tail(&game_dir.join("kenshi.log"), 25, true);
+    let re_kenshi_log_tail = extract_clean_log_tail(&game_dir.join("RE_Kenshi_log.txt"), 25, false);
+
     let has_crash_data = dump_file.is_some() || ogre_exception.is_some() || !findings.is_empty();
     CrashDiagnosisReport {
         has_crash_data,
@@ -720,6 +725,62 @@ pub fn run_diagnosis(game_dir: &Path, mods: &[ModLookupInput]) -> CrashDiagnosis
         exception_module,
         ogre_exception,
         findings,
+        kenshi_log_tail,
+        re_kenshi_log_tail,
+    }
+}
+
+fn sanitize_log_line(line: &str) -> String {
+    let trimmed = line.trim();
+    // Redact Windows user directory segments like C:\Users\Alice\... -> C:\Users\<USER>\...
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(idx) = lower.find(":\\users\\") {
+        let after = idx + ":\\users\\".len();
+        if let Some(next_sep) = trimmed[after..].find(['\\', '/']) {
+            let mut out = String::with_capacity(trimmed.len());
+            out.push_str(&trimmed[..after]);
+            out.push_str("<USER>");
+            out.push_str(&trimmed[after + next_sep..]);
+            return out;
+        }
+    }
+    trimmed.to_string()
+}
+
+fn extract_clean_log_tail(path: &Path, max_lines: usize, skip_noise: bool) -> Vec<String> {
+    let Some(tail) = read_tail_text(path, 64 * 1024) else {
+        return Vec::new();
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for raw in tail.lines() {
+        let s = raw.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if skip_noise
+            && (s.contains("Loaded mesh doesn't exist:")
+                || s.contains("Part map contains invalid colour:")
+                || s.contains("[MapFeatureSource]")
+                || s.contains("[Bad save data] Extra zone file:"))
+        {
+            continue;
+        }
+        let cleaned = sanitize_log_line(s);
+        let clipped = if cleaned.len() > 300 {
+            let mut end = 300;
+            while !cleaned.is_char_boundary(end) && end > 0 {
+                end -= 1;
+            }
+            format!("{}...", &cleaned[..end])
+        } else {
+            cleaned
+        };
+        lines.push(clipped);
+    }
+    if lines.len() > max_lines {
+        lines.split_off(lines.len() - max_lines)
+    } else {
+        lines
     }
 }
 
@@ -735,6 +796,8 @@ pub fn diagnose_crashes(game_path: String, mods: Vec<ModLookupInput>) -> CrashDi
             exception_module: None,
             ogre_exception: None,
             findings: Vec::new(),
+            kenshi_log_tail: Vec::new(),
+            re_kenshi_log_tail: Vec::new(),
         };
     }
     run_diagnosis(dir, &mods)

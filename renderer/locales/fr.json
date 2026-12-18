@@ -1022,5 +1022,21 @@
   "category.moveToNew": "+ Nouvelle catégorie...",
   "category.newAndMoveTitle": "Nouvelle catégorie et déplacer ({count})",
   "category.colorLabel": "Couleur :",
-  "status.createdCategoryAndMoved": "« {name} » créée et {count} mod(s) déplacé(s)."
+  "status.createdCategoryAndMoved": "« {name} » créée et {count} mod(s) déplacé(s).",
+  "crashDoctor.exportAiBtn": "Exporter le prompt IA",
+  "crashDoctor.exportAiTitle": "Exporter le diagnostic de crash pour IA",
+  "crashDoctor.exportAiHint": "Nettoyé automatiquement (noms d’utilisateur masqués). Collez-le dans une IA (Gemini, ChatGPT, Claude, DeepSeek) ou un forum pour un guide de réparation étape par étape.",
+  "crashDoctor.copyPrompt": "Copier le prompt",
+  "crashDoctor.copiedPrompt": "Copié ! Collez-le dans un chat IA.",
+  "crashDoctor.saveReport": "Enregistrer .md",
+  "crashDoctor.savedReport": "Rapport de diagnostic enregistré.",
+  "crashDoctor.promptStats": "{chars} car. · ~{tokens} tokens",
+  "crashDoctor.promptHeading": "# Pack de Diagnostic de Crash Kenshi (Exporté par BEEP Kenshi Mod Manager Plus)",
+  "crashDoctor.promptIntro": "Agis en expert du modding et du dépannage Kenshi. Analyse les métadonnées de crash nettoyées, les constats, les journaux et l’ordre de chargement actif :\n1. Distingue les vraies causes fatales du bruit moteur non fatal (`kenshi_info.log`).\n2. Classe les 1 à 3 causes les plus probables avec preuves précises (DLL, pile d’appels, code d’exception, erreur OGRE ou conflit de mods).\n3. Fournis une **liste d’actions concrètes étape par étape** (mod à désactiver/remplacer, ordre de chargement, DLL RE_Kenshi ou cache shader). Évite les conseils génériques comme « réinstaller le jeu ».",
+  "crashDoctor.promptSectionSummary": "## 1. Résumé du crash",
+  "crashDoctor.promptSectionFindings": "## 2. Constats du diagnostic ({count})",
+  "crashDoctor.promptNoFindings": "- (Aucun constat automatique ; examinez les journaux et l’ordre de chargement ci-dessous.)",
+  "crashDoctor.promptSectionLoadOrder": "## 3. Ordre de chargement actif ({count} mods)",
+  "crashDoctor.promptSectionKenshiLog": "## 4. Fin de kenshi.log",
+  "crashDoctor.promptSectionReKenshiLog": "## 5. Fin de RE_Kenshi_log.txt"
 }

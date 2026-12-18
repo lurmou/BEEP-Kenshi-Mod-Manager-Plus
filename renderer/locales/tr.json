@@ -1022,5 +1022,21 @@
   "category.moveToNew": "+ Yeni Kategori...",
   "category.newAndMoveTitle": "Yeni Kategori ve Taşı ({count})",
   "category.colorLabel": "Renk:",
-  "status.createdCategoryAndMoved": "\"{name}\" oluşturuldu ve {count} mod taşındı."
+  "status.createdCategoryAndMoved": "\"{name}\" oluşturuldu ve {count} mod taşındı.",
+  "crashDoctor.exportAiBtn": "YZ Çözüm İstemi Dışa Aktar",
+  "crashDoctor.exportAiTitle": "YZ İçin Çökme Teşhisini Dışa Aktar",
+  "crashDoctor.exportAiHint": "Yerel kullanıcı adları otomatik gizlenir. Adım adım çözüm için herhangi bir YZ (Gemini, ChatGPT, Claude, DeepSeek) veya foruma yapıştırın.",
+  "crashDoctor.copyPrompt": "İstemi Kopyala",
+  "crashDoctor.copiedPrompt": "Kopyalandı! Herhangi bir YZ sohbetine yapıştırın.",
+  "crashDoctor.saveReport": ".md Kaydet",
+  "crashDoctor.savedReport": "Çökme teşhis raporu kaydedildi.",
+  "crashDoctor.promptStats": "{chars} karakter · ~{tokens} token",
+  "crashDoctor.promptHeading": "# Kenshi Çökme Teşhis Paketi (BEEP Kenshi Mod Manager Plus ile dışa aktarıldı)",
+  "crashDoctor.promptIntro": "Kenshi modlama ve çökme giderme uzmanı olarak aşağıdaki temizlenmiş döküm meta verilerini, bulguları, günlükleri ve aktif yükleme sırasını analiz et:\n1. Gerçek kritik çökme nedenlerini normal motor uyarılarından (`kenshi_info.log`) ayır.\n2. En olası 1–3 nedeni somut kanıtlarla (DLL, çağrı yığını, istisna kodu, OGRE hatası veya mod çakışması) sırala.\n3. **Somut, adım adım çözüm listesi** sun (devre dışı bırakılacak/değiştirilecek mod, yükleme sırası ayarı, RE_Kenshi DLL/gölgelendirici önbelleği). \"Oyunu yeniden yükle\" gibi genel tavsiyelerden kaçın.",
+  "crashDoctor.promptSectionSummary": "## 1. Çökme Özeti",
+  "crashDoctor.promptSectionFindings": "## 2. Teşhis Bulguları ({count})",
+  "crashDoctor.promptNoFindings": "- (Otomatik bulgu eşleşmedi; aşağıdaki günlük sonlarına ve yükleme sırasına odaklanın.)",
+  "crashDoctor.promptSectionLoadOrder": "## 3. Aktif Yükleme Sırası ({count} mod)",
+  "crashDoctor.promptSectionKenshiLog": "## 4. kenshi.log Son Satırları",
+  "crashDoctor.promptSectionReKenshiLog": "## 5. RE_Kenshi_log.txt Son Satırları"
 }

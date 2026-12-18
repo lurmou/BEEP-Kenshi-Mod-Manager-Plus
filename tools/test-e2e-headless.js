@@ -585,7 +585,15 @@ function buildApiMockScript() {
             dumpFile: 'crashDump1.0.68.dmp',
             dumpModifiedMs: Date.now() - 120000,
             exceptionCode: '0xE06D7363 (C++ Exception)',
+            exceptionModule: 'C:\\\\Users\\\\Alice\\\\Steam\\\\KEO.dll',
             ogreException: '',
+            kenshiLogTail: [
+              'ERROR: Failed loading C:\\\\Users\\\\Alice\\\\Documents\\\\Kenshi\\\\mesh_guard.mesh',
+              'FATAL: Unhandled OGRE exception in render loop',
+            ],
+            reKenshiLogTail: [
+              'Loaded plugin KEO.dll from C:\\\\Users\\\\Alice\\\\Kenshi\\\\plugins\\\\KEO.dll',
+            ],
             findings: [
               {
                 severity: 'fatal',
@@ -1884,8 +1892,52 @@ async function run() {
       }
     `);
 
+    // 20. v1.8 Crash Doctor Export AI Fix Prompt modal (redaction + metadata + findings + load order + log tails)
+    await runCase('v1.8 Crash Doctor Export AI Fix Prompt builds sanitized diagnosis prompt', `
+      document.getElementById('health-btn').click();
+      await new Promise((r) => setTimeout(r, 80));
+      const crashNav = document.querySelector('#health-body .hc-nav-item[data-tab="crashes"]');
+      if (!crashNav) throw new Error('Missing Crashes tab in Health Center');
+      crashNav.click();
+      await new Promise((r) => setTimeout(r, 80));
+
+      const exportBtn = document.querySelector('#health-body [data-crash-export-ai-btn="true"]');
+      if (!exportBtn) throw new Error('Missing Export AI Fix Prompt button in Crash Doctor');
+      exportBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const modal = document.getElementById('crash-ai-export-modal');
+      if (!modal) throw new Error('#crash-ai-export-modal did not open');
+      const textarea = modal.querySelector('.crash-ai-modal-textarea');
+      if (!textarea) throw new Error('Missing prompt preview textarea in #crash-ai-export-modal');
+      const prompt = textarea.value || '';
+      if (!prompt.includes('crashDump1.0.68.dmp')) throw new Error('Prompt missing dump filename');
+      if (!prompt.includes('0xE06D7363')) throw new Error('Prompt missing exception code');
+      if (!prompt.includes('KEO.dll')) throw new Error('Prompt missing crash DLL finding');
+      if (!prompt.includes('Dark UI.mod')) throw new Error('Prompt missing active load order / matched mod');
+      if (!prompt.includes('mesh_guard.mesh')) throw new Error('Prompt missing kenshi.log tail');
+      if (!prompt.includes('Loaded plugin KEO.dll')) throw new Error('Prompt missing RE_Kenshi_log.txt tail');
+      if (prompt.includes('C:\\\\Users\\\\Alice') || prompt.includes('Users\\\\Alice')) {
+        throw new Error('Prompt leaked local Windows username instead of redacting to <USER>');
+      }
+      if (!prompt.includes('C:\\\\Users\\\\<USER>')) {
+        throw new Error('Prompt should contain redacted C:\\\\Users\\\\<USER> path');
+      }
+
+      const copyBtn = modal.querySelector('[data-crash-copy-btn="true"]');
+      if (!copyBtn) throw new Error('Missing Copy Prompt button');
+      copyBtn.click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (document.getElementById('crash-ai-export-modal')) {
+        throw new Error('Escape key did not close #crash-ai-export-modal');
+      }
+      document.getElementById('health-close-btn').click();
+    `);
+
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (19/19 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (20/20 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

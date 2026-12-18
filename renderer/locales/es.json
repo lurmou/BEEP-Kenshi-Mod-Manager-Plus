@@ -1022,5 +1022,21 @@
   "category.moveToNew": "+ Nueva categoría...",
   "category.newAndMoveTitle": "Nueva categoría y mover ({count})",
   "category.colorLabel": "Color:",
-  "status.createdCategoryAndMoved": "Se creó \"{name}\" y se movieron {count} mod(s)."
+  "status.createdCategoryAndMoved": "Se creó \"{name}\" y se movieron {count} mod(s).",
+  "crashDoctor.exportAiBtn": "Exportar prompt de IA",
+  "crashDoctor.exportAiTitle": "Exportar diagnóstico de fallos para IA",
+  "crashDoctor.exportAiHint": "Anonimizado automáticamente. Pégalo en cualquier IA (Gemini, ChatGPT, Claude, DeepSeek) o foro para recibir pasos concretos de reparación.",
+  "crashDoctor.copyPrompt": "Copiar prompt",
+  "crashDoctor.copiedPrompt": "¡Copiado! Pégalo en cualquier chat de IA.",
+  "crashDoctor.saveReport": "Guardar .md",
+  "crashDoctor.savedReport": "Informe de diagnóstico guardado.",
+  "crashDoctor.promptStats": "{chars} caracteres · ~{tokens} tokens",
+  "crashDoctor.promptHeading": "# Paquete de Diagnóstico de Fallos de Kenshi (Exportado por BEEP Kenshi Mod Manager Plus)",
+  "crashDoctor.promptIntro": "Actúa como un experto en mods y solución de fallos de Kenshi. Analiza los metadatos del volcado, hallazgos, registros y orden de carga activo:\n1. Separa las causas fatales reales del ruido normal del motor (`kenshi_info.log`).\n2. Ordena las 1-3 causas más probables con evidencia concreta (DLL, pila, código de excepción, OGRE o conflicto de mods).\n3. Entrega una **lista paso a paso de reparación** (mod a desactivar/reemplazar, ajuste de orden de carga, DLL de RE_Kenshi o caché de shaders). Evita consejos genéricos como \"reinstala el juego\".",
+  "crashDoctor.promptSectionSummary": "## 1. Resumen del fallo",
+  "crashDoctor.promptSectionFindings": "## 2. Hallazgos del diagnóstico ({count})",
+  "crashDoctor.promptNoFindings": "- (Sin coincidencias automáticas; analiza los registros y el orden de carga abajo.)",
+  "crashDoctor.promptSectionLoadOrder": "## 3. Orden de carga activo ({count} mods)",
+  "crashDoctor.promptSectionKenshiLog": "## 4. Final de kenshi.log",
+  "crashDoctor.promptSectionReKenshiLog": "## 5. Final de RE_Kenshi_log.txt"
 }

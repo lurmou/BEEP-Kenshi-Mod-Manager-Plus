@@ -1022,5 +1022,21 @@
   "category.moveToNew": "+ 新規カテゴリを作成して移動...",
   "category.newAndMoveTitle": "新規カテゴリを作成して移動（{count}）",
   "category.colorLabel": "色：",
-  "status.createdCategoryAndMoved": "「{name}」を作成し、{count} 個のMODを移動しました。"
+  "status.createdCategoryAndMoved": "「{name}」を作成し、{count} 個のMODを移動しました。",
+  "crashDoctor.exportAiBtn": "AI修復プロンプトを出力",
+  "crashDoctor.exportAiTitle": "AI向けクラッシュ診断パック出力",
+  "crashDoctor.exportAiHint": "ユーザー名パスは自動で匿名化されます。Gemini・ChatGPT・Claude・DeepSeek などのAIやフォーラムに貼り付けて修復手順を取得できます。",
+  "crashDoctor.copyPrompt": "プロンプトをコピー",
+  "crashDoctor.copiedPrompt": "コピーしました！AIチャットに貼り付けてください。",
+  "crashDoctor.saveReport": ".md で保存",
+  "crashDoctor.savedReport": "クラッシュ診断レポートを保存しました。",
+  "crashDoctor.promptStats": "{chars} 文字 · 約 {tokens} トークン",
+  "crashDoctor.promptHeading": "# Kenshi クラッシュ診断パッケージ（BEEP Kenshi Mod Manager Plus より出力）",
+  "crashDoctor.promptIntro": "Kenshi の Mod トラブルシューティングの専門家として、以下の匿名化済みクラッシュ情報・診断結果・ログ末尾・有効なロード順を分析してください：\n1. 致命的なクラッシュ原因と、`kenshi_info.log` の通常エンジン警告（遠景メッシュ欠落など）を明確に分けてください。\n2. 可能性の高い原因トップ1〜3を根拠（DLL / スタック / 例外コード / OGREエラー / Mod競合）付きで挙げてください。\n3. **具体的で実行可能な手順**（無効化・置換するMod、ロード順の変更、RE_Kenshi DLLやシェーダーキャッシュ対処など）を提示してください。「ゲームを再インストール」のような一般的な助言は不要です。",
+  "crashDoctor.promptSectionSummary": "## 1. クラッシュ概要",
+  "crashDoctor.promptSectionFindings": "## 2. 診断検出項目 ({count})",
+  "crashDoctor.promptNoFindings": "- （自動検出された項目はありません。下のログ末尾とロード順を重点的に分析してください）",
+  "crashDoctor.promptSectionLoadOrder": "## 3. 有効なロード順 ({count} 個のMod)",
+  "crashDoctor.promptSectionKenshiLog": "## 4. kenshi.log 末尾ログ",
+  "crashDoctor.promptSectionReKenshiLog": "## 5. RE_Kenshi_log.txt 末尾ログ"
 }

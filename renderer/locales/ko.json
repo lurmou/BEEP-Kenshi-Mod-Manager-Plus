@@ -1022,5 +1022,21 @@
   "category.moveToNew": "+ 새 카테고리로 이동...",
   "category.newAndMoveTitle": "새 카테고리 생성 및 이동 ({count})",
   "category.colorLabel": "색상:",
-  "status.createdCategoryAndMoved": "\"{name}\" 생성 및 모드 {count}개 이동 완료."
+  "status.createdCategoryAndMoved": "\"{name}\" 생성 및 모드 {count}개 이동 완료.",
+  "crashDoctor.exportAiBtn": "AI 해결 프롬프트 내보내기",
+  "crashDoctor.exportAiTitle": "AI용 충돌 진단 패키지 내보내기",
+  "crashDoctor.exportAiHint": "로컬 사용자 경로가 자동 익명화됩니다. Gemini, ChatGPT, Claude, DeepSeek 등 AI나 커뮤니티에 붙여넣어 단계별 해결 방법을 받으세요.",
+  "crashDoctor.copyPrompt": "프롬프트 복사",
+  "crashDoctor.copiedPrompt": "복사 완료! AI 채팅에 붙여넣으세요.",
+  "crashDoctor.saveReport": ".md 저장",
+  "crashDoctor.savedReport": "충돌 진단 보고서를 저장했습니다.",
+  "crashDoctor.promptStats": "{chars}자 · 약 {tokens} 토큰",
+  "crashDoctor.promptHeading": "# Kenshi 충돌 진단 패키지 (BEEP Kenshi Mod Manager Plus에서 내보냄)",
+  "crashDoctor.promptIntro": "Kenshi 모드 및 충돌 해결 전문가로서 아래의 익명화된 크래시 덤프 정보, 진단 항목, 로그 끝부분, 활성 로드 순서를 분석해 주세요:\n1. 실제 치명적 충돌 원인과 `kenshi_info.log`의 일반 엔진 경고(원경 메쉬 누락 등)를 구분하세요.\n2. 가장 유력한 원인 1~3가지를 구체적 근거(DLL, 스택 프레임, 예외 코드, OGRE 오류, 모드 충돌)와 함께 제시하세요.\n3. **구체적인 단계별 해결 체크리스트**(비활성화/교체할 모드, 로드 순서 조정, RE_Kenshi DLL/셰이더 캐시 조치)를 안내하세요. \"게임 재설치\" 같은 뻔한 조언은 제외하세요.",
+  "crashDoctor.promptSectionSummary": "## 1. 충돌 요약",
+  "crashDoctor.promptSectionFindings": "## 2. 진단 항목 ({count})",
+  "crashDoctor.promptNoFindings": "- (자동 감지된 항목이 없습니다. 아래 로그와 로드 순서를 중심으로 분석해 주세요.)",
+  "crashDoctor.promptSectionLoadOrder": "## 3. 활성 로드 순서 ({count}개 모드)",
+  "crashDoctor.promptSectionKenshiLog": "## 4. kenshi.log 최근 로그",
+  "crashDoctor.promptSectionReKenshiLog": "## 5. RE_Kenshi_log.txt 최근 로그"
 }
