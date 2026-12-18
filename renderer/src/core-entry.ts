@@ -16,6 +16,7 @@ import * as settingsUpdate from './features/settings-update';
 import * as dependencyGraph from './features/dependency-graph';
 import * as conflictsTab from './features/conflicts-tab';
 import * as detailPanel from './features/detail-panel';
+import * as modActions from './features/mod-actions';
 
 export * from './lib/types';
 export {
@@ -33,6 +34,7 @@ export {
   dependencyGraph,
   conflictsTab,
   detailPanel,
+  modActions,
 };
 
 const g = globalThis as Record<string, unknown>;
@@ -62,6 +64,7 @@ g.BeepSettingsUpdate = settingsUpdate;
 g.BeepDependencyGraph = dependencyGraph;
 g.BeepConflictsTab = conflictsTab;
 g.BeepDetailPanel = detailPanel;
+g.BeepModActions = modActions;
 
 // Install Tauri IPC bridge & native embedded-panel fallback synchronously before app.js runs.
 bridge.installTauriBridge();

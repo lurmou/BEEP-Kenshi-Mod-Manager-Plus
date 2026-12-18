@@ -6973,713 +6973,78 @@ function openCollectionModal() { workshopImportController.open(); }
 function closeCollectionModal() { workshopImportController.close(); }
 function formatUgcError(res) { return workshopImportController.formatUgcError(res); }
 
-// ===== Drag Move =====
-
-function moveMod(mod, targetCatId, beforeFilename, skipRender) {
-  if (!skipRender) pushUndo();
-  // Duplicate copies share a filename and therefore a column.
-  for (const m of mods) {
-    if (m.filename === mod.filename) m.category = targetCatId;
-  }
-  modCategories[mod.filename] = targetCatId === UNCATEGORIZED ? undefined : targetCatId;
-  if (targetCatId === UNCATEGORIZED) delete modCategories[mod.filename];
-
-  // Remove from all order lists
-  for (const key of Object.keys(modOrders)) {
-    modOrders[key] = (modOrders[key] || []).filter((f) => f !== mod.filename);
-  }
-
-  // Insert into target
-  if (!modOrders[targetCatId]) modOrders[targetCatId] = [];
-  const targetList = modOrders[targetCatId];
-
-  if (beforeFilename) {
-    const idx = targetList.indexOf(beforeFilename);
-    if (idx >= 0) {
-      targetList.splice(idx, 0, mod.filename);
-    } else {
-      targetList.push(mod.filename);
-    }
-  } else {
-    targetList.push(mod.filename);
-  }
-
-  justMovedMods.add(mod.filename);
-  if (!skipRender) {
-    syncModCategories();
-    persistConfig();
-    renderColumns();
-  }
-}
-
-// ===== Active/Inactive Toggle =====
-
-// Put `mod` directly before/after another mod for conflict resolution. Moving
-// across categories is allowed; the status message names the target.
-function moveModRelativeTo(mod, otherFilename, after) {
-  const other = mods.find((m) => m.filename === otherFilename && !m.shadowed)
-    || mods.find((m) => m.filename === otherFilename);
-  if (!other || other.filename === mod.filename) return;
-
-  pushUndo();
-  for (const m of mods) {
-    if (m.filename === mod.filename) m.category = other.category;
-  }
-  if (other.category === UNCATEGORIZED) delete modCategories[mod.filename];
-  else modCategories[mod.filename] = other.category;
-
-  for (const key of Object.keys(modOrders)) {
-    modOrders[key] = (modOrders[key] || []).filter((f) => f !== mod.filename);
-  }
-  const list = modOrders[other.category] || (modOrders[other.category] = []);
-  const idx = list.indexOf(other.filename);
-  const insert = idx >= 0 ? idx + (after ? 1 : 0) : list.length;
-  list.splice(insert, 0, mod.filename);
-
-  conflictsStale = true;
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-  renderConflictsTab();
-  setStatus(t('status.conflictOrderAdjusted', {
-    name: mod.displayName,
-    other: other.displayName,
-  }), 'success');
-}
-
-function toggleModActive(mod) {
-  pushUndo();
-  setModActive(mod.filename, !mod.active);
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-}
-
-// ===== Context Menu =====
-
-function clampMenuPosition(menu, x, y) {
-  menu.style.left = '0px';
-  menu.style.top = '0px';
-  menu.classList.remove('hidden');
-  const rect = menu.getBoundingClientRect();
-  const w = rect.width;
-  const h = rect.height;
-  if (x + w > window.innerWidth) x = window.innerWidth - w - 4;
-  if (y + h > window.innerHeight) y = window.innerHeight - h - 4;
-  if (x < 0) x = 4;
-  if (y < 0) y = 4;
-  menu.style.left = x + 'px';
-  menu.style.top = y + 'px';
-}
-
-function showContextMenu(x, y, catId) {
-  hideContextMenu();
-  contextTarget = catId;
-  const vis = window.BeepSelection.getColumnMenuVisibility(catId, UNCATEGORIZED);
-  const toggleAction = (action, show) => {
-    const el = contextMenu.querySelector(`[data-action="${action}"]`);
-    if (el) el.classList.toggle('hidden', !show);
-  };
-  toggleAction('rename', vis.rename);
-  toggleAction('color', vis.color);
-  toggleAction('enable-all', vis.enableAll);
-  toggleAction('disable-all', vis.disableAll);
-  toggleAction('select-all', vis.selectAll);
-  toggleAction('quick-sort', vis.quickSort);
-  toggleAction('move-earlier', vis.moveEarlier);
-  toggleAction('move-later', vis.moveLater);
-  toggleAction('delete', vis.deleteCat);
-  contextMenu.querySelectorAll('[data-cat-only="1"]').forEach((el) => {
-    el.classList.toggle('hidden', !vis.showCatSeparators);
-  });
-  clampMenuPosition(contextMenu, x, y);
-}
+// ===== Drag Move, Active/Inactive Toggle, Context Menu, Add & Reset Categories =====
+// Migrated to renderer/src/features/mod-actions.ts
 
 const modContextMenu = document.getElementById('mod-context-menu');
-const modContextCategories = document.getElementById('mod-context-categories');
-let modContextTarget = null;
 
-function hideContextMenu() {
-  contextMenu.classList.add('hidden');
-  modContextMenu.classList.add('hidden');
-  contextTarget = null;
-  modContextTarget = null;
+const modActionsController = window.BeepModActions.installModActionsFeature({
+  UNCATEGORIZED,
+  getDefaultCategories: () => DEFAULT_CATEGORIES,
+  getConfig: () => config,
+  getMods: () => mods,
+  getCategories: () => categories,
+  setCategories: (next) => { categories = next; },
+  getModCategories: () => modCategories,
+  setModCategories: (next) => { modCategories = next; },
+  getModOrders: () => modOrders,
+  setModOrders: (next) => { modOrders = next; },
+  getSelectedMods: () => selectedMods,
+  getIgnoredMods: () => ignoredMods,
+  getLinkedMods: () => linkedMods,
+  getReKenshiJunctionMods: () => reKenshiJunctionMods,
+  getJustMovedMods: () => justMovedMods,
+  getContextTarget: () => contextTarget,
+  setContextTarget: (catId) => { contextTarget = catId; },
+  setConflictsStale: (val) => { conflictsStale = val; },
+  getModsForCategory: (catId) => getModsForCategory(catId),
+  isActiveSlot: (mod) => isActiveSlot(mod),
+  activePrimaryMods: () => activePrimaryMods(),
+  getSelectedPrimaryMods: () => getSelectedPrimaryMods(),
+  categoryLabel: (cat) => categoryLabel(cat),
+  generateId: () => generateId(),
+  randomColor: () => randomColor(),
+  pushUndo: () => pushUndo(),
+  setModActive: (filename, active) => setModActive(filename, active),
+  setModsActiveBulk: (targets, active) => setModsActiveBulk(targets, active),
+  setModsIgnoredBulk: (targets, ignored) => setModsIgnoredBulk(targets, ignored),
+  moveModsBulkToCategory: (targets, catId) => moveModsBulkToCategory(targets, catId),
+  selectAllVisibleInCategory: (catId) => selectAllVisibleInCategory(catId),
+  clearMultiSelection: () => clearMultiSelection(),
+  openQuickSortModal: () => openQuickSortModal(),
+  applyCreateLinksResult: (result) => applyCreateLinksResult(result),
+  formatUgcError: (res) => formatUgcError(res),
+  syncModCategories: () => syncModCategories(),
+  persistConfig: () => persistConfig(),
+  renderColumns: () => renderColumns(),
+  renderConflictsTab: () => renderConflictsTab(),
+  updateHealthBadge: () => updateHealthBadge(),
+  showInputModal: (promptText, defaultValue) => showInputModal(promptText, defaultValue),
+  showConfirmModal: (msg, isDanger) => showConfirmModal(msg, isDanger),
+  setStatus: (msg, type) => setStatus(msg, type),
+});
+
+function moveMod(mod, targetCatId, beforeFilename, skipRender) {
+  modActionsController.moveMod(mod, targetCatId, beforeFilename, skipRender);
 }
-
-document.getElementById('mod-context-enable').addEventListener('click', () => {
-  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
-    ? getSelectedPrimaryMods()
-    : (modContextTarget ? [modContextTarget] : []);
-  hideContextMenu();
-  setModsActiveBulk(targets, true);
-});
-
-document.getElementById('mod-context-disable').addEventListener('click', () => {
-  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
-    ? getSelectedPrimaryMods()
-    : (modContextTarget ? [modContextTarget] : []);
-  hideContextMenu();
-  setModsActiveBulk(targets, false);
-});
-
-document.getElementById('mod-context-ignore')?.addEventListener('click', () => {
-  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
-    ? getSelectedPrimaryMods()
-    : (modContextTarget ? [modContextTarget] : []);
-  hideContextMenu();
-  setModsIgnoredBulk(targets, true);
-});
-
-document.getElementById('mod-context-unignore')?.addEventListener('click', () => {
-  const targets = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
-    ? getSelectedPrimaryMods()
-    : (modContextTarget ? [modContextTarget] : []);
-  hideContextMenu();
-  setModsIgnoredBulk(targets, false);
-});
-
-document.getElementById('mod-context-clear-selection').addEventListener('click', () => {
-  hideContextMenu();
-  clearMultiSelection();
-});
-
-document.getElementById('mod-context-open-folder').addEventListener('click', () => {
-  if (modContextTarget && modContextTarget.filePath) {
-    window.api.showInFolder(modContextTarget.filePath);
-  }
-  hideContextMenu();
-});
-
-document.getElementById('mod-context-unsubscribe-workshop')?.addEventListener('click', async () => {
-  const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
-    ? getSelectedPrimaryMods()
-    : (modContextTarget ? [modContextTarget] : []);
-  const targets = bulkMods.filter((m) => m.source === 'steam' && m.workshopId);
-  hideContextMenu();
-  if (targets.length === 0 || typeof window.api?.unsubscribeWorkshopItems !== 'function') return;
-  const label = targets.length === 1
-    ? (targets[0].displayName || targets[0].filename)
-    : `${targets.length} 个 Steam 工坊模组`;
-  if (!confirm(t('collection.unsubscribeConfirm', { name: label }))) return;
-  const ids = targets.map((m) => String(m.workshopId));
-  setStatus(t('collection.unsubscribing'));
-  try {
-    const res = await window.api.unsubscribeWorkshopItems(config.gamePath, ids);
-    if (res && res.ok) {
-      const count = Array.isArray(res.submittedIds) ? res.submittedIds.length : ids.length;
-      setStatus(t('collection.unsubscribeSuccess', { count, ms: res.elapsedMs ?? 0 }));
-    } else {
-      setStatus(t('collection.ugcFailed', { error: formatUgcError(res) }), 'error');
-    }
-  } catch (err) {
-    setStatus(t('collection.ugcFailed', { error: err.message || String(err) }), 'error');
-  }
-});
-
-document.getElementById('mod-context-create-links').addEventListener('click', async () => {
-  const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
-    ? getSelectedPrimaryMods()
-    : (modContextTarget ? [modContextTarget] : []);
-  const targetIsIgnored = bulkMods.length > 0 && bulkMods.every((m) => ignoredMods.has(m.filename));
-  hideContextMenu();
-  if (targetIsIgnored) return;
-  if (bulkMods.length === 0) return;
-
-  setStatus(t('status.creatingLinks', { count: steamMods.length }));
-  try {
-    const result = await window.api.createModLinks({
-      gamePath: config.gamePath,
-      mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
-    });
-    await applyCreateLinksResult(result);
-  } catch (err) {
-    setStatus(t('status.linkError', { error: err.message }), 'error');
-  }
-});
-
-document.getElementById('mod-context-remove-links').addEventListener('click', async () => {
-  const bulkMods = (selectedMods.size > 1 && modContextTarget && selectedMods.has(modContextTarget.filename))
-    ? getSelectedPrimaryMods()
-    : (modContextTarget ? [modContextTarget] : []);
-  const steamMods = bulkMods.filter(m => m.source === 'steam' && !m.shadowed && linkedMods.has(m.filename));
-  hideContextMenu();
-  if (steamMods.length === 0) return;
-
-  setStatus(t('status.removingLinks', { count: steamMods.length }));
-  try {
-    const result = await window.api.removeModLinks({
-      gamePath: config.gamePath,
-      mods: steamMods.map(m => ({ filename: m.filename, filePath: m.filePath }))
-    });
-    for (const fn of result.removed) {
-      linkedMods.delete(fn);
-      reKenshiJunctionMods.delete(fn);
-    }
-    renderColumns();
-    updateHealthBadge();
-    if (result.errors.length > 0) {
-      setStatus(t('status.unlinksPartial', { count: result.removed.length, errors: result.errors.length }), 'error');
-    } else {
-      setStatus(t('status.linksRemoved', { count: result.removed.length }), 'success');
-    }
-  } catch (err) {
-    setStatus(t('status.linkError', { error: err.message }), 'error');
-  }
-});
-
-// Send to # — reposition mod to a global load order position
-const sendToEl = document.getElementById('mod-context-send-to');
-sendToEl.addEventListener('click', (e) => e.stopPropagation());
-sendToEl.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter') return;
-  e.preventDefault();
-  const input = e.target;
-  const pos = parseInt(input.value, 10);
-  if (!modContextTarget || Number.isNaN(pos)) return;
-
-  const mod = modContextTarget;
-
-  // Build global ordered list of active primary mods (same order as renderColumns)
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-  const allCats = [...sorted, { id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' }];
-  const globalList = []; // { filename, category }
-  for (const cat of allCats) {
-    for (const m of getModsForCategory(cat.id)) {
-      if (isActiveSlot(m)) globalList.push({ filename: m.filename, category: cat.id });
-    }
-  }
-
-  const placement = window.BeepSelection.computeSendToInsertion(globalList, mod.filename, pos);
-  if (placement.empty) {
-    setStatus(t('status.noActiveForSendTo'), 'info');
-    hideContextMenu();
-    return;
-  }
-  if (!placement.ok) return;
-
-  pushUndo();
-  moveMod(mod, placement.targetCategory, placement.insertBeforeFilename, true);
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-  hideContextMenu();
-});
-
+function moveModRelativeTo(mod, otherFilename, after) {
+  modActionsController.moveModRelativeTo(mod, otherFilename, after);
+}
+function toggleModActive(mod) {
+  modActionsController.toggleModActive(mod);
+}
+function clampMenuPosition(menu, x, y) {
+  modActionsController.clampMenuPosition(menu, x, y);
+}
+function showContextMenu(x, y, catId) {
+  modActionsController.showContextMenu(x, y, catId);
+}
 function showModContextMenu(x, y, mod) {
-  hideContextMenu();
-  modContextTarget = mod;
-
-  // Get all selected mods for bulk actions
-  const bulkMods = (selectedMods.size > 1 && selectedMods.has(mod.filename))
-    ? getSelectedPrimaryMods()
-    : [mod];
-
-  // Enable / Disable / Ignore / Clear Selection / Single-mod items
-  const menuState = window.BeepSelection.getModMenuState(bulkMods);
-  const allIgnored = bulkMods.length > 0 && bulkMods.every((m) => ignoredMods.has(m.filename));
-  const enableItem = document.getElementById('mod-context-enable');
-  const disableItem = document.getElementById('mod-context-disable');
-  const toggleSep = document.getElementById('mod-context-toggle-separator');
-  const openFolderItem = document.getElementById('mod-context-open-folder');
-  const sendSep = document.getElementById('mod-context-send-sep');
-  const sendRow = document.getElementById('mod-context-send-row');
-  const moveLabel = modContextMenu.querySelector('[data-i18n="category.moveTo"]');
-  const ignoreSep = document.getElementById('mod-context-ignore-sep');
-  const ignoreItem = document.getElementById('mod-context-ignore');
-  const unignoreItem = document.getElementById('mod-context-unignore');
-  const clearSep = document.getElementById('mod-context-clear-sep');
-  const clearItem = document.getElementById('mod-context-clear-selection');
-
-  const showEnable = !allIgnored && menuState.showEnable;
-  const showDisable = !allIgnored && menuState.showDisable;
-  enableItem.classList.toggle('hidden', !showEnable);
-  if (showEnable) {
-    enableItem.textContent = menuState.isBulk
-      ? t('context.enableSelectedCount', { count: menuState.enableCount })
-      : t('context.enableMod');
-  }
-  disableItem.classList.toggle('hidden', !showDisable);
-  if (showDisable) {
-    disableItem.textContent = menuState.isBulk
-      ? t('context.disableSelectedCount', { count: menuState.disableCount })
-      : t('context.disableMod');
-  }
-  toggleSep.classList.toggle('hidden', !showEnable && !showDisable);
-  openFolderItem.classList.toggle('hidden', !menuState.showSingleActions);
-  sendSep.classList.toggle('hidden', allIgnored || !menuState.showSingleActions);
-  sendRow.classList.toggle('hidden', allIgnored || !menuState.showSingleActions);
-  if (moveLabel) {
-    moveLabel.previousElementSibling?.classList.toggle('hidden', allIgnored);
-    moveLabel.classList.toggle('hidden', allIgnored);
-  }
-  modContextCategories.classList.toggle('hidden', allIgnored);
-
-  if (ignoreSep) ignoreSep.classList.toggle('hidden', false);
-  if (ignoreItem) {
-    ignoreItem.classList.toggle('hidden', allIgnored);
-    ignoreItem.textContent = bulkMods.length > 1
-      ? t('context.ignoreSelectedCount', { count: bulkMods.length })
-      : t('context.ignoreMod');
-  }
-  if (unignoreItem) {
-    unignoreItem.classList.toggle('hidden', !allIgnored);
-    unignoreItem.textContent = bulkMods.length > 1
-      ? t('context.unignoreSelectedCount', { count: bulkMods.length })
-      : t('context.unignoreMod');
-  }
-
-  clearSep.classList.toggle('hidden', !menuState.showClearSelection);
-  clearItem.classList.toggle('hidden', !menuState.showClearSelection);
-
-  // Show/hide symlink & Steam Workshop unsubscribe options based on selection
-  const linkSep = document.getElementById('mod-context-link-separator');
-  const createLinksItem = document.getElementById('mod-context-create-links');
-  const removeLinksItem = document.getElementById('mod-context-remove-links');
-  const unsubWorkshopItem = document.getElementById('mod-context-unsubscribe-workshop');
-  const steamInSelection = allIgnored ? [] : bulkMods.filter(m => m.source === 'steam' && !m.shadowed);
-  const unlinkedSteam = steamInSelection.filter(m => !linkedMods.has(m.filename));
-  const linkedSteam = steamInSelection.filter(m => linkedMods.has(m.filename));
-  const unsubbableSteam = bulkMods.filter(m => m.source === 'steam' && m.workshopId);
-  const canUnsubWorkshop = unsubbableSteam.length > 0 && typeof window.api?.unsubscribeWorkshopItems === 'function';
-
-  if (steamInSelection.length > 0 || canUnsubWorkshop) {
-    linkSep.classList.remove('hidden');
-    if (unlinkedSteam.length > 0) {
-      createLinksItem.classList.remove('hidden');
-      createLinksItem.textContent = unlinkedSteam.length > 1
-        ? t('context.createLinksCount', { count: unlinkedSteam.length })
-        : t('context.createLinks');
-    } else {
-      createLinksItem.classList.add('hidden');
-    }
-    if (linkedSteam.length > 0) {
-      removeLinksItem.classList.remove('hidden');
-      removeLinksItem.textContent = linkedSteam.length > 1
-        ? t('context.removeLinksCount', { count: linkedSteam.length })
-        : t('context.removeLinks');
-    } else {
-      removeLinksItem.classList.add('hidden');
-    }
-    if (unsubWorkshopItem) {
-      if (canUnsubWorkshop) {
-        unsubWorkshopItem.classList.remove('hidden');
-        unsubWorkshopItem.textContent = unsubbableSteam.length > 1
-          ? t('context.unsubscribeWorkshopCount', { count: unsubbableSteam.length })
-          : t('context.unsubscribeWorkshop');
-      } else {
-        unsubWorkshopItem.classList.add('hidden');
-      }
-    }
-  } else {
-    linkSep.classList.add('hidden');
-    createLinksItem.classList.add('hidden');
-    removeLinksItem.classList.add('hidden');
-    if (unsubWorkshopItem) unsubWorkshopItem.classList.add('hidden');
-  }
-
-  // Send to # — show global load order position range
-  const sendToInput = document.getElementById('mod-context-send-to');
-  const sendToRange = document.getElementById('mod-context-send-range');
-  const totalActive = activePrimaryMods().length;
-  sendToInput.value = '';
-  sendToInput.disabled = totalActive === 0;
-  sendToInput.max = Math.max(1, totalActive);
-  sendToInput.placeholder = totalActive > 0 ? '1' : '0';
-  sendToRange.textContent = totalActive > 0 ? `(1–${totalActive})` : '(0)';
-
-  // Build category list
-  modContextCategories.innerHTML = '';
-
-  // Show count header if bulk
-  if (bulkMods.length > 1) {
-    const header = document.createElement('div');
-    header.className = 'context-item';
-    header.style.cssText = 'color:#8ab4f8;font-weight:600;cursor:default;font-size:10px;';
-    header.textContent = t('moveMods', { count: bulkMods.length });
-    modContextCategories.appendChild(header);
-  }
-
-  const allCats = [...categories].sort((a, b) => a.order - b.order);
-  allCats.push({ id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' });
-
-  for (const cat of allCats) {
-    // For single mod, skip current category
-    if (bulkMods.length === 1 && cat.id === mod.category) continue;
-    const item = document.createElement('div');
-    item.className = 'context-item';
-    const dot = document.createElement('span');
-    dot.className = 'context-cat-dot';
-    dot.style.backgroundColor = cat.color;
-    item.appendChild(dot);
-    item.appendChild(document.createTextNode(categoryLabel(cat)));
-    item.addEventListener('click', () => {
-      moveModsBulkToCategory(bulkMods, cat.id);
-      hideContextMenu();
-    });
-    modContextCategories.appendChild(item);
-  }
-
-  clampMenuPosition(modContextMenu, x, y);
+  modActionsController.showModContextMenu(x, y, mod);
 }
-
-document.addEventListener('click', hideContextMenu);
-document.addEventListener('contextmenu', (e) => {
-  if (!e.target.closest('.column-header') && !e.target.closest('.mod-card')) {
-    hideContextMenu();
-  }
-});
-
-contextMenu.addEventListener('click', async (e) => {
-  const action = e.target.dataset.action;
-  if (!action || !contextTarget) return;
-
-  if (action === 'enable-all' || action === 'disable-all') {
-    const turnOn = action === 'enable-all';
-    const colMods = mods.filter((m) => m.category === contextTarget);
-    hideContextMenu();
-    setModsActiveBulk(colMods, turnOn);
-    return;
-  } else if (action === 'select-all') {
-    const targetCat = contextTarget;
-    hideContextMenu();
-    selectAllVisibleInCategory(targetCat);
-    return;
-  } else if (action === 'quick-sort') {
-    hideContextMenu();
-    openQuickSortModal();
-    return;
-  }
-
-  const cat = categories.find((c) => c.id === contextTarget);
-  if (!cat) return;
-
-  if (action === 'rename') {
-    hideContextMenu();
-    const newName = await showInputModal(t('category.namePrompt'), cat.name);
-    if (newName && newName.trim() && newName.trim() !== cat.name) {
-      pushUndo();
-      cat.name = newName.trim();
-      syncModCategories();
-      persistConfig();
-      renderColumns();
-    }
-    return;
-  } else if (action === 'color') {
-    colorPicker.value = cat.color;
-    colorPicker.dataset.catId = cat.id;
-    colorPicker.click();
-  } else if (action === 'move-earlier' || action === 'move-later') {
-    const sorted = [...categories].sort((a, b) => a.order - b.order);
-    const idx = sorted.findIndex((c) => c.id === cat.id);
-    const swapIdx = idx + (action === 'move-earlier' ? -1 : 1);
-    hideContextMenu();
-    if (swapIdx < 0 || swapIdx >= sorted.length) return;
-    pushUndo();
-    const tmp = sorted[idx].order;
-    sorted[idx].order = sorted[swapIdx].order;
-    sorted[swapIdx].order = tmp;
-    syncModCategories();
-    persistConfig();
-    renderColumns();
-    return;
-  } else if (action === 'delete') {
-    // The confirmation lived on the column-header button that was removed in v1.3.5;
-    // without it this menu entry deleted a category outright, moving every mod in it
-    // back to Uncategorized.
-    const confirmed = await showConfirmModal(
-      t('confirm.deleteCategory', { name: categoryLabel(cat) }),
-      true
-    );
-    if (!confirmed) { hideContextMenu(); return; }
-    pushUndo();
-    // Move all mods in this category to uncategorized
-    for (const mod of mods) {
-      if (mod.category === cat.id) {
-        mod.category = UNCATEGORIZED;
-        delete modCategories[mod.filename];
-      }
-    }
-    categories = categories.filter((c) => c.id !== cat.id);
-    delete modOrders[cat.id];
-    // Reindex order
-    categories.sort((a, b) => a.order - b.order).forEach((c, i) => c.order = i);
-    syncModCategories();
-    persistConfig();
-    renderColumns();
-  }
-
-  hideContextMenu();
-});
-
-let colorUndoPending = false;
-colorPicker.addEventListener('change', () => { colorUndoPending = false; });
-
-colorPicker.addEventListener('input', () => {
-  const catId = colorPicker.dataset.catId;
-  const cat = categories.find((c) => c.id === catId);
-  if (cat) {
-    if (!colorUndoPending) {
-      pushUndo();
-      colorUndoPending = true;
-    }
-    cat.color = colorPicker.value;
-    syncModCategories();
-    persistConfig();
-    renderColumns();
-  }
-});
-
-// ===== Add Category =====
-
-addCategoryBtn.addEventListener('click', () => {
-  // Build position options for the select
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-
-  // Create a custom modal with name input + position select
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay dynamic-modal-overlay';
-
-  const box = document.createElement('div');
-  box.className = 'modal-box';
-  box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-modal', 'true');
-  box.style.minWidth = '320px';
-
-  const title = document.createElement('div');
-  title.className = 'modal-title';
-  title.textContent = t('category.newTitle');
-
-  const nameInput = document.createElement('input');
-  nameInput.type = 'text';
-  nameInput.className = 'modal-input';
-  nameInput.placeholder = t('category.namePlaceholder');
-  nameInput.autocomplete = 'off';
-  nameInput.style.marginBottom = '10px';
-
-  const errorEl = document.createElement('div');
-  errorEl.className = 'modal-error hidden';
-  errorEl.style.marginBottom = '8px';
-
-  const posLabel = document.createElement('div');
-  posLabel.style.cssText = 'font-size:11px;color:#9a9aa8;margin-bottom:4px;';
-  posLabel.textContent = t('category.loadBefore');
-
-  const posSelect = document.createElement('select');
-  posSelect.className = 'modal-input';
-  posSelect.style.marginBottom = '10px';
-
-  for (const cat of sorted) {
-    const opt = document.createElement('option');
-    opt.value = cat.id;
-    opt.textContent = categoryLabel(cat);
-    posSelect.appendChild(opt);
-  }
-  const endOpt = document.createElement('option');
-  endOpt.value = '__end__';
-  endOpt.textContent = t('category.atEnd');
-  endOpt.selected = true;
-  posSelect.appendChild(endOpt);
-
-  const buttons = document.createElement('div');
-  buttons.className = 'modal-buttons';
-  const cancelBtn = document.createElement('button');
-  cancelBtn.className = 'btn';
-  cancelBtn.textContent = t('modal.cancel');
-  const okBtn = document.createElement('button');
-  okBtn.className = 'btn btn-primary';
-  okBtn.textContent = t('modal.ok');
-
-  buttons.append(cancelBtn, okBtn);
-  box.append(title, nameInput, errorEl, posLabel, posSelect, buttons);
-  overlay.appendChild(box);
-  document.body.appendChild(overlay);
-  nameInput.focus();
-
-  function onDocKey(e) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-    }
-  }
-
-  function close() {
-    document.removeEventListener('keydown', onDocKey);
-    if (overlay.parentNode) document.body.removeChild(overlay);
-    addCategoryBtn?.focus();
-  }
-
-  document.addEventListener('keydown', onDocKey);
-  cancelBtn.addEventListener('click', close);
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  nameInput.addEventListener('input', () => {
-    errorEl.textContent = '';
-    errorEl.classList.add('hidden');
-  });
-
-  nameInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') okBtn.click();
-  });
-
-  okBtn.addEventListener('click', () => {
-    const name = nameInput.value.trim();
-    if (!name) {
-      errorEl.textContent = t('category.emptyName');
-      errorEl.classList.remove('hidden');
-      nameInput.focus();
-      return;
-    }
-
-    const posId = posSelect.value;
-    const insertOrder = posId === '__end__' ? categories.length : categories.find((c) => c.id === posId)?.order ?? categories.length;
-
-    pushUndo();
-    for (const c of categories) {
-      if (c.order >= insertOrder) c.order++;
-    }
-
-    const newCat = {
-      id: generateId(),
-      name,
-      color: randomColor(),
-      order: insertOrder,
-    };
-    categories.push(newCat);
-    modOrders[newCat.id] = [];
-    syncModCategories();
-    persistConfig();
-    renderColumns();
-    close();
-  });
-});
-
-// ===== Reset Categories =====
-
-const resetCategoriesBtn = document.getElementById('reset-categories-btn');
-resetCategoriesBtn.addEventListener('click', async () => {
-  const confirmed = await showConfirmModal(t('confirm.resetCategories'), true);
-  if (!confirmed) return;
-
-  pushUndo();
-  // Move all mods to uncategorized
-  for (const mod of mods) {
-    mod.category = UNCATEGORIZED;
-  }
-  modCategories = {};
-  modOrders = {};
-
-  // Rebuild defaults
-  categories = DEFAULT_CATEGORIES.map((def, i) => ({
-    id: generateId(),
-    name: def.name,
-    color: def.color,
-    order: i,
-  }));
-
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-  setStatus(t('status.categoriesReset'), 'success');
-});
+function hideContextMenu() {
+  modActionsController.hideContextMenu();
+}
 
 // ===== Detail Panel Tabs, Mod Packs & Detail Panel (migrated to renderer/src/features/detail-panel.ts) =====
 
