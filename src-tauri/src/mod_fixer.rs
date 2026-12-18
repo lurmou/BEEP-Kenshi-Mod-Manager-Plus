@@ -254,6 +254,67 @@ struct MergedWorld {
     skipped_files: Vec<String>,
 }
 
+/// One mutation a parsed file would make to the merged world. Ingest collects
+/// these while parsing and applies them only after the whole file parses, so
+/// a truncated/corrupt file that is reported as skipped cannot leave partial
+/// records, refs, or sentinel removals behind in the merged world.
+enum IngestOp {
+    Record {
+        string_id: String,
+        item_type: i32,
+        id_number: i32,
+        name: String,
+        flags: i32,
+        deleted: bool,
+    },
+    RefSet {
+        key: (String, String, String),
+        origin: RefOrigin,
+    },
+    RefRemove {
+        key: (String, String, String),
+    },
+}
+
+fn apply_ingest_op(world: &mut MergedWorld, op: IngestOp) {
+    match op {
+        IngestOp::Record {
+            string_id,
+            item_type,
+            id_number,
+            name,
+            flags,
+            deleted,
+        } => {
+            let entry = world
+                .records
+                .entry(string_id)
+                .or_insert_with(|| RecordMeta {
+                    item_type,
+                    id_number,
+                    name: name.clone(),
+                    deleted: false,
+                });
+            if deleted {
+                entry.deleted = true;
+            } else {
+                entry.deleted = false;
+                if !name.is_empty()
+                    && (((flags as u32) & 0x0000_0002) != 0 || entry.name.is_empty())
+                {
+                    entry.name = name;
+                }
+            }
+        }
+        IngestOp::RefSet { key, origin } => {
+            world.refs.insert(key, origin);
+        }
+        IngestOp::RefRemove { key } => {
+            world.refs.remove(&key);
+        }
+    }
+}
+
 fn ingest_mod_file(
     world: &mut MergedWorld,
     path: &Path,
@@ -306,6 +367,8 @@ fn ingest_mod_file(
     let item_count =
         counted(cur.read_i32()).map_err(|_| format!("{display_name}: invalid item count"))?;
 
+    let mut ops: Vec<IngestOp> = Vec::new();
+
     for _ in 0..item_count {
         cur.read_i32()
             .map_err(|_| format!("{display_name}: legacy_id"))?;
@@ -327,25 +390,14 @@ fn ingest_mod_file(
 
         let deleted = is_record_deleted(flags);
         if !string_id.is_empty() {
-            let entry = world
-                .records
-                .entry(string_id.clone())
-                .or_insert_with(|| RecordMeta {
-                    item_type,
-                    id_number,
-                    name: item_name.clone(),
-                    deleted: false,
-                });
-            if deleted {
-                entry.deleted = true;
-            } else {
-                entry.deleted = false;
-                if !item_name.is_empty()
-                    && (((flags as u32) & 0x0000_0002) != 0 || entry.name.is_empty())
-                {
-                    entry.name = item_name;
-                }
-            }
+            ops.push(IngestOp::Record {
+                string_id: string_id.clone(),
+                item_type,
+                id_number,
+                name: item_name,
+                flags,
+                deleted,
+            });
         }
 
         // Skip bools (key + 1 byte)
@@ -443,15 +495,15 @@ fn ingest_mod_file(
                     && v1 == REF_DELETE_SENTINEL
                     && v2 == REF_DELETE_SENTINEL
                 {
-                    world.refs.remove(&key);
+                    ops.push(IngestOp::RefRemove { key });
                 } else {
-                    world.refs.insert(
+                    ops.push(IngestOp::RefSet {
                         key,
-                        RefOrigin {
+                        origin: RefOrigin {
                             source_mod: display_name.to_string(),
                             from_user_mod,
                         },
-                    );
+                    });
                 }
             }
         }
@@ -473,6 +525,11 @@ fn ingest_mod_file(
                     .map_err(|_| format!("{display_name}: state"))?;
             }
         }
+    }
+
+    // Whole file parsed: now replay its mutations in file order.
+    for op in ops {
+        apply_ingest_op(world, op);
     }
 
     if from_user_mod {
@@ -1016,6 +1073,134 @@ mod tests {
         assert_eq!(scan2.total_dangling_refs, 0);
         assert!(scan2.autofix_patch_exists);
         assert!(scan2.autofix_patch_active);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Write a synthetic mod, then cut the tail so parsing fails inside the
+    /// last item, after earlier items have been fully read.
+    fn write_truncated_mod(path: &Path, items: &[SyntheticItem<'_>]) {
+        write_synthetic_mod(path, items);
+        let bytes = fs::read(path).unwrap();
+        fs::write(path, &bytes[..bytes.len() - 6]).unwrap();
+    }
+
+    #[test]
+    fn skipped_truncated_file_leaves_no_partial_mutations() {
+        let tmp = std::env::temp_dir().join(format!("beep_mod_fixer_trunc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let base_path = tmp.join("gamedata.base");
+        write_synthetic_mod(
+            &base_path,
+            &[(10, 1, "United Cities", "1-base", 0x8000_0000u32 as i32, vec![])],
+        );
+        let sentinel = REF_DELETE_SENTINEL;
+
+        // A: truncated mod whose first item carries a dangling ref. The file
+        // is skipped, so neither its record nor its ref may enter the world.
+        let broken_a = tmp.join("BrokenA.mod");
+        write_truncated_mod(
+            &broken_a,
+            &[
+                (
+                    1,
+                    10,
+                    "Broken Guard",
+                    "10-BrokenA.mod",
+                    0x8000_0000u32 as i32,
+                    vec![("faction", vec![("999-missing", 100, 0, 0)])],
+                ),
+                (1, 11, "Tail", "11-BrokenA.mod", 0x8000_0000u32 as i32, vec![]),
+            ],
+        );
+        let mut world = MergedWorld::default();
+        ingest_mod_file(&mut world, &base_path, "gamedata.base", false).unwrap();
+        assert!(ingest_mod_file(&mut world, &broken_a, "BrokenA.mod", true).is_err());
+        assert!(!world.records.contains_key("10-BrokenA.mod"));
+        assert_eq!(collect_dangling_entries(&world, false).len(), 0);
+        assert_eq!(world.scanned_mod_files, 0);
+
+        // B: truncated mod that defines the target of a good mod's ref before
+        // truncating must not make that ref look valid.
+        let good = tmp.join("Good.mod");
+        write_synthetic_mod(
+            &good,
+            &[(
+                1,
+                10,
+                "Good Guard",
+                "10-Good.mod",
+                0x8000_0000u32 as i32,
+                vec![("faction", vec![("50-Target.mod", 100, 0, 0)])],
+            )],
+        );
+        let broken_b = tmp.join("BrokenB.mod");
+        write_truncated_mod(
+            &broken_b,
+            &[
+                (10, 50, "Target", "50-Target.mod", 0x8000_0000u32 as i32, vec![]),
+                (1, 11, "Tail", "11-BrokenB.mod", 0x8000_0000u32 as i32, vec![]),
+            ],
+        );
+        let mut world = MergedWorld::default();
+        ingest_mod_file(&mut world, &base_path, "gamedata.base", false).unwrap();
+        ingest_mod_file(&mut world, &good, "Good.mod", true).unwrap();
+        assert!(ingest_mod_file(&mut world, &broken_b, "BrokenB.mod", true).is_err());
+        assert_eq!(collect_dangling_entries(&world, false).len(), 1);
+
+        // C: truncated patch whose sentinel removal is read before truncation
+        // must not clear the dangling ref it would have removed.
+        let dangling_mod = tmp.join("Dangling.mod");
+        write_synthetic_mod(
+            &dangling_mod,
+            &[(
+                1,
+                10,
+                "Dangling Guard",
+                "10-Dangling.mod",
+                0x8000_0000u32 as i32,
+                vec![("faction", vec![("999-missing", 100, 0, 0)])],
+            )],
+        );
+        let broken_patch = tmp.join("BrokenPatch.mod");
+        write_truncated_mod(
+            &broken_patch,
+            &[
+                (
+                    1,
+                    10,
+                    "Dangling Guard",
+                    "10-Dangling.mod",
+                    0x8000_0000u32 as i32,
+                    vec![("faction", vec![("999-missing", sentinel, sentinel, sentinel)])],
+                ),
+                (1, 11, "Tail", "11-BrokenPatch.mod", 0x8000_0000u32 as i32, vec![]),
+            ],
+        );
+        let mut world = MergedWorld::default();
+        ingest_mod_file(&mut world, &base_path, "gamedata.base", false).unwrap();
+        ingest_mod_file(&mut world, &dangling_mod, "Dangling.mod", true).unwrap();
+        assert_eq!(collect_dangling_entries(&world, false).len(), 1);
+        assert!(ingest_mod_file(&mut world, &broken_patch, "BrokenPatch.mod", true).is_err());
+        assert_eq!(collect_dangling_entries(&world, false).len(), 1);
+
+        // D (healthy control): the same sentinel patch, fully written, still
+        // clears the dangling ref.
+        let good_patch = tmp.join("GoodPatch.mod");
+        write_synthetic_mod(
+            &good_patch,
+            &[(
+                1,
+                10,
+                "Dangling Guard",
+                "10-Dangling.mod",
+                0x8000_0000u32 as i32,
+                vec![("faction", vec![("999-missing", sentinel, sentinel, sentinel)])],
+            )],
+        );
+        ingest_mod_file(&mut world, &good_patch, "GoodPatch.mod", true).unwrap();
+        assert_eq!(collect_dangling_entries(&world, false).len(), 0);
 
         let _ = fs::remove_dir_all(&tmp);
     }
