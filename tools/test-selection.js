@@ -442,6 +442,17 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   const root = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
+  function readAllTsFiles(dir) {
+    let out = '';
+    if (!fs.existsSync(dir)) return out;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out += readAllTsFiles(full);
+      else if (entry.name.endsWith('.ts')) out += '\n' + fs.readFileSync(full, 'utf8');
+    }
+    return out;
+  }
+  const rendererSrc = appJs + readAllTsFiles(path.join(root, 'renderer', 'src'));
   const adapterJs = fs.readFileSync(path.join(root, 'renderer', 'src', 'lib', 'embedded-panel.ts'), 'utf8');
   const en = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'en.json'), 'utf8'));
   const zh = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'zh.json'), 'utf8'));
@@ -478,7 +489,7 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   ];
   for (const id of requiredIds) {
     assert(html.includes(`id="${id}"`), `Missing #${id} in renderer/index.html`);
-    assert(appJs.includes(id), `Missing reference to #${id} in renderer/app.js`);
+    assert(rendererSrc.includes(id), `Missing reference to #${id} in renderer/app.js or renderer/src/**/*.ts`);
   }
   assert(!html.includes('id="category-jump-select"'), 'Removed category-jump-select should not exist');
   assert(!html.includes('id="first-run-hint"'), 'Duplicate first-run-hint banner should be removed');
@@ -497,7 +508,7 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   );
   const i18nJs = fs.readFileSync(path.join(root, 'renderer', 'src', 'lib', 'i18n.ts'), 'utf8');
   assert(i18nJs.includes('document.documentElement.lang = currentLocale'), 'i18n.ts must keep <html lang> synced');
-  const isZhMatches = appJs.match(/\bconst\s+isZh\b|\bisZh\s*\?/g) || [];
+  const isZhMatches = rendererSrc.match(/\bconst\s+isZh\b|\bisZh\s*\?/g) || [];
   assert.strictEqual(isZhMatches.length, 0, 'All inline isZh branches must use t() keys');
   assert.deepStrictEqual(
     Object.keys(en).sort(),
@@ -517,9 +528,9 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   );
 
   // Batch 1 & 1.5 static regressions
-  const reorderMatches = appJs.match(/function reorderCategory\(/g) || [];
+  const reorderMatches = rendererSrc.match(/function reorderCategory\(/g) || [];
   assert.strictEqual(reorderMatches.length, 1, 'Dead duplicate reorderCategory must stay removed');
-  assert(appJs.includes('payload.patchPath || payload.outputPath'), 'Partial translation patchPath key missing');
+  assert(rendererSrc.includes('payload.patchPath || payload.outputPath'), 'Partial translation patchPath key missing');
   assert(adapterJs.includes('.dropdown:not(.hidden)'), 'overlaysOpen must include dropdown menus');
   assert(adapterJs.includes('.uncat-warning-popover:not(.hidden)'), 'overlaysOpen must include uncat warning popover');
   assert(adapterJs.includes('.board-filter-popover:not(.hidden)'), 'overlaysOpen must include board filter popover');
