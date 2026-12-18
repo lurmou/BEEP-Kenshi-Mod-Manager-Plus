@@ -1676,736 +1676,123 @@ async function runConflictCheck(opts = {}) {
 
 generateConflictsBtn?.addEventListener('click', () => runConflictCheck());
 
-// ===== Export / Import Mod List =====
-
-const exportListBtn = document.getElementById('export-list-btn');
-const importListBtn = document.getElementById('import-list-btn');
-
-exportListBtn.addEventListener('click', () => withBusyButton(exportListBtn, async () => {
-  const filePath = await window.api.saveFileDialog('BEEP-mod-list.txt');
-  if (!filePath) return;
-
-  // Build full export: categories + order + active state
-  const lines = ['# BEEP Kenshi Mod Manager - Mod List Export', '# Format: [Category] then filename|active/inactive', ''];
-
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-  sorted.push({ id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' });
-
-  for (const cat of sorted) {
-    const catMods = getModsForCategory(cat.id);
-    if (catMods.length === 0) continue;
-    lines.push(`[${cat.name}]`);
-    for (const mod of catMods) {
-      lines.push(`${mod.filename}|${mod.active ? 'active' : 'inactive'}`);
-    }
-    lines.push('');
-  }
-
-  await window.api.writeFile(filePath, lines.join('\n'));
-  setStatus(t('status.exported'), 'success');
-}));
+// ===== Export / Import Mod List (migrated to renderer/src/features/mod-list-io.ts) =====
 
 const importDiffModal = document.getElementById('import-diff-modal');
-const importDiffBody = document.getElementById('import-diff-body');
-let pendingImportList = null;
+const modListIOController = window.BeepModListIO.installModListIOFeature({
+  UNCATEGORIZED,
+  getDefaultCategories: () => DEFAULT_CATEGORIES,
+  getConfig: () => config,
+  getMods: () => mods,
+  getCategories: () => categories,
+  setCategories: (next) => { categories = next; },
+  getModCategories: () => modCategories,
+  setModCategories: (next) => { modCategories = next; },
+  getModOrders: () => modOrders,
+  setModOrders: (next) => { modOrders = next; },
+  setModNotes: (next) => { modNotes = next; },
+  getUndoStack: () => undoStack,
+  getRedoStack: () => redoStack,
+  clearConflictsState: () => {
+    conflictData = null;
+    conflictsStale = false;
+  },
+  getModsForCategory: (catId) => getModsForCategory(catId),
+  generateId: () => generateId(),
+  profileSnapshot: (name, overrides) => profileSnapshot(name, overrides),
+  pushUndo: () => pushUndo(),
+  setModActive: (filename, active) => setModActive(filename, active),
+  sanitizeModOrders: () => sanitizeModOrders(),
+  syncModCategories: () => syncModCategories(),
+  persistConfig: () => persistConfig(),
+  updateProfileLabel: () => updateProfileLabel(),
+  updateUndoRedoButtons: () => updateUndoRedoButtons(),
+  renderColumns: () => renderColumns(),
+  setStatus: (msg, type) => setStatus(msg, type),
+  withBusyButton: (btn, fn) => withBusyButton(btn, fn),
+});
 
 function parseImportedModList(content) {
-  const lines = String(content || '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'));
-  const hasCategories = lines.some((l) => l.startsWith('['));
-  const hasPipes = lines.some((l) => l.includes('|'));
-  const isBeepFormat = hasCategories && hasPipes;
-
-  if (isBeepFormat) {
-    let currentCat = null;
-    const catMap = {};
-    const flat = [];
-    for (const line of lines) {
-      const catMatch = line.match(/^\[(.+)\]$/);
-      if (catMatch) {
-        currentCat = catMatch[1];
-        if (!catMap[currentCat]) catMap[currentCat] = [];
-        continue;
-      }
-      if (!currentCat) continue;
-      const parts = line.split('|');
-      const filename = parts[0].trim();
-      const active = parts.length > 1 ? parts[1].trim() === 'active' : true;
-      if (filename.endsWith('.mod')) {
-        catMap[currentCat].push({ filename, active });
-        flat.push({ filename, active, catName: currentCat });
-      }
-    }
-    return { isBeepFormat: true, catMap, filenames: [], flat };
-  }
-
-  const filenames = lines.filter((l) => l.endsWith('.mod'));
-  const flat = filenames.map((filename) => ({ filename, active: null, catName: 'Uncategorized' }));
-  return { isBeepFormat: false, catMap: {}, filenames, flat };
+  return modListIOController.parseImportedModList(content);
 }
-
 function computeImportedListDiff(parsed) {
-  const localByName = new Map(mods.map((m) => [m.filename, m]));
-  const catNameById = new Map(categories.map((c) => [c.id, c.name]));
-  catNameById.set(UNCATEGORIZED, 'Uncategorized');
-
-  const currentOrderIndex = new Map();
-  const sortedCats = [...categories].sort((a, b) => a.order - b.order);
-  sortedCats.push({ id: UNCATEGORIZED, name: 'Uncategorized' });
-  let pos = 0;
-  for (const cat of sortedCats) {
-    for (const m of getModsForCategory(cat.id)) {
-      if (!currentOrderIndex.has(m.filename)) {
-        currentOrderIndex.set(m.filename, pos++);
-      }
-    }
-  }
-
-  const addedActive = [];
-  const removedActive = [];
-  const moved = [];
-  const missingLocal = [];
-  const importedNames = new Set(parsed.flat.map((item) => item.filename));
-
-  parsed.flat.forEach((item, newIdx) => {
-    const local = localByName.get(item.filename);
-    if (!local) {
-      missingLocal.push(item.filename);
-      return;
-    }
-    if ((item.active === true || !parsed.isBeepFormat) && !local.active) {
-      addedActive.push(item.filename);
-    } else if (item.active === false && local.active) {
-      removedActive.push(item.filename);
-    }
-    const curCatName = catNameById.get(local.category) || 'Uncategorized';
-    const curPos = currentOrderIndex.get(item.filename);
-    if (curCatName !== item.catName || (curPos != null && curPos !== newIdx)) {
-      moved.push({
-        filename: item.filename,
-        fromCat: curCatName,
-        toCat: item.catName,
-        fromPos: curPos != null ? curPos + 1 : null,
-        toPos: newIdx + 1,
-      });
-    }
-  });
-
-  if (parsed.isBeepFormat) {
-    for (const fn of window.BeepSelection.computeImportedDiffActiveRemovals(mods, importedNames, true)) {
-      if (!removedActive.includes(fn)) removedActive.push(fn);
-    }
-  }
-
-  return { addedActive, removedActive, moved, missingLocal };
+  return modListIOController.computeImportedListDiff(parsed);
 }
-
-async function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
-  if (asNewProfile) {
-    // Persist the current active profile before switching to a clean slate.
-    await persistConfig();
-    const profileName = (defaultProfileName || 'Imported List').slice(0, 48).trim();
-    const id = `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-
-    for (const mod of mods) {
-      mod.active = false;
-      mod.category = UNCATEGORIZED;
-    }
-    modCategories = {};
-    modOrders = {};
-    modNotes = {};
-    categories = parsed.isBeepFormat
-      ? []
-      : DEFAULT_CATEGORIES.map((def, i) => ({
-          id: generateId(),
-          name: def.name,
-          color: def.color,
-          order: i,
-        }));
-
-    config.profiles[id] = profileSnapshot(profileName, { id, activeMods: [] });
-    config.activeProfileId = id;
-    undoStack.length = 0;
-    redoStack.length = 0;
-  } else {
-    pushUndo();
-  }
-
-  conflictData = null;
-  conflictsStale = false;
-
-  if (parsed.isBeepFormat) {
-    for (const [catName, catMods] of Object.entries(parsed.catMap)) {
-      let catId;
-      if (catName === 'Uncategorized') {
-        catId = UNCATEGORIZED;
-      } else {
-        let cat = categories.find((c) => c.name === catName);
-        if (!cat) {
-          cat = {
-            id: generateId(),
-            name: catName,
-            color: '#' + Math.floor(Math.random() * 0xCCCCCC + 0x333333).toString(16),
-            order: categories.length,
-          };
-          categories.push(cat);
-        }
-        catId = cat.id;
-      }
-
-      modOrders[catId] = [];
-      for (const { filename, active } of catMods) {
-        const mod = mods.find((m) => m.filename === filename);
-        if (!mod) continue;
-        for (const m of mods) {
-          if (m.filename === filename) m.category = catId;
-        }
-        setModActive(mod.filename, active);
-        if (catId !== UNCATEGORIZED) modCategories[mod.filename] = catId;
-        else delete modCategories[mod.filename];
-        modOrders[catId].push(mod.filename);
-      }
-    }
-    sanitizeModOrders();
-    syncModCategories();
-    await persistConfig();
-    updateProfileLabel();
-    updateUndoRedoButtons();
-    renderColumns();
-    setStatus(
-      asNewProfile
-        ? t('importDiff.appliedNewProfile', { name: defaultProfileName })
-        : t('status.importedBeep', { count: Object.keys(parsed.catMap).length }),
-      'success',
-    );
-  } else {
-    const newOrder = [];
-    for (const fn of parsed.filenames) {
-      const mod = mods.find((m) => m.filename === fn);
-      if (mod) {
-        for (const m of mods) {
-          if (m.filename === fn) m.category = UNCATEGORIZED;
-        }
-        if (asNewProfile) setModActive(fn, true);
-        delete modCategories[mod.filename];
-        newOrder.push(fn);
-      }
-    }
-    for (const mod of mods) {
-      if (mod.category === UNCATEGORIZED && !newOrder.includes(mod.filename)) {
-        newOrder.push(mod.filename);
-      }
-    }
-    modOrders[UNCATEGORIZED] = newOrder;
-    sanitizeModOrders();
-    syncModCategories();
-    await persistConfig();
-    updateProfileLabel();
-    updateUndoRedoButtons();
-    renderColumns();
-    setStatus(
-      asNewProfile
-        ? t('importDiff.appliedNewProfile', { name: defaultProfileName })
-        : t('status.importedGeneric', { count: parsed.filenames.length }),
-      'success',
-    );
-  }
+function applyParsedModList(parsed, asNewProfile, defaultProfileName) {
+  return modListIOController.applyParsedModList(parsed, asNewProfile, defaultProfileName);
 }
-
 function closeImportDiffModal() {
-  pendingImportList = null;
-  importDiffModal?.classList.add('hidden');
+  modListIOController.closeImportDiffModal();
 }
-
 function openImportDiffModal(parsed, fileName) {
-  if (!importDiffModal || !importDiffBody) {
-    applyParsedModList(parsed, false, fileName);
-    return;
-  }
-  const diff = computeImportedListDiff(parsed);
-  const baseName = String(fileName || 'Imported List').replace(/\.txt$/i, '').trim() || 'Imported List';
-  pendingImportList = { parsed, baseName };
-
-  importDiffBody.innerHTML = '';
-  const summary = document.createElement('div');
-  summary.className = 'health-row';
-  const summaryText = document.createElement('div');
-  summaryText.className = 'health-row-text';
-  const summaryLabel = document.createElement('div');
-  summaryLabel.className = 'health-row-label';
-  summaryLabel.textContent = baseName;
-  const summaryDetail = document.createElement('div');
-  summaryDetail.className = 'health-row-detail';
-  summaryDetail.textContent = t('importDiff.summary', {
-    added: diff.addedActive.length,
-    removed: diff.removedActive.length,
-    moved: diff.moved.length,
-    missing: diff.missingLocal.length,
-  });
-  summaryText.append(summaryLabel, summaryDetail);
-  summary.appendChild(summaryText);
-  importDiffBody.appendChild(summary);
-
-  const listWrap = document.createElement('div');
-  listWrap.style.marginTop = '8px';
-
-  const addGroup = (title, items, prefix, color) => {
-    if (!items.length) return;
-    const h = document.createElement('div');
-    h.className = 'health-section-title';
-    h.style.marginTop = '8px';
-    h.textContent = `${title} (${items.length})`;
-    listWrap.appendChild(h);
-    for (const text of items.slice(0, 60)) {
-      const r = document.createElement('div');
-      r.className = 'health-row';
-      const lbl = document.createElement('div');
-      lbl.className = 'health-row-label';
-      lbl.style.color = color;
-      lbl.textContent = `${prefix} ${text}`;
-      r.appendChild(lbl);
-      listWrap.appendChild(r);
-    }
-    if (items.length > 60) {
-      const more = document.createElement('div');
-      more.className = 'health-row health-row-more';
-      more.textContent = `… +${items.length - 60}`;
-      listWrap.appendChild(more);
-    }
-  };
-
-  addGroup(t('importDiff.groupAdded'), diff.addedActive, '+', '#4ade80');
-  addGroup(t('importDiff.groupRemoved'), diff.removedActive, '-', '#f87171');
-  addGroup(
-    t('importDiff.groupMoved'),
-    diff.moved.map((m) => (m.fromCat !== m.toCat
-      ? `${m.filename} (${m.fromCat} → ${m.toCat})`
-      : `${m.filename} (#${m.fromPos} → #${m.toPos})`)),
-    '~',
-    '#60a5fa',
-  );
-  addGroup(t('importDiff.groupMissing'), diff.missingLocal, '!', '#fbbf24');
-
-  if (
-    diff.addedActive.length === 0
-    && diff.removedActive.length === 0
-    && diff.moved.length === 0
-    && diff.missingLocal.length === 0
-  ) {
-    const same = document.createElement('div');
-    same.className = 'health-row health-row-more';
-    same.textContent = t('importDiff.noChanges');
-    listWrap.appendChild(same);
-  }
-
-  importDiffBody.appendChild(listWrap);
-  importDiffModal.classList.remove('hidden');
+  modListIOController.openImportDiffModal(parsed, fileName);
 }
 
-document.getElementById('import-diff-new-profile-btn')?.addEventListener('click', () => {
-  if (!pendingImportList) return;
-  const { parsed, baseName } = pendingImportList;
-  closeImportDiffModal();
-  applyParsedModList(parsed, true, baseName);
-});
-document.getElementById('import-diff-overwrite-btn')?.addEventListener('click', () => {
-  if (!pendingImportList) return;
-  const { parsed, baseName } = pendingImportList;
-  closeImportDiffModal();
-  applyParsedModList(parsed, false, baseName);
-});
-document.getElementById('import-diff-cancel-btn')?.addEventListener('click', closeImportDiffModal);
-importDiffModal?.addEventListener('click', (e) => {
-  if (e.target === importDiffModal) closeImportDiffModal();
-});
-
-importListBtn.addEventListener('click', () => withBusyButton(importListBtn, async () => {
-  const file = await window.api.openFileDialog([{ name: 'Text Files', extensions: ['txt'] }]);
-  if (!file) return;
-
-  const parsed = parseImportedModList(file.content);
-  if (parsed.flat.length === 0) {
-    setStatus(t('status.noModFilenames'), 'error');
-    return;
-  }
-  const fileName = (file.path || file.name || 'Imported List').split(/[/\\]/).pop();
-  openImportDiffModal(parsed, fileName);
-}));
-
-// Build database from current categories (dev tool — Ctrl+Shift+B)
-document.addEventListener('keydown', async (e) => {
-  if (e.ctrlKey && e.shiftKey && e.key === 'B') {
-    const db = {};
-    for (const mod of mods) {
-      if (mod.category === UNCATEGORIZED) continue;
-      const cat = categories.find((c) => c.id === mod.category);
-      if (cat) db[mod.filename] = cat.name;
-    }
-    const count = Object.keys(db).length;
-    const dbPath = await window.api.saveModDatabase(db);
-    setStatus(t('status.dbBuilt', { count, path: dbPath }), 'success');
-  }
-});
-
-// ===== Update Check =====
-
-// Confirm, then download + install the update in place (the app relaunches on success).
-// Windows-only; the main process refuses to auto-apply on other platforms.
-async function doUpdate(info) {
-  // No second confirmation: reaching here means the user already pressed
-  // "Download & install" in the update dialog. Asking again was the double prompt.
-  setBusy(t('status.downloading', { version: info.latestVersion }));
-
-  // The asset is ~115MB. Without a counter the window looks hung for the whole time.
-  const offProgress = window.api.onUpdateProgress(({ received, total }) => {
-    const mb = (received / 1048576).toFixed(1);
-    if (total) {
-      const pct = Math.min(100, Math.floor((received / total) * 100));
-      setBusy(t('status.downloadProgress', { pct, mb, totalMb: (total / 1048576).toFixed(1) }));
-    } else {
-      setBusy(t('status.downloadedSoFar', { mb }));
-    }
-  });
-
-  let result;
-  try {
-    result = await window.api.downloadUpdate(info.downloadUrl);
-  } finally {
-    offProgress();
-  }
-
-  if (result.success) {
-    setStatus(t('status.updateInstalled'), 'success');
-    return true;
-  }
-  setStatus(t('status.updateFailed', { error: result.error }), 'error');
-  // Downloads commonly fail when GitHub is throttled or blocked — offer the manual route.
-  window.api.openExternal(info.releaseUrl || RELEASES_URL);
-  return false;
-}
+// ===== Update Check, Update Modal & Settings Modal (migrated to renderer/src/features/settings-update.ts) =====
 
 const updateBtn = document.getElementById('update-btn');
-updateBtn.addEventListener('click', async () => {
-  setStatus(t('status.checkingUpdate'));
-  updateBtn.disabled = true;
-
-  const info = await window.api.checkForUpdate();
-  if (!info) {
-    // GitHub is the only source until a self-hosted manifest exists, so a failed
-    // check usually means api.github.com is unreachable. Dead-ending on an error
-    // leaves the player stuck — open the release page instead.
-    setStatus(t('status.updateCheckFailedManual'), 'error');
-    window.api.openExternal(RELEASES_URL);
-    updateBtn.disabled = false;
-    return;
-  }
-
-  if (info.managedBySteam) {
-    if (!info.hasUpdate) {
-      const msg = t('status.updateManagedBySteam', { version: info.currentVersion || appVersionTag });
-      setStatus(msg, 'success');
-      updateBtn.disabled = false;
-      return;
-    }
-    const latestVer = info.latestVersion || appVersionTag;
-    const workshopUrl = info.workshopUrl || 'https://steamcommunity.com/sharedfiles/filedetails/?id=3851327721';
-    if (typeof window.api.triggerSteamWorkshopUpdate === 'function') {
-      setStatus(t('status.updateSteamTriggering', { version: latestVer }));
-      try {
-        const res = await window.api.triggerSteamWorkshopUpdate();
-        if (res && res.ok) {
-          const okMsg = t('status.updateSteamTriggered', { version: latestVer });
-          setStatus(okMsg, 'success');
-          showToast(okMsg, 'success');
-          updateBtn.disabled = false;
-          return;
-        }
-      } catch {
-        // fall through to manual Steam Workshop page
-      }
-    }
-    const failMsg = t('status.updateSteamTriggerFailed', { version: latestVer });
-    setStatus(failMsg, 'error');
-    showToast(failMsg, 'error');
-    window.api.openExternal(workshopUrl);
-    updateBtn.disabled = false;
-    return;
-  }
-
-  if (!info.hasUpdate) {
-    setStatus(t('status.upToDate', { version: info.currentVersion }), 'success');
-    updateBtn.disabled = false;
-    return;
-  }
-
-  // No installable build for this OS (e.g. Linux/macOS) — point at the releases page instead.
-  if (!info.downloadUrl || window.api.platform !== 'win32') {
-    setStatus(t('status.updateAvailable', { version: info.latestVersion }), 'success');
-    window.api.openExternal(info.releaseUrl || RELEASES_URL);
-    updateBtn.disabled = false;
-    return;
-  }
-
-  const done = await doUpdate(info);
-  if (!done) updateBtn.disabled = false;
-});
-
-// ===== Update Modal =====
-
 const updateModal = document.getElementById('update-modal');
-const updateDismissBtn = document.getElementById('update-dismiss-btn');
-function closeUpdateModal() {
-  updateModal?.classList.add('hidden');
-}
-updateDismissBtn.addEventListener('click', closeUpdateModal);
-updateModal?.addEventListener('click', (e) => {
-  if (e.target === updateModal) closeUpdateModal();
-});
-
-// Strip simple inline markdown so release notes render safely as plain text.
-function stripInlineMd(s) {
-  return s
-    .replace(/\*\*(.*?)\*\*/g, '$1')
-    .replace(/__(.*?)__/g, '$1')
-    .replace(/\*(.*?)\*/g, '$1')
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
-}
-
-// Render GitHub release notes (markdown) as a tidy list. Uses textContent only — no HTML injection.
-function renderUpdateNotes(body, container) {
-  if (!container) return;
-  container.innerHTML = '';
-  if (!body || !body.trim()) { container.classList.add('hidden'); return; }
-  const title = document.createElement('div');
-  title.className = 'update-changes-title';
-  title.textContent = t('update.whatsNew');
-  container.appendChild(title);
-  let ul = null;
-  for (const raw of body.replace(/\r\n/g, '\n').split('\n')) {
-    const line = raw.trim();
-    if (!line) { ul = null; continue; }
-    const bullet = line.match(/^[-*]\s+(.*)$/);
-    const head = line.match(/^#{1,6}\s+(.*)$/);
-    if (bullet) {
-      if (!ul) { ul = document.createElement('ul'); ul.className = 'update-changes-list'; container.appendChild(ul); }
-      const li = document.createElement('li');
-      li.textContent = stripInlineMd(bullet[1]);
-      ul.appendChild(li);
-    } else if (head) {
-      ul = null;
-      const h = document.createElement('div');
-      h.className = 'update-changes-subhead';
-      h.textContent = stripInlineMd(head[1]);
-      container.appendChild(h);
-    } else {
-      ul = null;
-      const p = document.createElement('div');
-      p.className = 'update-changes-line';
-      p.textContent = stripInlineMd(line);
-      container.appendChild(p);
-    }
-  }
-  container.classList.remove('hidden');
-}
-
-async function autoCheckForUpdate() {
-  let info;
-  try {
-    info = await window.api.checkForUpdate();
-  } catch {
-    return; // offline is normal, never surface it on startup
-  }
-  if (!info || !info.hasUpdate) return;
-
-  // A modal on every launch is noise — the user opened the app to sort mods, not to
-  // update. Mark the toolbar entry and raise a toast; the full dialog is one click away.
-  updateBtn.classList.add('has-update');
-  showToast(t('status.updateAvailable', { version: info.latestVersion }), 'success');
-}
-
-// ===== Settings Modal =====
-
-const appSettingsBtn = document.getElementById('app-settings-btn');
 const appSettingsModal = document.getElementById('app-settings-modal');
-const settingsCloseBtn = document.getElementById('settings-close-btn');
-const settingsResetBtn = document.getElementById('settings-reset-btn');
-const setLanguageSelect = document.getElementById('set-language');
-const setMapZoom = document.getElementById('set-map-zoom');
-const setMapZoomVal = document.getElementById('set-map-zoom-val');
-const setColScroll = document.getElementById('set-col-scroll');
-const setColScrollVal = document.getElementById('set-col-scroll-val');
-const setUiScale = document.getElementById('set-ui-scale');
-const setColWidth = document.getElementById('set-col-width');
-const setPinnedUncatSide = document.getElementById('set-pinned-uncat-side');
-const setProxyInput = document.getElementById('set-proxy');
-const setProxyTest = document.getElementById('set-proxy-test');
-const setProxyStatus = document.getElementById('set-proxy-status');
-const setShowUncatWarning = document.getElementById('set-show-uncat-warning');
 
+const settingsUpdateController = window.BeepSettingsUpdate.installSettingsUpdateFeature({
+  RELEASES_URL,
+  DEFAULT_MAP_ZOOM_SPEED,
+  DEFAULT_COLUMN_SCROLL_SPEED,
+  getAppVersionTag: () => appVersionTag,
+  getConfig: () => config,
+  getMapZoomSpeed: () => mapZoomSpeed,
+  setMapZoomSpeed: (val) => { mapZoomSpeed = val; },
+  getColumnScrollSpeed: () => columnScrollSpeed,
+  setColumnScrollSpeed: (val) => { columnScrollSpeed = val; },
+  getUiScale: () => uiScale,
+  setUiScale: (val) => { uiScale = val; },
+  getColumnWidth: () => columnWidth,
+  setColumnWidth: (val) => { columnWidth = val; },
+  getPinnedUncatSide: () => pinnedUncatSide,
+  setPinnedUncatSide: (val) => { pinnedUncatSide = val; },
+  getHideUncatWarning: () => hideUncatWarning,
+  setHideUncatWarning: (val) => { hideUncatWarning = val; },
+  setUncatWarningDismissedSession: (val) => { uncatWarningDismissedSession = val; },
+  changeLanguage: (locale) => changeLanguage(locale),
+  persistConfig: () => persistConfig(),
+  renderColumns: () => renderColumns(),
+  updateUncatWarningBar: () => updateUncatWarningBar(),
+  showConfirmModal: (msg, isDanger) => showConfirmModal(msg, isDanger),
+  setStatus: (msg, type) => setStatus(msg, type),
+  setBusy: (msg) => setBusy(msg),
+  showToast: (msg, type) => showToast(msg, type),
+});
+
+function doUpdate(info) {
+  return settingsUpdateController.doUpdate(info);
+}
+function closeUpdateModal() {
+  settingsUpdateController.closeUpdateModal();
+}
+function stripInlineMd(s) {
+  return settingsUpdateController.stripInlineMd(s);
+}
+function renderUpdateNotes(body, container) {
+  settingsUpdateController.renderUpdateNotes(body, container);
+}
+function autoCheckForUpdate() {
+  return settingsUpdateController.autoCheckForUpdate();
+}
 function applyUiScale() {
-  if (window.api && typeof window.api.setZoomFactor === 'function') {
-    window.api.setZoomFactor(uiScale);
-  }
+  settingsUpdateController.applyUiScale();
 }
-
 function applyColumnWidth() {
-  document.documentElement.style.setProperty('--col-width', `${columnWidth}px`);
+  settingsUpdateController.applyColumnWidth();
 }
-
 function applyPinnedUncatSide() {
-  document.body.classList.toggle('pinned-uncat-right', pinnedUncatSide === 'right');
+  settingsUpdateController.applyPinnedUncatSide();
 }
-
 function closeSettingsModal() {
-  appSettingsModal?.classList.add('hidden');
+  settingsUpdateController.closeSettingsModal();
 }
-
-function setProxyStatusUI(text, variant = '') {
-  if (!setProxyStatus) return;
-  if (!text) {
-    setProxyStatus.textContent = '';
-    setProxyStatus.className = 'setting-inline-status hidden';
-    return;
-  }
-  setProxyStatus.textContent = text;
-  setProxyStatus.className = `setting-inline-status${variant ? ` ${variant}` : ''}`;
-}
-
 function syncSettingsUI() {
-  if (setLanguageSelect) setLanguageSelect.value = currentLocale;
-  setMapZoom.value = mapZoomSpeed;
-  setColScroll.value = columnScrollSpeed;
-  setMapZoomVal.textContent = Number(mapZoomSpeed).toFixed(2);
-  setColScrollVal.textContent = Number(columnScrollSpeed).toFixed(2) + '×';
-  setUiScale.value = String(uiScale);
-  setColWidth.value = String(columnWidth);
-  if (setPinnedUncatSide) setPinnedUncatSide.value = pinnedUncatSide;
-  setProxyInput.value = config.proxyUrl || '';
-  if (setShowUncatWarning) setShowUncatWarning.checked = !hideUncatWarning;
-  setProxyStatusUI('');
+  settingsUpdateController.syncSettingsUI();
 }
-
-appSettingsBtn.addEventListener('click', () => {
-  syncSettingsUI();
-  appSettingsModal.classList.remove('hidden');
-});
-settingsCloseBtn.addEventListener('click', closeSettingsModal);
-appSettingsModal.addEventListener('click', (e) => {
-  if (e.target === appSettingsModal) closeSettingsModal();
-});
-setLanguageSelect?.addEventListener('change', (e) => changeLanguage(e.target.value));
-
-// Live feedback on drag; persist only when the drag ends (avoids hammering the config file).
-setMapZoom.addEventListener('input', () => {
-  mapZoomSpeed = parseFloat(setMapZoom.value);
-  setMapZoomVal.textContent = mapZoomSpeed.toFixed(2);
-});
-setMapZoom.addEventListener('change', () => {
-  config.mapZoomSpeed = mapZoomSpeed;
-  persistConfig();
-});
-setColScroll.addEventListener('input', () => {
-  columnScrollSpeed = parseFloat(setColScroll.value);
-  setColScrollVal.textContent = columnScrollSpeed.toFixed(2) + '×';
-});
-setColScroll.addEventListener('change', () => {
-  config.columnScrollSpeed = columnScrollSpeed;
-  persistConfig();
-});
-
-setUiScale.addEventListener('change', () => {
-  uiScale = parseFloat(setUiScale.value) || 1;
-  applyUiScale();
-  config.uiScale = uiScale;
-  persistConfig();
-});
-
-setColWidth.addEventListener('change', () => {
-  columnWidth = parseInt(setColWidth.value, 10) || 175;
-  applyColumnWidth();
-  renderColumns();
-  config.columnWidth = columnWidth;
-  persistConfig();
-});
-
-setPinnedUncatSide?.addEventListener('change', () => {
-  pinnedUncatSide = setPinnedUncatSide.value === 'right' ? 'right' : 'left';
-  applyPinnedUncatSide();
-  config.pinnedUncatSide = pinnedUncatSide;
-  persistConfig();
-});
-
-// Only HTTPS through an HTTP proxy (CONNECT) is supported — that covers the Clash
-// 7890 and v2rayN 10809 ports people actually use.
-setProxyInput.addEventListener('change', () => {
-  config.proxyUrl = setProxyInput.value.trim();
-  persistConfig();
-});
-
-setProxyTest.addEventListener('click', async () => {
-  const url = setProxyInput.value.trim();
-  setProxyTest.disabled = true;
-  const testingMsg = t('settings.proxyTesting');
-  setStatus(testingMsg);
-  setProxyStatusUI(testingMsg);
-  try {
-    const result = await window.api.testProxy(url);
-    if (result.ok) {
-      const okMsg = t('settings.proxyOk');
-      setStatus(okMsg, 'success');
-      setProxyStatusUI(okMsg, 'ok');
-    } else {
-      const proxyErr = result.errorCode === 'no_proxy'
-        ? t('settings.proxyEmpty')
-        : (result.error || t('common.unknownError'));
-      const failMsg = t('settings.proxyFail', { error: proxyErr });
-      setStatus(failMsg, 'error');
-      setProxyStatusUI(failMsg, 'error');
-    }
-  } catch (err) {
-    const failMsg = t('settings.proxyFail', { error: err.message });
-    setStatus(failMsg, 'error');
-    setProxyStatusUI(failMsg, 'error');
-  } finally {
-    setProxyTest.disabled = false;
-  }
-});
-
-settingsResetBtn.addEventListener('click', async () => {
-  const confirmed = await showConfirmModal(t('confirm.resetSettings'), true);
-  if (!confirmed) return;
-  mapZoomSpeed = DEFAULT_MAP_ZOOM_SPEED;
-  columnScrollSpeed = DEFAULT_COLUMN_SCROLL_SPEED;
-  uiScale = 1;
-  columnWidth = 175;
-  pinnedUncatSide = 'left';
-  hideUncatWarning = false;
-  uncatWarningDismissedSession = false;
-  config.mapZoomSpeed = mapZoomSpeed;
-  config.columnScrollSpeed = columnScrollSpeed;
-  config.uiScale = uiScale;
-  config.columnWidth = columnWidth;
-  config.pinnedUncatSide = pinnedUncatSide;
-  config.hideUncatWarning = false;
-  applyUiScale();
-  applyColumnWidth();
-  applyPinnedUncatSide();
-  syncSettingsUI();
-  updateUncatWarningBar();
-  persistConfig();
-  renderColumns();
-  setStatus(t('status.settingsReset'), 'success');
-});
-
-setShowUncatWarning?.addEventListener('change', () => {
-  hideUncatWarning = !setShowUncatWarning.checked;
-  if (!hideUncatWarning) uncatWarningDismissedSession = false;
-  persistConfig();
-  updateUncatWarningBar();
-});
 
 // ===== Zone Map Modal (migrated to renderer/src/features/zone-map.ts) =====
 
@@ -7510,123 +6897,34 @@ extensionsModal?.addEventListener('click', (e) => {
   if (e.target === extensionsModal) closeExtensionsModal();
 });
 
-// ===== Dependency graph =====
+// ===== Dependency graph (migrated to renderer/src/features/dependency-graph.ts) =====
 
 const dependencyModal = document.getElementById('dependency-modal');
-const dependencyBody = document.getElementById('dependency-body');
-const dependencySummary = document.getElementById('dependency-summary');
+const dependencyGraphController = window.BeepDependencyGraph.installDependencyGraphFeature({
+  getMods: () => mods,
+  dependencyReport: () => dependencyReport(),
+  computeLoadOrder: () => computeLoadOrder(),
+  isActiveSlot: (mod) => isActiveSlot(mod),
+  uniqueDeps: (mod) => uniqueDeps(mod),
+  findDepMod: (dep) => findDepMod(dep),
+  locateFromHealth: (filename) => locateFromHealth(filename),
+  healthButton: (label, onClick) => healthButton(label, onClick),
+  enableDependenciesForDep: (dep) => enableDependenciesForDep(dep),
+  enableAllDependencies: () => enableAllDependencies(),
+  repairLoadOrder: () => repairLoadOrder(),
+  updateHealthBadge: () => updateHealthBadge(),
+  closeDropdowns: () => closeDropdowns(),
+});
 
 function openDependencyModal() {
-  renderDependencyModal();
-  dependencyModal.classList.remove('hidden');
+  dependencyGraphController.open();
 }
-
 function closeDependencyModal() {
-  dependencyModal.classList.add('hidden');
+  dependencyGraphController.close();
 }
-
 function renderDependencyModal() {
-  if (!dependencyBody || !dependencySummary) return;
-  const report = dependencyReport();
-  dependencySummary.textContent = t('deps.summary', {
-    mods: report.withDeps.length,
-    missing: report.missing.length,
-    inactive: report.inactive.length,
-    order: report.orderIssues.length,
-  });
-  dependencyBody.innerHTML = '';
-
-  const order = computeLoadOrder();
-  const pos = new Map(order.map((filename, index) => [filename, index]));
-  const activeWithDeps = mods
-    .filter(isActiveSlot)
-    .filter((mod) => uniqueDeps(mod).length > 0)
-    .sort((a, b) => (pos.get(a.filename) ?? 0) - (pos.get(b.filename) ?? 0));
-
-  if (activeWithDeps.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'health-empty';
-    empty.textContent = t('deps.empty');
-    dependencyBody.appendChild(empty);
-    return;
-  }
-
-  for (const mod of activeWithDeps) {
-    const group = document.createElement('div');
-    group.className = 'dep-group';
-    const header = document.createElement('button');
-    header.className = 'dep-mod';
-    header.textContent = `${(pos.get(mod.filename) ?? 0) + 1}. ${mod.displayName}`;
-    header.title = t('deps.locateMod');
-    header.addEventListener('click', () => {
-      closeDependencyModal();
-      locateFromHealth(mod.filename);
-    });
-    group.appendChild(header);
-
-    for (const dep of uniqueDeps(mod)) {
-      const depMod = findDepMod(dep);
-      let status = 'ok';
-      if (!depMod) status = 'missing';
-      else if (depMod.filename === mod.filename) status = 'ok';
-      else if (!isActiveSlot(depMod)) status = 'inactive';
-      else if ((pos.get(depMod.filename) ?? -1) > (pos.get(mod.filename) ?? -1)) status = 'order';
-
-      const row = document.createElement('div');
-      row.className = `dep-row dep-${status}`;
-      const icon = document.createElement('span');
-      icon.className = 'dep-icon';
-      icon.textContent = status === 'ok' ? '\u2713'
-        : status === 'missing' ? '\u2715'
-          : status === 'inactive' ? '\u25CB' : '\u2191';
-      const name = document.createElement('span');
-      name.className = 'dep-name';
-      name.textContent = dep;
-      const state = document.createElement('span');
-      state.className = 'dep-state';
-      state.textContent = t(`deps.status.${status}`);
-      row.append(icon, name, state);
-
-      if (status === 'inactive') {
-        row.appendChild(healthButton(t('health.enableDep'), () => {
-          enableDependenciesForDep(dep);
-          updateHealthBadge();
-          renderDependencyModal();
-        }));
-      } else if (depMod) {
-        const locate = document.createElement('button');
-        locate.className = 'btn btn-small health-action';
-        locate.textContent = t('deps.locate');
-        locate.addEventListener('click', () => {
-          closeDependencyModal();
-          locateFromHealth(depMod.filename);
-        });
-        row.appendChild(locate);
-      }
-      group.appendChild(row);
-    }
-    dependencyBody.appendChild(group);
-  }
+  dependencyGraphController.render();
 }
-
-document.getElementById('deps-enable-btn').addEventListener('click', () => {
-  enableAllDependencies();
-  updateHealthBadge();
-  renderDependencyModal();
-});
-document.getElementById('deps-repair-btn').addEventListener('click', () => {
-  repairLoadOrder();
-  updateHealthBadge();
-  renderDependencyModal();
-});
-document.getElementById('dependency-close-btn').addEventListener('click', closeDependencyModal);
-document.getElementById('dependency-graph-btn').addEventListener('click', () => {
-  closeDropdowns();
-  openDependencyModal();
-});
-dependencyModal.addEventListener('click', (e) => {
-  if (e.target === dependencyModal) closeDependencyModal();
-});
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -9959,6 +9257,7 @@ function ensureDefaultCategories() {
 
 const setupLangSelect = document.getElementById('setup-language-select');
 const tutorialLangSelect = document.getElementById('tutorial-language-select');
+const setLanguageSelect = document.getElementById('set-language');
 
 function syncLangSelects(locale) {
   if (setupLangSelect) setupLangSelect.value = locale;

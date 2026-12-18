@@ -28,6 +28,7 @@ export interface CategoryItem {
   id: string;
   name: string;
   color?: string;
+  order?: number;
   collapsed?: boolean;
   mods?: string[];
 }

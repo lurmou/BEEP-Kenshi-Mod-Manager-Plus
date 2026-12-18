@@ -11,9 +11,25 @@ import * as zoneMap from './features/zone-map';
 import * as profiles from './features/profiles';
 import * as workshopImport from './features/workshop-import';
 import * as aiSort from './features/ai-sort';
+import * as modListIO from './features/mod-list-io';
+import * as settingsUpdate from './features/settings-update';
+import * as dependencyGraph from './features/dependency-graph';
 
 export * from './lib/types';
-export { i18n, selection, quickSort, bridge, feedback, zoneMap, profiles, workshopImport, aiSort };
+export {
+  i18n,
+  selection,
+  quickSort,
+  bridge,
+  feedback,
+  zoneMap,
+  profiles,
+  workshopImport,
+  aiSort,
+  modListIO,
+  settingsUpdate,
+  dependencyGraph,
+};
 
 const g = globalThis as Record<string, unknown>;
 g.SUPPORTED_LOCALES = i18n.SUPPORTED_LOCALES;
@@ -37,6 +53,9 @@ g.BeepZoneMap = zoneMap;
 g.BeepProfiles = profiles;
 g.BeepWorkshopImport = workshopImport;
 g.BeepAiSort = aiSort;
+g.BeepModListIO = modListIO;
+g.BeepSettingsUpdate = settingsUpdate;
+g.BeepDependencyGraph = dependencyGraph;
 
 // Install Tauri IPC bridge & native embedded-panel fallback synchronously before app.js runs.
 bridge.installTauriBridge();
