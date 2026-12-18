@@ -166,20 +166,44 @@ async fn check_custom_source(app: &tauri::AppHandle, url: &str) -> Option<Value>
     }))
 }
 
-fn pick_release_zip_url(release: &Value) -> Option<String> {
+/// True when a `-`/`_`/`.`-separated name token starts with `prefix`.
+/// Substring matching is wrong for platform names: `darwin` contains `win`,
+/// so a macOS asset would be picked as the Windows build.
+fn asset_name_has_token_prefix(lower_name: &str, prefix: &str) -> bool {
+    lower_name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| token.starts_with(prefix))
+}
+
+fn pick_release_zip_url_for(release: &Value, windows: bool) -> Option<String> {
     let assets = release.get("assets")?.as_array()?;
     for asset in assets {
         let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let url = asset.get("browser_download_url").and_then(|v| v.as_str())?;
+        // An asset without a download URL is skipped, not fatal to the scan.
+        let Some(url) = asset
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .filter(|u| !u.is_empty())
+        else {
+            continue;
+        };
         let lower = name.to_lowercase();
-        if cfg!(windows) && lower.contains("win") && lower.ends_with(".zip") {
+        if windows && asset_name_has_token_prefix(&lower, "win") && lower.ends_with(".zip") {
             return Some(url.to_string());
         }
-        if !cfg!(windows) && lower.contains("linux") && !lower.ends_with(".sig") && !lower.ends_with(".sha256") {
+        if !windows
+            && asset_name_has_token_prefix(&lower, "linux")
+            && !lower.ends_with(".sig")
+            && !lower.ends_with(".sha256")
+        {
             return Some(url.to_string());
         }
     }
     None
+}
+
+fn pick_release_zip_url(release: &Value) -> Option<String> {
+    pick_release_zip_url_for(release, cfg!(windows))
 }
 
 async fn check_release_api(
@@ -225,18 +249,30 @@ async fn check_github_and_gitee(app: &tauri::AppHandle) -> Option<Value> {
     )
     .await;
 
+    merge_release_results(gh, gitee)
+}
+
+/// Pick the primary release source and its mirror fallback.
+///
+/// A fallback is only ever the *same* version from the other mirror: the
+/// download loop retries the fallback when verification fails, so pointing it
+/// at an older release would silently install that older build instead of
+/// refusing the unverified newer one.
+fn merge_release_results(gh: Option<Value>, gitee: Option<Value>) -> Option<Value> {
     match (gh, gitee) {
         (Some(mut g), Some(gt)) => {
             let g_ver = g.get("latestVersion").and_then(|v| v.as_str()).unwrap_or("");
             let gt_ver = gt.get("latestVersion").and_then(|v| v.as_str()).unwrap_or("");
             let g_url = g.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
             let gt_url = gt.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
-            if compare_versions(gt_ver, g_ver) == std::cmp::Ordering::Greater && !gt_url.is_empty() {
-                let mut out = gt;
-                if !g_url.is_empty() {
-                    out["fallbackUrl"] = json!(g_url);
-                }
-                Some(out)
+            if compare_versions(gt_ver, g_ver) == std::cmp::Ordering::Greater && !gt_url.is_empty()
+            {
+                Some(gt)
+            } else if gt_ver == g_ver && g_url.is_empty() && !gt_url.is_empty() {
+                // Same version but only Gitee carries an installable asset:
+                // it must be primary, the renderer never uses fallbackUrl
+                // as the download target.
+                Some(gt)
             } else {
                 if !gt_url.is_empty() && gt_ver == g_ver {
                     g["fallbackUrl"] = json!(gt_url);
@@ -656,7 +692,10 @@ fn find_app_root(dir: &Path, exe_name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_workshop_path, mark_workshop_managed, WORKSHOP_ITEM_ID};
+    use super::{
+        is_workshop_path, mark_workshop_managed, merge_release_results, pick_release_zip_url_for,
+        WORKSHOP_ITEM_ID,
+    };
     use serde_json::json;
     use std::path::Path;
 
@@ -692,5 +731,93 @@ mod tests {
             .as_str()
             .unwrap()
             .contains(&WORKSHOP_ITEM_ID.to_string()));
+    }
+
+    fn release_with_assets(assets: serde_json::Value) -> serde_json::Value {
+        json!({ "assets": assets })
+    }
+
+    #[test]
+    fn picks_windows_zip_not_darwin_or_signature() {
+        // Healthy shape: the real release layout.
+        let release = release_with_assets(json!([
+            { "name": "BEEP-Plus-1.7.2-win.zip", "browser_download_url": "u-win" },
+            { "name": "BEEP-Plus-1.7.2-win.zip.sha256", "browser_download_url": "u-sha" },
+            { "name": "BEEP-Plus-1.7.2-win.zip.sig", "browser_download_url": "u-sig" },
+        ]));
+        assert_eq!(pick_release_zip_url_for(&release, true).as_deref(), Some("u-win"));
+
+        // `darwin` contains `win` but is the macOS build.
+        let release = release_with_assets(json!([
+            { "name": "BEEP-Plus-1.7.2-darwin.zip", "browser_download_url": "u-mac" },
+            { "name": "BEEP-Plus-1.7.2-windows-x64.zip", "browser_download_url": "u-win" },
+        ]));
+        assert_eq!(pick_release_zip_url_for(&release, true).as_deref(), Some("u-win"));
+
+        // An asset without a download URL does not abort the scan.
+        let release = release_with_assets(json!([
+            { "name": "notes.txt" },
+            { "name": "BEEP-Plus-1.7.2-win64.zip", "browser_download_url": "u-win" },
+        ]));
+        assert_eq!(pick_release_zip_url_for(&release, true).as_deref(), Some("u-win"));
+
+        // No Windows asset at all.
+        let release = release_with_assets(json!([
+            { "name": "BEEP-Plus-1.7.2-linux.zip", "browser_download_url": "u-linux" },
+        ]));
+        assert_eq!(pick_release_zip_url_for(&release, true), None);
+        assert_eq!(
+            pick_release_zip_url_for(&release, false).as_deref(),
+            Some("u-linux")
+        );
+    }
+
+    fn source(version: &str, url: Option<&str>) -> serde_json::Value {
+        json!({ "latestVersion": version, "downloadUrl": url })
+    }
+
+    #[test]
+    fn mirror_fallback_is_only_the_same_version() {
+        // Healthy shape: same version on both mirrors.
+        let merged = merge_release_results(
+            Some(source("1.7.2", Some("u-gh"))),
+            Some(source("1.7.2", Some("u-gitee"))),
+        )
+        .unwrap();
+        assert_eq!(merged["downloadUrl"], json!("u-gh"));
+        assert_eq!(merged["fallbackUrl"], json!("u-gitee"));
+
+        // Gitee newer: no fallback to the older GitHub build, so a failed
+        // verification refuses instead of installing the old version.
+        let merged = merge_release_results(
+            Some(source("1.7.2", Some("u-gh-old"))),
+            Some(source("1.8.0", Some("u-gitee-new"))),
+        )
+        .unwrap();
+        assert_eq!(merged["downloadUrl"], json!("u-gitee-new"));
+        assert!(merged.get("fallbackUrl").is_none());
+
+        // GitHub newer: primary, no older fallback either.
+        let merged = merge_release_results(
+            Some(source("1.8.0", Some("u-gh-new"))),
+            Some(source("1.7.2", Some("u-gitee-old"))),
+        )
+        .unwrap();
+        assert_eq!(merged["downloadUrl"], json!("u-gh-new"));
+        assert!(merged.get("fallbackUrl").is_none());
+
+        // Same version, only Gitee has an asset: Gitee becomes primary.
+        let merged = merge_release_results(
+            Some(source("1.7.2", None)),
+            Some(source("1.7.2", Some("u-gitee"))),
+        )
+        .unwrap();
+        assert_eq!(merged["downloadUrl"], json!("u-gitee"));
+        assert!(merged.get("fallbackUrl").is_none());
+
+        // Single source passes through unchanged.
+        let merged = merge_release_results(Some(source("1.7.2", Some("u-gh"))), None).unwrap();
+        assert_eq!(merged["downloadUrl"], json!("u-gh"));
+        assert!(merge_release_results(None, None).is_none());
     }
 }
