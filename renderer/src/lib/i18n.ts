@@ -1,8 +1,6 @@
-// Simple i18n translation system
-// Loads JSON locale files, provides t(key, params) function,
-// and updateDOM() to refresh all [data-i18n] elements.
+// Strict TypeScript i18n translation engine for BEEP Kenshi Mod Manager Plus.
 
-const SUPPORTED_LOCALES = {
+export const SUPPORTED_LOCALES: Record<string, string> = {
   en: 'English',
   de: 'Deutsch',
   es: 'Español',
@@ -17,20 +15,20 @@ const SUPPORTED_LOCALES = {
 };
 
 let currentLocale = 'en';
-let strings = {};
-let fallbackStrings = {};
+let strings: Record<string, string> = {};
+let fallbackStrings: Record<string, string> = {};
 
-async function loadLocale(locale) {
+async function loadLocale(locale: string): Promise<Record<string, string>> {
   try {
     const resp = await fetch(`locales/${locale}.json`);
-    return await resp.json();
+    return (await resp.json()) as Record<string, string>;
   } catch {
     console.warn(`Failed to load locale: ${locale}`);
     return {};
   }
 }
 
-async function initI18n(locale) {
+export async function initI18n(locale?: string): Promise<void> {
   currentLocale = locale || 'en';
   fallbackStrings = await loadLocale('en');
   if (currentLocale !== 'en') {
@@ -38,35 +36,37 @@ async function initI18n(locale) {
   } else {
     strings = fallbackStrings;
   }
-  document.documentElement.lang = currentLocale;
-  updateDOM();
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = currentLocale;
+    updateDOM();
+  }
 }
 
-async function setLocale(locale) {
+export async function setLocale(locale: string): Promise<void> {
   currentLocale = locale;
   if (locale !== 'en') {
     strings = await loadLocale(locale);
   } else {
     strings = fallbackStrings;
   }
-  document.documentElement.lang = currentLocale;
-  updateDOM();
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = currentLocale;
+    updateDOM();
+  }
 }
 
-// Translate a key with optional interpolation: t('key', { count: 5 })
-// Placeholders in strings use {name} syntax: "Found {count} mods"
-function t(key, params) {
+export function t(key: string | null | undefined, params?: Record<string, string | number>): string {
+  if (!key) return '';
   let str = strings[key] || fallbackStrings[key] || key;
   if (params) {
     for (const [k, v] of Object.entries(params)) {
-      str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), v);
+      str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
     }
   }
   return str;
 }
 
-// Render localized tutorial strings containing only <strong>...</strong> without innerHTML.
-function setFormattedStrongText(el, text) {
+export function setFormattedStrongText(el: Element, text: string | null | undefined): void {
   el.textContent = '';
   const str = String(text || '');
   const parts = str.split(/(<strong>[\s\S]*?<\/strong>)/g);
@@ -82,17 +82,17 @@ function setFormattedStrongText(el, text) {
   }
 }
 
-// Update all DOM elements with data-i18n attribute
-function updateDOM() {
+export function updateDOM(): void {
+  if (typeof document === 'undefined') return;
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const key = el.getAttribute('data-i18n');
     el.textContent = t(key);
   });
-  document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+  document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-i18n-placeholder]').forEach((el) => {
     const key = el.getAttribute('data-i18n-placeholder');
     el.placeholder = t(key);
   });
-  document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+  document.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((el) => {
     const key = el.getAttribute('data-i18n-title');
     el.title = t(key);
   });
@@ -102,6 +102,6 @@ function updateDOM() {
   });
 }
 
-function getCurrentLocale() {
+export function getCurrentLocale(): string {
   return currentLocale;
 }

@@ -1018,5 +1018,19 @@
   "feedback.linkCopied": "Lien copié.",
   "feedback.submitFailed": "Échec de l’envoi",
   "feedback.copyFallback": "Copier Markdown et ouvrir Issues",
-  "feedback.fallbackCopied": "Retour formaté copié dans le presse-papiers."
+  "feedback.fallbackCopied": "Retour formaté copié dans le presse-papiers.",
+  "category.moveToNew": "+ Nouvelle catégorie...",
+  "category.newAndMoveTitle": "Nouvelle catégorie et déplacer ({count})",
+  "category.colorLabel": "Couleur :",
+  "status.createdCategoryAndMoved": "« {name} » créée et {count} mod(s) déplacé(s).",
+  "crashDoctor.exportAiBtn": "Exporter le prompt IA",
+  "crashDoctor.exportAiTitle": "Exporter le diagnostic de crash pour IA",
+  "crashDoctor.exportAiHint": "Nettoyé automatiquement (noms d’utilisateur masqués). Collez-le dans une IA (Gemini, ChatGPT, Claude, DeepSeek) ou un forum pour un guide de réparation étape par étape.",
+  "crashDoctor.copyPrompt": "Copier le prompt",
+  "crashDoctor.copiedPrompt": "Copié ! Collez-le dans un chat IA.",
+  "crashDoctor.saveReport": "Enregistrer .md",
+  "crashDoctor.savedReport": "Rapport de diagnostic enregistré.",
+  "crashDoctor.promptStats": "{chars} car. · ~{tokens} tokens",
+  "profiles.keepOneHint": "Au moins un profil doit être conservé",
+  "embedded.openExternalHint": "Cette page s’ouvre dans le navigateur intégré. Cliquez ici pour l’ouvrir dans votre navigateur système."
 }

@@ -1018,5 +1018,19 @@
   "feedback.linkCopied": "Issue link copied.",
   "feedback.submitFailed": "Submission failed",
   "feedback.copyFallback": "Copy Markdown & Open Issues",
-  "feedback.fallbackCopied": "Formatted feedback copied to clipboard."
+  "feedback.fallbackCopied": "Formatted feedback copied to clipboard.",
+  "category.moveToNew": "+ New Category...",
+  "category.newAndMoveTitle": "New Category & Move ({count})",
+  "category.colorLabel": "Color:",
+  "status.createdCategoryAndMoved": "Created \"{name}\" and moved {count} mod(s).",
+  "crashDoctor.exportAiBtn": "Export AI Fix Prompt",
+  "crashDoctor.exportAiTitle": "Export Crash Diagnosis for AI",
+  "crashDoctor.exportAiHint": "Sanitized automatically (local usernames redacted). Paste into any AI (Gemini, ChatGPT, Claude, DeepSeek) or community forum for step-by-step fix instructions.",
+  "crashDoctor.copyPrompt": "Copy Prompt",
+  "crashDoctor.copiedPrompt": "Copied! Paste into any AI chat.",
+  "crashDoctor.saveReport": "Save .md",
+  "crashDoctor.savedReport": "Saved crash diagnosis report.",
+  "crashDoctor.promptStats": "{chars} chars · ~{tokens} tokens",
+  "profiles.keepOneHint": "At least one profile must remain",
+  "embedded.openExternalHint": "This page opens in the in-app browser. Click here to open it in your system browser instead."
 }

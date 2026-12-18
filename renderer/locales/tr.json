@@ -1018,5 +1018,19 @@
   "feedback.linkCopied": "Bağlantı kopyalandı.",
   "feedback.submitFailed": "Gönderim başarısız",
   "feedback.copyFallback": "Markdown Kopyala ve Issues Aç",
-  "feedback.fallbackCopied": "Biçimlendirilmiş geri bildirim panoya kopyalandı."
+  "feedback.fallbackCopied": "Biçimlendirilmiş geri bildirim panoya kopyalandı.",
+  "category.moveToNew": "+ Yeni Kategori...",
+  "category.newAndMoveTitle": "Yeni Kategori ve Taşı ({count})",
+  "category.colorLabel": "Renk:",
+  "status.createdCategoryAndMoved": "\"{name}\" oluşturuldu ve {count} mod taşındı.",
+  "crashDoctor.exportAiBtn": "YZ Çözüm İstemi Dışa Aktar",
+  "crashDoctor.exportAiTitle": "YZ İçin Çökme Teşhisini Dışa Aktar",
+  "crashDoctor.exportAiHint": "Yerel kullanıcı adları otomatik gizlenir. Adım adım çözüm için herhangi bir YZ (Gemini, ChatGPT, Claude, DeepSeek) veya foruma yapıştırın.",
+  "crashDoctor.copyPrompt": "İstemi Kopyala",
+  "crashDoctor.copiedPrompt": "Kopyalandı! Herhangi bir YZ sohbetine yapıştırın.",
+  "crashDoctor.saveReport": ".md Kaydet",
+  "crashDoctor.savedReport": "Çökme teşhis raporu kaydedildi.",
+  "crashDoctor.promptStats": "{chars} karakter · ~{tokens} token",
+  "profiles.keepOneHint": "En az bir profil kalmalıdır",
+  "embedded.openExternalHint": "Bu sayfa uygulama içi tarayıcıda açılır. Sistem tarayıcısında açmak için buraya tıklayın."
 }

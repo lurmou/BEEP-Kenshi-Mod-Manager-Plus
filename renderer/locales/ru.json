@@ -1018,5 +1018,19 @@
   "feedback.linkCopied": "Ссылка скопирована.",
   "feedback.submitFailed": "Ошибка отправки",
   "feedback.copyFallback": "Скопировать Markdown и открыть Issues",
-  "feedback.fallbackCopied": "Текст отчёта скопирован в буфер обмена."
+  "feedback.fallbackCopied": "Текст отчёта скопирован в буфер обмена.",
+  "category.moveToNew": "+ Новая категория...",
+  "category.newAndMoveTitle": "Новая категория и переместить ({count})",
+  "category.colorLabel": "Цвет:",
+  "status.createdCategoryAndMoved": "Создана категория «{name}», перемещено модов: {count}.",
+  "crashDoctor.exportAiBtn": "Экспорт промпта для ИИ",
+  "crashDoctor.exportAiTitle": "Экспорт диагностики вылета для ИИ",
+  "crashDoctor.exportAiHint": "Пути с именем пользователя скрыты автоматически. Вставьте отчёт в любой ИИ (Gemini, ChatGPT, Claude, DeepSeek) или на форум для пошагового решения.",
+  "crashDoctor.copyPrompt": "Копировать промпт",
+  "crashDoctor.copiedPrompt": "Скопировано! Вставьте в чат с ИИ.",
+  "crashDoctor.saveReport": "Сохранить .md",
+  "crashDoctor.savedReport": "Отчёт диагностики сохранён.",
+  "crashDoctor.promptStats": "{chars} симв. · ~{tokens} токенов",
+  "profiles.keepOneHint": "Должен остаться хотя бы один профиль",
+  "embedded.openExternalHint": "Эта страница открывается во встроенном браузере. Нажмите здесь, чтобы открыть её в системном браузере."
 }
