@@ -25,6 +25,11 @@ export interface ModItem {
   workshopId?: string;
   imagePath?: string;
   __noteShown?: boolean;
+  duplicateGroup?: string;
+  hasPatchRule?: boolean;
+  hasUnpatchedBackup?: boolean;
+  isFixerPatch?: boolean;
+  parseError?: boolean | string;
 }
 
 export interface CategoryItem {
@@ -110,14 +115,20 @@ export interface FeedbackSubmitResponse {
 }
 
 export interface AppConfig {
+  gamePath?: string;
+  steamModsPath?: string;
   kenshiPath?: string;
   workshopPath?: string;
+  kenshiPatcherPath?: string;
   language?: string;
   theme?: string;
   proxyUrl?: string;
   categories?: CategoryItem[];
   modNotes?: Record<string, string>;
   ignoredMods?: string[];
+  workshopSeen?: Record<string, number>;
+  duplicateAcknowledged?: Record<string, string>;
+  dismissedCrashSignature?: string;
   [key: string]: unknown;
 }
 
