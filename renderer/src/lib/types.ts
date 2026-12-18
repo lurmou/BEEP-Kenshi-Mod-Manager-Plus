@@ -26,6 +26,9 @@ export interface ModItem {
   imagePath?: string;
   __noteShown?: boolean;
   duplicateGroup?: string;
+  primaryPath?: string;
+  duplicateCount?: number;
+  duplicates?: string[];
   hasPatchRule?: boolean;
   hasUnpatchedBackup?: boolean;
   isFixerPatch?: boolean;

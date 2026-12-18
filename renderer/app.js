@@ -1734,1405 +1734,168 @@ function showZoneOnMap(zoneFile) {
   zoneMapController.showZoneOnMap(zoneFile);
 }
 
-// ===== Status Bar =====
+// ===== Status Bar, Load Order, Category Helpers, Persist, Undo/Redo & Board Rendering (migrated to renderer/src/features/{state-persist,board}.ts) =====
 
-const toastContainer = document.getElementById('toast-container');
-
-// Transient feedback anchored to the top-right, where every action button lives.
-// The status bar still holds the persistent "what is happening" line.
-function showToast(message, type) {
-  if (!toastContainer || !message) return;
-  while (toastContainer.children.length >= 3) {
-    toastContainer.firstElementChild?.remove();
-  }
-  const el = document.createElement('div');
-  el.className = `toast${type ? ` ${type}` : ''}`;
-  if (type === 'error') el.setAttribute('role', 'alert');
-  el.textContent = message;
-  el.style.cursor = 'pointer';
-  toastContainer.appendChild(el);
-
-  const baseDuration = type === 'error' ? 5200 : 3200;
-  let dismissTimer = null;
-  let removeTimer = null;
-  const dismiss = () => {
-    clearTimeout(dismissTimer);
-    if (el.classList.contains('toast-out')) return;
-    el.classList.add('toast-out');
-    removeTimer = setTimeout(() => el.remove(), 300);
-  };
-  const schedule = (ms) => {
-    clearTimeout(dismissTimer);
-    dismissTimer = setTimeout(dismiss, ms);
-  };
-
-  el.addEventListener('click', () => {
-    clearTimeout(dismissTimer);
-    clearTimeout(removeTimer);
-    el.remove();
-  });
-  el.addEventListener('mouseenter', () => {
-    clearTimeout(dismissTimer);
-  });
-  el.addEventListener('mouseleave', () => {
-    schedule(1600);
-  });
-  schedule(baseDuration);
-}
-
-function setStatus(msg, type) {
-  if (type === 'error') {
-    // Errors stay put: a toast can be missed if the user looked away.
-    statusBar.textContent = msg;
-    statusBar.className = 'status-bar error';
-    showToast(msg, 'error');
-    return;
-  }
-  if (type === 'success') {
-    // Success is transient. Echoing it in the status bar duplicated the toast and
-    // left a stale sentence sitting there for the rest of the session.
-    showToast(msg, 'success');
-    statusBar.textContent = t('status.ready');
-    statusBar.className = 'status-bar';
-    return;
-  }
-  const busy = statusBar.classList.contains('busy');
-  statusBar.textContent = msg;
-  // Progress updates arrive while a long operation runs; they must not drop the
-  // "busy" class or the spinner disappears after the first event.
-  statusBar.className = busy ? 'status-bar busy' : 'status-bar';
-}
-
-// Long operations: spinner in the status bar so "nothing happened" never happens.
-function setBusy(msg) {
-  setStatus(msg);
-  statusBar.classList.add('busy');
-}
-
-function clearBusy() {
-  statusBar.classList.remove('busy');
-}
-
-function updateDepStatus() {
-  let depProblems = 0;
-  const problemMods = new Set();
-  for (const mod of mods) {
-    if (!isActiveSlot(mod)) continue;
-    const deps = (mod.dependencies || []).concat(mod.references || []);
-    for (const dep of deps) {
-      const depMod = findDepMod(dep);
-      if (!depMod || !depMod.active) {
-        depProblems++;
-        problemMods.add(mod.displayName);
-      }
-    }
-  }
-  if (depProblems > 0) {
-    setStatus(t('status.depWarning', { count: depProblems, mods: problemMods.size }), 'error');
-  } else {
-    setStatus(t('status.ready'));
-  }
-}
-
-// ===== Load Order Computation =====
-
-function computeLoadOrder() {
-  const result = [];
-  const seen = new Set();
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-  // Add uncategorized at end
-  sorted.push({ id: UNCATEGORIZED });
-
-  for (const cat of sorted) {
-    const catMods = getModsForCategory(cat.id);
-    for (const mod of catMods) {
-      // mods.cfg stores filenames, so a duplicated name is written once.
-      if (isActiveSlot(mod) && !seen.has(mod.filename)) {
-        seen.add(mod.filename);
-        result.push(mod.filename);
-      }
-    }
-  }
-  return result;
-}
-
-// ===== Category Helpers =====
-
-// categories[].name stays English on purpose: it is the stable key used by the
-// export format, the AI prompt and the auto-sort rules. Only what the user sees is
-// translated. Renaming a category renames the stored value, in which case there is
-// no mapping and the user's own text is shown as-is.
-const CATEGORY_LABEL_KEYS = {
-  'ui, graphics, performance': 'category.ui',
-  'animations': 'category.animations',
-  'new races & race edits': 'category.races',
-  'animals': 'category.animals',
-  'game starts': 'category.gameStarts',
-  'faction edits & additions': 'category.factions',
-  'buildings': 'category.buildings',
-  'armor & weapons': 'category.weapons',
-  'overhauls & world changes': 'category.overhauls',
-  'patches': 'category.patches',
-  'economy': 'category.economy',
-  'translations': 'category.translations',
-  'uncategorized': 'category.uncategorized',
-};
-
-function categoryLabel(cat) {
-  if (!cat) return '';
-  const key = CATEGORY_LABEL_KEYS[String(cat.name || '').toLowerCase().trim()];
-  if (!key) return cat.name;
-  const label = t(key);
-  return label === key ? cat.name : label;
-}
-
-function getModsForCategory(catId, includeIgnored = false) {
-  const catMods = mods.filter((m) => m.category === catId && (includeIgnored || !ignoredMods.has(m.filename)));
-  const orderList = modOrders[catId] || [];
-
-  catMods.sort((a, b) => {
-    const ai = orderList.indexOf(a.filename);
-    const bi = orderList.indexOf(b.filename);
-    // Mods in the order list come first, in that order
-    if (ai >= 0 && bi >= 0) {
-      if (ai !== bi) return ai - bi;
-      // Two copies of one filename share a slot: show the loaded one first.
-      if (!!a.shadowed !== !!b.shadowed) return a.shadowed ? 1 : -1;
-      return 0;
-    }
-    if (ai >= 0) return -1;
-    if (bi >= 0) return 1;
-    return a.displayName.localeCompare(b.displayName);
-  });
-
-  return catMods;
-}
-
-function generateId() {
-  return 'cat-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-}
-
-function randomColor() {
-  const colors = ['#4a9f4a', '#4a6fa5', '#a54a4a', '#a5894a', '#7a4aa5', '#4aa5a5', '#a54a7a', '#6b8f3e'];
-  return colors[Math.floor(Math.random() * colors.length)];
-}
-
-// ===== Persist =====
-
-let lastConfigSaveErrorToastAt = 0;
-
-async function persistConfig() {
-  config.categories = categories;
-  config.modCategories = modCategories;
-  config.modOrders = modOrders;
-  config.modNotes = modNotes;
-  config.ignoredMods = [...ignoredMods];
-  config.autoIgnoredTools = [...autoIgnoredTools];
-  config.duplicatePrimary = duplicatePrimary;
-  config.duplicateAcknowledged = duplicateAcknowledged;
-  config.uncategorizedPinned = uncategorizedPinned;
-  config.pinnedUncatSide = pinnedUncatSide;
-  config.kenshiTheme = document.body.classList.contains('kenshi-theme');
-  config.tutorialDismissed = tutorialDismissed;
-  config.hideUncatWarning = hideUncatWarning;
-  config.verticalLayout = verticalLayout;
-  config.minimizedCategories = [...minimizedCategories];
-  config.detailPanelWidth = detailPanelWidth;
-  config.pinnedPanelWidth = pinnedPanelWidth;
-  // Keep the active profile in sync with the working copy.
-  if (config.profiles && config.activeProfileId && config.profiles[config.activeProfileId]) {
-    const existing = config.profiles[config.activeProfileId];
-    config.profiles[config.activeProfileId] = profileSnapshot(existing.name, existing);
-  }
-  try {
-    await window.api.saveConfig(config);
-  } catch (e) {
-    // A failed save (e.g. the config backup could not be written, so the
-    // backend refused to overwrite the last recoverable copy) must not be
-    // silent: most callers fire and forget. Toast at most once per 10s so
-    // repeated edits do not spam, and keep rejecting for awaiting callers.
-    const now = Date.now();
-    if (now - lastConfigSaveErrorToastAt > 10000) {
-      lastConfigSaveErrorToastAt = now;
-      showToast(t('status.configSaveFailed', { error: String(e) }), 'error');
-    }
-    throw e;
-  }
-}
-
-// ===== Undo & Redo =====
-// Snapshot-based: every mutation below records the previous categories,
-// assignments, orders, notes and per-mod state; Ctrl+Z undoes, Ctrl+Y / Ctrl+Shift+Z redoes.
-
-const undoStack = [];
-const redoStack = [];
-const UNDO_LIMIT = 20;
-const undoBtn = document.getElementById('undo-btn');
-const redoBtn = document.getElementById('redo-btn');
-
-function captureUndoSnapshot() {
-  return {
-    categories: categories.map((c) => ({ ...c })),
-    modCategories: { ...modCategories },
-    modOrders: Object.fromEntries(
-      Object.entries(modOrders).map(([key, list]) => [key, [...list]]),
-    ),
-    modNotes: { ...modNotes },
-    ignoredMods: [...ignoredMods],
-    modState: Object.fromEntries(
-      mods.map((m) => [m.filename, { category: m.category, active: m.active }]),
-    ),
-  };
-}
-
-function restoreUndoSnapshot(snapshot) {
-  categories = snapshot.categories;
-  modCategories = snapshot.modCategories;
-  modOrders = snapshot.modOrders;
-  modNotes = snapshot.modNotes;
-  ignoredMods = new Set(Array.isArray(snapshot.ignoredMods) ? snapshot.ignoredMods : []);
-  for (const mod of mods) {
-    const state = snapshot.modState[mod.filename];
-    if (state) {
-      mod.category = state.category;
-      mod.active = ignoredMods.has(mod.filename) ? false : state.active;
-    }
-  }
-}
-
-function updateUndoRedoButtons() {
-  if (undoBtn) undoBtn.disabled = undoStack.length === 0;
-  if (redoBtn) redoBtn.disabled = redoStack.length === 0;
-}
-
-function markConflictsStale() {
-  if (!conflictData || conflictsStale) return;
-  conflictsStale = true;
-  requestAnimationFrame(() => {
-    if (conflictsStale && tabConflicts?.classList.contains('active')) {
-      renderConflictsTab();
-    }
-  });
-}
-
-function pushUndo() {
-  undoStack.push(captureUndoSnapshot());
-  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
-  redoStack.length = 0;
-  updateUndoRedoButtons();
-}
-
-async function undoLast() {
-  const snapshot = undoStack.pop();
-  if (!snapshot) {
-    setStatus(t('status.nothingToUndo'));
-    updateUndoRedoButtons();
-    return;
-  }
-  redoStack.push(captureUndoSnapshot());
-  if (redoStack.length > UNDO_LIMIT) redoStack.shift();
-  restoreUndoSnapshot(snapshot);
-  markConflictsStale();
-  persistConfig();
-  renderColumns();
-  updateUndoRedoButtons();
-  setStatus(t('status.undone'), 'success');
-}
-
-async function redoLast() {
-  const snapshot = redoStack.pop();
-  if (!snapshot) {
-    setStatus(t('status.nothingToRedo'));
-    updateUndoRedoButtons();
-    return;
-  }
-  undoStack.push(captureUndoSnapshot());
-  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
-  restoreUndoSnapshot(snapshot);
-  markConflictsStale();
-  persistConfig();
-  renderColumns();
-  updateUndoRedoButtons();
-  setStatus(t('status.redone'), 'success');
-}
-
-undoBtn?.addEventListener('click', () => undoLast());
-redoBtn?.addEventListener('click', () => redoLast());
-
-document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-  const key = e.key.toLowerCase();
-  const isUndo = key === 'z' && !e.shiftKey;
-  const isRedo = (key === 'y' && !e.shiftKey) || (key === 'z' && e.shiftKey);
-  if (!isUndo && !isRedo) return;
-  const target = e.target;
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) {
-    return;
-  }
-  e.preventDefault();
-  if (isUndo) undoLast();
-  else redoLast();
+const statePersistController = window.BeepStatePersist.installStatePersistFeature({
+  getMods: () => mods,
+  getSelectedMod: () => selectedMod,
+  setSelectedMod: (m) => { selectedMod = m; },
+  getSelectedMods: () => selectedMods,
+  getLastClickedMod: () => lastClickedMod,
+  setLastClickedMod: (m) => { lastClickedMod = m; },
+  getConfig: () => config,
+  getCategories: () => categories,
+  setCategories: (c) => { categories = c; },
+  getModCategories: () => modCategories,
+  setModCategories: (m) => { modCategories = m; },
+  getModOrders: () => modOrders,
+  setModOrders: (m) => { modOrders = m; },
+  getModNotes: () => modNotes,
+  setModNotes: (m) => { modNotes = m; },
+  getIgnoredMods: () => ignoredMods,
+  setIgnoredMods: (s) => { ignoredMods = s; },
+  getAutoIgnoredTools: () => autoIgnoredTools,
+  getDuplicatePrimary: () => duplicatePrimary,
+  getDuplicateAcknowledged: () => duplicateAcknowledged,
+  getUncategorizedPinned: () => uncategorizedPinned,
+  getPinnedUncatSide: () => pinnedUncatSide,
+  getTutorialDismissed: () => tutorialDismissed,
+  getHideUncatWarning: () => hideUncatWarning,
+  getVerticalLayout: () => verticalLayout,
+  getMinimizedCategories: () => minimizedCategories,
+  getDetailPanelWidth: () => detailPanelWidth,
+  getPinnedPanelWidth: () => pinnedPanelWidth,
+  getConflictData: () => conflictData,
+  getConflictsStale: () => conflictsStale,
+  setConflictsStale: (v) => { conflictsStale = v; },
+  getActiveOnlyFilter: () => activeOnlyFilter,
+  getBoardFilter: () => boardFilter,
+  setBoardFilter: (v) => { boardFilter = v; },
+  getSearchScope: () => searchScope,
+  getUncategorizedId: () => UNCATEGORIZED,
+  getMainScreen: () => mainScreen,
+  getStatusBar: () => statusBar,
+  getContextMenu: () => contextMenu,
+  getModContextMenu: () => modContextMenu,
+  getTabConflicts: () => tabConflicts,
+  getGlobalSearchInput: () => globalSearchInput,
+  isActiveSlot: (m) => isActiveSlot(m),
+  setModActive: (fn, active) => setModActive(fn, active),
+  findDepMod: (dep) => findDepMod(dep),
+  getBoardFilterContext: () => getBoardFilterContext(),
+  updateBoardFilterUI: () => updateBoardFilterUI(),
+  renderConflictsTab: () => renderConflictsTab(),
+  profileSnapshot: (name, existing) => profileSnapshot(name, existing),
+  moveMod: (mod, catId, beforeFn, isBulk) => moveMod(mod, catId, beforeFn, isBulk),
+  hideContextMenu: () => hideContextMenu(),
+  clearDetailBackStack: () => detailPanelController.clearBackStack(),
+  renderColumns: (opts) => renderColumns(opts),
 });
 
-function getAllModsVisualOrder() {
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-  sorted.push({ id: UNCATEGORIZED });
-  const ordered = [];
-  for (const cat of sorted) {
-    for (const m of getModsForCategory(cat.id)) {
-      ordered.push(m.filename);
-    }
-  }
-  return ordered;
-}
+const {
+  showToast,
+  setStatus,
+  setBusy,
+  clearBusy,
+  updateDepStatus,
+  computeLoadOrder,
+  categoryLabel,
+  getModsForCategory,
+  generateId,
+  randomColor,
+  persistConfig,
+  undoStack,
+  redoStack,
+  updateUndoRedoButtons,
+  markConflictsStale,
+  pushUndo,
+  undoLast,
+  redoLast,
+  getAllModsVisualOrder,
+  getVisibleModsInCategory,
+  getSelectedPrimaryMods,
+  setModsActiveBulk,
+  setModsIgnoredBulk,
+  toggleSelectedModsActive,
+  moveModsBulkToCategory,
+  clearMultiSelection,
+  selectAllVisibleInCategory,
+  syncModCategories,
+} = statePersistController;
 
-function getVisibleModsInCategory(catId) {
-  const showIgnored = boardFilter === 'ignored';
-  let list = getModsForCategory(catId, showIgnored);
-  if (activeOnlyFilter && !showIgnored) {
-    list = list.filter((m) => m.active);
-  }
-  if (boardFilter !== 'all') {
-    const ctx = getBoardFilterContext();
-    list = list.filter((m) => window.BeepSelection.modMatchesFacet(m, boardFilter, ctx));
-  }
-  const pinnedQuery = (uncategorizedPinned && catId === UNCATEGORIZED)
-    ? (document.querySelector('#pinned-uncat-panel .pinned-search-input')?.value || '').trim().toLowerCase()
-    : '';
-  const query = pinnedQuery || (globalSearchInput?.value || '').trim().toLowerCase();
-  if (query) {
-    list = list.filter((m) => window.BeepSelection.modMatchesQuery(m, query, modNotes, pinnedQuery ? 'all' : searchScope));
-  }
-  return list;
-}
-
-function getSelectedPrimaryMods() {
-  return window.BeepSelection.dedupePrimaryMods(mods.filter((m) => selectedMods.has(m.filename)));
-}
-
-function setModsActiveBulk(targetMods, turnOn) {
-  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods)
-    .filter((m) => !m.shadowed && !ignoredMods.has(m.filename));
-  if (uniqueTargets.length === 0) return 0;
-  const filenames = uniqueTargets.map((m) => m.filename);
-  const wouldChange = uniqueTargets.some((m) => Boolean(m.active) !== Boolean(turnOn));
-  if (!wouldChange) return 0;
-
-  pushUndo();
-  const { changedCount } = window.BeepSelection.applyBulkActiveState(mods, filenames, turnOn);
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-  setStatus(t(turnOn ? 'status.enabledMods' : 'status.disabledMods', { count: changedCount }), 'success');
-  return changedCount;
-}
-
-function setModsIgnoredBulk(targetMods, shouldIgnore) {
-  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods);
-  const changed = uniqueTargets.filter((m) => ignoredMods.has(m.filename) !== Boolean(shouldIgnore));
-  if (changed.length === 0) return 0;
-
-  pushUndo();
-  for (const mod of changed) {
-    if (shouldIgnore) {
-      ignoredMods.add(mod.filename);
-      setModActive(mod.filename, false);
-      selectedMods.delete(mod.filename);
-      if (selectedMod?.filename === mod.filename) selectedMod = null;
-    } else {
-      ignoredMods.delete(mod.filename);
-    }
-  }
-  if (!shouldIgnore && ignoredMods.size === 0 && boardFilter === 'ignored') {
-    boardFilter = 'all';
-    updateBoardFilterUI();
-  }
-  markConflictsStale();
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-  setStatus(
-    t(shouldIgnore ? 'status.ignoredMods' : 'status.restoredMods', { count: changed.length }),
-    'success',
-  );
-  return changed.length;
-}
-
-function toggleSelectedModsActive() {
-  const selected = getSelectedPrimaryMods();
-  const target = window.BeepSelection.decideBulkToggleTarget(selected);
-  if (target === null) return 0;
-  return setModsActiveBulk(selected, target);
-}
-
-function moveModsBulkToCategory(targetMods, catId) {
-  const uniqueTargets = window.BeepSelection.dedupePrimaryMods(targetMods);
-  if (uniqueTargets.length === 0) return;
-
-  pushUndo();
-  for (const m of uniqueTargets) {
-    moveMod(m, catId, null, true);
-  }
-  syncModCategories();
-  persistConfig();
-  selectedMods.clear();
-  selectedMod = null;
-  lastClickedMod = null;
-  renderColumns();
-
-  const catObj = catId === UNCATEGORIZED
-    ? { id: UNCATEGORIZED, name: 'Uncategorized' }
-    : categories.find((c) => c.id === catId);
-  const label = catObj ? categoryLabel(catObj) : catId;
-  setStatus(t('status.movedMods', { count: uniqueTargets.length, category: label }), 'success');
-}
-
-function clearMultiSelection() {
-  selectedMods.clear();
-  selectedMod = null;
-  lastClickedMod = null;
-  renderColumns();
-}
-
-function selectAllVisibleInCategory(catId) {
-  const visible = catId
-    ? getVisibleModsInCategory(catId)
-    : [...categories.sort((a, b) => a.order - b.order).map((c) => c.id), UNCATEGORIZED]
-      .flatMap((cid) => getVisibleModsInCategory(cid));
-  const unique = window.BeepSelection.dedupePrimaryMods(visible);
-  selectedMods.clear();
-  for (const m of unique) {
-    selectedMods.add(m.filename);
-  }
-  selectedMod = unique[0] || null;
-  lastClickedMod = unique[unique.length - 1] || null;
-  detailPanelController.clearBackStack();
-  renderColumns();
-  if (unique.length > 0) {
-    setStatus(t('status.selectedMods', { count: unique.length }), 'success');
-  }
-}
-
-document.addEventListener('keydown', (e) => {
-  if (mainScreen?.classList.contains('hidden')) return;
-  if (document.querySelector('.modal-overlay:not(.hidden)')) return;
-  const target = e.target;
-  if (
-    target instanceof HTMLInputElement
-    || target instanceof HTMLTextAreaElement
-    || target instanceof HTMLSelectElement
-    || target?.isContentEditable
-  ) {
-    return;
-  }
-
-  if (e.key === 'Escape') {
-    const menuOpen = !contextMenu.classList.contains('hidden') || !modContextMenu.classList.contains('hidden');
-    if (menuOpen) {
-      e.preventDefault();
-      hideContextMenu();
-      return;
-    }
-    if (selectedMods.size > 1) {
-      e.preventDefault();
-      clearMultiSelection();
-    }
-    return;
-  }
-
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
-    e.preventDefault();
-    const targetCat = lastClickedMod?.category || selectedMod?.category || null;
-    selectAllVisibleInCategory(targetCat);
-    return;
-  }
-
-  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === ' ' && selectedMods.size > 0) {
-    if (target instanceof HTMLButtonElement) return;
-    e.preventDefault();
-    toggleSelectedModsActive();
-  }
+const boardController = window.BeepBoard.installBoardFeature({
+  getMods: () => mods,
+  getSelectedMod: () => selectedMod,
+  setSelectedMod: (m) => { selectedMod = m; },
+  getSelectedMods: () => selectedMods,
+  setSelectedMods: (s) => { selectedMods = s; },
+  getLastClickedMod: () => lastClickedMod,
+  setLastClickedMod: (m) => { lastClickedMod = m; },
+  getConfig: () => config,
+  getCategories: () => categories,
+  getModNotes: () => modNotes,
+  getIgnoredMods: () => ignoredMods,
+  getLinkedMods: () => linkedMods,
+  getJustMovedMods: () => justMovedMods,
+  getMinimizedCategories: () => minimizedCategories,
+  getDuplicatePrimary: () => duplicatePrimary,
+  getDuplicateAcknowledged: () => duplicateAcknowledged,
+  getConflictData: () => conflictData,
+  getVerticalLayout: () => verticalLayout,
+  getUncategorizedPinned: () => uncategorizedPinned,
+  getActiveOnlyFilter: () => activeOnlyFilter,
+  getBoardFilter: () => boardFilter,
+  getUncategorizedId: () => UNCATEGORIZED,
+  getColumnsContainer: () => columnsContainer,
+  getColorPicker: () => colorPicker,
+  getGlobalSearchInput: () => globalSearchInput,
+  getTabConflicts: () => tabConflicts,
+  syncDuplicateCategories: () => syncDuplicateCategories(),
+  isActiveSlot: (m) => isActiveSlot(m),
+  findDepMod: (dep) => findDepMod(dep),
+  getBoardFilterContext: () => getBoardFilterContext(),
+  getModsForCategory: (catId, includeIgnored) => getModsForCategory(catId, includeIgnored),
+  getVisibleModsInCategory: (catId) => statePersistController.getVisibleModsInCategory(catId),
+  getAllModsVisualOrder: () => statePersistController.getAllModsVisualOrder(),
+  getSelectedPrimaryMods: () => getSelectedPrimaryMods(),
+  categoryLabel: (cat) => categoryLabel(cat),
+  workshopUpdateFor: (mod) => workshopUpdateFor(mod),
+  getConflictRelationship: (sel, other, c) => getConflictRelationship(sel, other, c),
+  showInputModal: (p, d) => showInputModal(p, d),
+  showConfirmModal: (m, d) => showConfirmModal(m, d),
+  pushUndo: () => pushUndo(),
+  syncModCategories: () => syncModCategories(),
+  persistConfig: () => persistConfig(),
+  loadMods: () => loadMods(),
+  setStatus: (msg, type) => setStatus(msg, type),
+  moveMod: (mod, catId, beforeFn, isBulk) => moveMod(mod, catId, beforeFn, isBulk),
+  toggleModActive: (mod) => toggleModActive(mod),
+  setModsActiveBulk: (list, on) => setModsActiveBulk(list, on),
+  setModsIgnoredBulk: (list, ign) => setModsIgnoredBulk(list, ign),
+  clearMultiSelection: () => clearMultiSelection(),
+  showContextMenu: (x, y, catId) => showContextMenu(x, y, catId),
+  showModContextMenu: (x, y, mod) => showModContextMenu(x, y, mod),
+  clearDetailBackStack: () => detailPanelController.clearBackStack(),
+  updateDetailPanel: () => updateDetailPanel(),
+  updateDepStatus: () => updateDepStatus(),
+  updateHealthBadge: () => updateHealthBadge(),
+  updateActiveOnlyBtn: () => updateActiveOnlyBtn(),
+  updateUncatWarningBar: () => updateUncatWarningBar(),
+  updateSaveStateUI: () => updateSaveStateUI(),
+  updateUndoRedoButtons: () => updateUndoRedoButtons(),
+  updateCollapseAllBtn: () => updateCollapseAllBtn(),
+  updateBoardFilterUI: () => updateBoardFilterUI(),
+  updateConflictsTabBadge: () => updateConflictsTabBadge(),
+  updateExtensionsButtonState: () => updateExtensionsButtonState(),
+  applyGlobalSearchFilter: () => applyGlobalSearchFilter(),
+  renderConflictsTab: () => renderConflictsTab(),
 });
 
-function syncModCategories() {
-  markConflictsStale();
-  // Rebuild modCategories and modOrders from current mod state
-  modCategories = {};
-  for (const mod of mods) {
-    if (mod.category !== UNCATEGORIZED) {
-      modCategories[mod.filename] = mod.category;
-    }
-  }
-  // Rebuild modOrders per category
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-  sorted.push({ id: UNCATEGORIZED });
-  for (const cat of sorted) {
-    const catMods = getModsForCategory(cat.id);
-    // Duplicate copies share a filename; the order list holds one slot.
-    modOrders[cat.id] = [...new Set(catMods.map((m) => m.filename))];
-  }
-}
-
-// ===== Rendering =====
-
-function renderColumns(opts = {}) {
-  // Two copies of one filename must never land in different columns.
-  syncDuplicateCategories();
-  // Preserve scroll position across re-renders
-  const savedScrollTop = columnsContainer.scrollTop;
-  const savedScrollLeft = columnsContainer.scrollLeft;
-  // Also save pinned panel mod list scroll
-  const pinnedModsList = document.querySelector('#pinned-uncat-panel .column-mods');
-  const savedPinnedScroll = pinnedModsList ? pinnedModsList.scrollTop : 0;
-  // Save per-column scroll positions
-  const savedColScrolls = {};
-  for (const col of document.querySelectorAll('.column-mods')) {
-    const catId = col.closest('.category-column')?.dataset.category;
-    if (catId) savedColScrolls[catId] = col.scrollTop;
-  }
-  columnsContainer.innerHTML = '';
-
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-  const allCats = [...sorted, { id: UNCATEGORIZED, name: 'Uncategorized', color: '#555' }];
-
-  // Pre-compute global load order numbers for active mods
-  const globalOrder = {};
-  let orderNum = 1;
-  for (const cat of allCats) {
-    const catMods = getModsForCategory(cat.id);
-    for (const mod of catMods) {
-      if (isActiveSlot(mod)) {
-        globalOrder[mod.filename] = orderNum++;
-      }
-    }
-  }
-
-  // Render columns
-  const pinnedPanel = document.getElementById('pinned-uncat-panel');
-  const pinnedHandle = document.getElementById('pinned-resize-handle');
-  // Preserve search value across re-renders
-  const prevSearch = pinnedPanel.querySelector('.pinned-search-input');
-  const searchVal = prevSearch ? prevSearch.value : '';
-  pinnedPanel.innerHTML = '';
-
-  for (const cat of allCats) {
-    const column = createColumn(cat.id, categoryLabel(cat), cat.color || '#555', globalOrder);
-    if (uncategorizedPinned && cat.id === UNCATEGORIZED) {
-      // Add search filter input
-      const searchBox = document.createElement('div');
-      searchBox.className = 'pinned-search';
-      const searchInput = document.createElement('input');
-      searchInput.type = 'text';
-      searchInput.className = 'pinned-search-input';
-      searchInput.placeholder = t('search.placeholder');
-      searchInput.value = searchVal;
-      searchBox.appendChild(searchInput);
-
-      searchInput.addEventListener('input', () => {
-        const query = searchInput.value.trim().toLowerCase();
-        if (!query && globalSearchInput?.value) {
-          applyGlobalSearchFilter();
-          return;
-        }
-        const cards = pinnedPanel.querySelectorAll('.mod-card');
-        cards.forEach((card) => {
-          const mod = mods.find((m) => m.filename === card.dataset.filename && !m.shadowed)
-            || mods.find((m) => m.filename === card.dataset.filename);
-          const matched = mod
-            ? window.BeepSelection.modMatchesQuery(mod, query, modNotes, 'all')
-            : (card.querySelector('.card-name')?.textContent || '').toLowerCase().includes(query);
-          card.style.display = matched ? '' : 'none';
-        });
-      });
-
-      pinnedPanel.appendChild(searchBox);
-      pinnedPanel.appendChild(column);
-      pinnedPanel.classList.remove('hidden');
-      pinnedHandle.classList.remove('hidden');
-
-      // Apply existing filter
-      if (searchVal) {
-        requestAnimationFrame(() => searchInput.dispatchEvent(new Event('input')));
-      }
-    } else {
-      columnsContainer.appendChild(column);
-    }
-  }
-
-  if (!uncategorizedPinned) {
-    pinnedPanel.classList.add('hidden');
-    pinnedHandle.classList.add('hidden');
-  }
-
-  // Clear just-moved tracking after cards are created
-  justMovedMods.clear();
-
-  // Restore scroll positions after layout (skipped when locateAndSelectMod is scrolling to a target)
-  if (!opts.skipScrollRestore) {
-    requestAnimationFrame(() => {
-      columnsContainer.scrollTop = savedScrollTop;
-      columnsContainer.scrollLeft = savedScrollLeft;
-      // Restore pinned panel scroll
-      const newPinnedMods = document.querySelector('#pinned-uncat-panel .column-mods');
-      if (newPinnedMods) newPinnedMods.scrollTop = savedPinnedScroll;
-      // Restore per-column scroll positions
-      for (const col of document.querySelectorAll('.column-mods')) {
-        const catId = col.closest('.category-column')?.dataset.category;
-        if (catId && savedColScrolls[catId]) col.scrollTop = savedColScrolls[catId];
-      }
-    });
-  }
-
-  updateDetailPanel();
-  updateDepStatus();
-  updateHealthBadge();
-  updateActiveOnlyBtn();
-  updateUncatWarningBar();
-  updateSaveStateUI();
-  updateUndoRedoButtons();
-  updateCollapseAllBtn();
-  updateBoardFilterUI();
-  updateConflictsTabBadge();
-  updateExtensionsButtonState();
-  if (globalSearchInput?.value) applyGlobalSearchFilter();
-}
-
-// ===== Category drag-reorder =====
-// Dragging a column header reorders the categories. Order values are rewritten to
-// 0..n-1 afterwards, the same normalisation the delete path uses, so nothing has to
-// know about gaps.
-let draggingCatId = null;
-
-function reorderCategory(sourceId, targetId, before) {
-  if (!sourceId || !targetId || sourceId === targetId) return;
-  const sorted = [...categories].sort((a, b) => a.order - b.order);
-  const srcIdx = sorted.findIndex((c) => c.id === sourceId);
-  if (srcIdx < 0) return;
-
-  const [moved] = sorted.splice(srcIdx, 1);
-  const dstIdx = sorted.findIndex((c) => c.id === targetId);
-  if (dstIdx < 0) return;
-
-  pushUndo();
-  sorted.splice(before ? dstIdx : dstIdx + 1, 0, moved);
-  sorted.forEach((c, i) => { c.order = i; });
-
-  syncModCategories();
-  persistConfig();
-  renderColumns();
-}
-
-function createColumn(catId, name, color, globalOrder) {
-  const col = document.createElement('div');
-  col.className = 'category-column';
-  col.dataset.category = catId;
-
-  // Header
-  const header = document.createElement('div');
-  header.className = 'column-header';
-  header.style.borderTopColor = color;
-
-  const showIgnored = boardFilter === 'ignored';
-  const catMods = getModsForCategory(catId, showIgnored);
-  const activeInCat = catMods.filter(isActiveSlot);
-  const facetCtx = boardFilter !== 'all' ? getBoardFilterContext() : null;
-  let visibleCatMods = (activeOnlyFilter && !showIgnored) ? catMods.filter((m) => m.active) : catMods;
-  if (facetCtx) {
-    visibleCatMods = visibleCatMods.filter((m) => window.BeepSelection.modMatchesFacet(m, boardFilter, facetCtx));
-  }
-
-  const headerName = document.createElement('span');
-  headerName.className = 'column-header-name';
-  headerName.textContent = name;
-  // Make name clickable to rename (not for uncategorized)
-  if (catId !== UNCATEGORIZED) {
-    headerName.classList.add('column-header-name-editable');
-    headerName.title = t('category.clickRename');
-    headerName.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const cat = categories.find((c) => c.id === catId);
-      if (!cat) return;
-      const newName = await showInputModal(t('category.namePrompt'), cat.name);
-      if (newName && newName.trim()) {
-        pushUndo();
-        cat.name = newName.trim();
-        syncModCategories();
-        persistConfig();
-        renderColumns();
-      }
-    });
-  }
-
-  const headerCount = document.createElement('span');
-  headerCount.className = 'column-header-count';
-  // Duplicate copies share a filename, so count mod slots, not cards.
-  const modCountText = `${new Set(visibleCatMods.map((m) => m.filename)).size}`;
-  if (activeInCat.length > 0) {
-    const first = globalOrder[activeInCat[0].filename];
-    const last = globalOrder[activeInCat[activeInCat.length - 1].filename];
-    headerCount.textContent = `(${modCountText}) #${first}-${last}`;
-  } else {
-    headerCount.textContent = `(${modCountText})`;
-  }
-
-  // Collapse/expand button
-  const minimizeBtn = document.createElement('span');
-  minimizeBtn.className = 'column-move-btn';
-  const isMinimized = minimizedCategories.has(catId);
-  minimizeBtn.textContent = isMinimized ? '+' : '\u2212';
-  minimizeBtn.title = isMinimized ? t('category.expand') : t('category.collapse');
-  minimizeBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (minimizedCategories.has(catId)) {
-      minimizedCategories.delete(catId);
-    } else {
-      minimizedCategories.add(catId);
-    }
-    updateCollapseAllBtn();
-    persistConfig();
-    renderColumns();
-  });
-
-  // Right-click context menu (both regular categories and Uncategorized)
-  header.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    showContextMenu(e.clientX, e.clientY, catId);
-  });
-
-  if (catId !== UNCATEGORIZED) {
-
-    // ---- Drag the header to reorder categories ----
-    header.draggable = true;
-
-    header.addEventListener('dragstart', (e) => {
-      draggingCatId = catId;
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', catId);
-
-      // Same trap as the mod cards: the header sits inside a scrolling area, so the
-      // browser's default drag image becomes the whole column. Build a small one.
-      const ghost = document.createElement('div');
-      ghost.className = 'drag-ghost';
-      ghost.style.width = `${Math.max(120, Math.min(220, header.offsetWidth))}px`;
-      const item = document.createElement('div');
-      item.className = 'drag-ghost-item';
-      item.textContent = name;
-      ghost.appendChild(item);
-      document.body.appendChild(ghost);
-      void ghost.offsetWidth;
-      e.dataTransfer.setDragImage(ghost, 12, 12);
-      setTimeout(() => ghost.remove(), 0);
-
-      requestAnimationFrame(() => col.classList.add('column-dragging'));
-    });
-
-    header.addEventListener('dragover', (e) => {
-      if (!draggingCatId || draggingCatId === catId) return;
-      // Stop the column's own drop handler from treating this as "move mods here".
-      e.preventDefault();
-      e.stopPropagation();
-      e.dataTransfer.dropEffect = 'move';
-      const rect = header.getBoundingClientRect();
-      const before = verticalLayout
-        ? e.clientY < rect.top + rect.height / 2
-        : e.clientX < rect.left + rect.width / 2;
-      col.classList.toggle('drop-before', before);
-      col.classList.toggle('drop-after', !before);
-    });
-
-    header.addEventListener('dragleave', () => {
-      col.classList.remove('drop-before', 'drop-after');
-    });
-
-    header.addEventListener('drop', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const before = col.classList.contains('drop-before');
-      col.classList.remove('drop-before', 'drop-after');
-      const source = draggingCatId;
-      draggingCatId = null;
-      reorderCategory(source, catId, before);
-    });
-
-    header.addEventListener('dragend', () => {
-      draggingCatId = null;
-      col.classList.remove('column-dragging');
-      document.querySelectorAll('.drop-before, .drop-after').forEach((el) => {
-        el.classList.remove('drop-before', 'drop-after');
-      });
-    });
-
-    const headerRow1 = document.createElement('div');
-    headerRow1.className = 'column-header-row';
-    headerRow1.append(headerName, headerCount);
-
-    // Color button
-    const colorBtn = document.createElement('span');
-    colorBtn.className = 'column-move-btn';
-    colorBtn.style.backgroundColor = color;
-    colorBtn.style.width = '16px';
-    colorBtn.style.height = '16px';
-    colorBtn.style.borderRadius = '3px';
-    colorBtn.style.display = 'inline-block';
-    colorBtn.textContent = '';
-    colorBtn.title = t('category.changeColorTooltip');
-    colorBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      colorPicker.value = color;
-      colorPicker.dataset.catId = catId;
-      colorPicker.click();
-    });
-
-    // Only colour and collapse stay on the header. Enabling, reordering and
-    // deleting a category all live in the right-click menu: the header used to
-    // carry six controls and was louder than the mods it described.
-    const headerRow2 = document.createElement('div');
-    headerRow2.className = 'column-header-row';
-    headerRow2.append(colorBtn, minimizeBtn);
-
-    header.append(headerRow1, headerRow2);
-  } else {
-    const headerRow1 = document.createElement('div');
-    headerRow1.className = 'column-header-row';
-    headerRow1.append(headerName, headerCount);
-
-    const headerRow2 = document.createElement('div');
-    headerRow2.className = 'column-header-row';
-    headerRow2.append(minimizeBtn);
-
-    header.append(headerRow1, headerRow2);
-  }
-
-  col.appendChild(header);
-
-  // Mod list
-  const modsList = document.createElement('div');
-  modsList.className = 'column-mods';
-  if (minimizedCategories.has(catId)) modsList.classList.add('hidden');
-  modsList.dataset.category = catId;
-  modsList.addEventListener('click', (e) => {
-    if ((e.target === modsList || e.target.classList.contains('column-empty')) && selectedMods.size > 0) {
-      clearMultiSelection();
-    }
-  });
-
-  for (const mod of visibleCatMods) {
-    modsList.appendChild(createModCard(mod, color, globalOrder));
-  }
-
-  // An empty column used to be a blank rectangle. Say what goes there instead.
-  if (visibleCatMods.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'column-empty';
-    empty.textContent = t(catId === UNCATEGORIZED ? 'category.emptyUncat' : 'category.emptyColumn');
-    modsList.appendChild(empty);
-  }
-
-  // Drop zone for the column (empty area)
-  modsList.addEventListener('dragover', (e) => {
-    if (draggingCatId) return; // reordering a column header, not moving mods
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    // Highlight column when over list whitespace or empty-state hint
-    if (e.target === modsList || e.target.classList.contains('column-empty')) {
-      col.classList.add('drag-over-column');
-    }
-  });
-
-  modsList.addEventListener('dragleave', (e) => {
-    if (e.target === modsList || e.target.classList.contains('column-empty')) {
-      col.classList.remove('drag-over-column');
-    }
-  });
-
-  modsList.addEventListener('drop', (e) => {
-    if (draggingCatId) return;
-    e.preventDefault();
-    col.classList.remove('drag-over-column');
-    const data = e.dataTransfer.getData('text/plain');
-    if (!data) return;
-    const filenames = data.split('\n').filter(Boolean);
-
-    // If dropping on empty area of column (including .column-empty hint), append to end
-    if (e.target === modsList || e.target === col || e.target.classList.contains('column-empty')) {
-      const isBulk = filenames.length > 1;
-      if (isBulk) pushUndo();
-      for (const fn of filenames) {
-        const mod = mods.find((m) => m.filename === fn);
-        if (mod) moveMod(mod, catId, null, isBulk);
-      }
-      if (isBulk) { syncModCategories(); persistConfig(); renderColumns(); }
-    }
-  });
-
-  col.appendChild(modsList);
-  return col;
-}
-
-function createModCard(mod, catColor, globalOrder) {
-  const card = document.createElement('div');
-  card.className = 'mod-card';
-  const modIgnored = ignoredMods.has(mod.filename);
-  card.style.borderLeftColor = catColor;
-  if (!mod.active) card.classList.add('inactive');
-  if (modIgnored) card.classList.add('mod-ignored');
-  const isSelected = selectedMods.has(mod.filename)
-    && (selectedMods.size > 1 || !selectedMod || selectedMod.filename !== mod.filename || selectedMod.filePath === mod.filePath);
-  if (isSelected) card.classList.add('selected');
-
-  // Flash animation for just-moved mods
-  if (justMovedMods.has(mod.filename)) {
-    card.classList.add('mod-placed');
-    card.addEventListener('animationend', () => card.classList.remove('mod-placed'), { once: true });
-  }
-  card.dataset.filename = mod.filename;
-  if (mod.shadowed) card.classList.add('mod-shadowed');
-
-  // Load order number (replaces drag handle)
-  const handle = document.createElement('span');
-  handle.className = 'card-handle';
-  const num = globalOrder[mod.filename];
-  handle.textContent = mod.shadowed ? '\u2014' : (num != null ? num : '');
-  if (mod.shadowed) handle.title = t('duplicate.shadowedHandle');
-
-  // Checkbox
-  const cbWrap = document.createElement('span');
-  cbWrap.className = 'card-checkbox';
-  const cb = document.createElement('input');
-  cb.type = 'checkbox';
-  cb.checked = mod.active;
-  cb.disabled = !!mod.shadowed || modIgnored;
-  if (mod.shadowed) cb.title = t('duplicate.shadowedCheckbox');
-  cb.addEventListener('change', (e) => {
-    e.stopPropagation();
-    if (selectedMods.size > 1 && selectedMods.has(mod.filename)) {
-      setModsActiveBulk(getSelectedPrimaryMods(), cb.checked);
-    } else {
-      toggleModActive(mod);
-    }
-  });
-  cb.addEventListener('click', (e) => e.stopPropagation());
-  cbWrap.appendChild(cb);
-
-  // Name
-  const name = document.createElement('span');
-  name.className = 'card-name';
-  name.textContent = mod.displayName;
-
-  // Source badge
-  const src = document.createElement('span');
-  src.className = 'card-source';
-  const badge = document.createElement('span');
-  badge.className = 'source-badge ' + mod.source;
-  badge.textContent = mod.source;
-  src.appendChild(badge);
-
-  // Link badge for symlinked Steam mods
-  let linkBadge = null;
-  if (mod.source === 'steam' && !mod.shadowed && linkedMods.has(mod.filename)) {
-    linkBadge = document.createElement('span');
-    linkBadge.className = 'link-badge';
-    linkBadge.textContent = '\uD83D\uDD17';
-    linkBadge.title = t('symlinks.linked');
-  }
-
-  // Duplicate-copy marker: one copy is loaded, the other can be promoted.
-  let duplicateBadge = null;
-  if (mod.duplicateGroup) {
-    duplicateBadge = document.createElement('span');
-    duplicateBadge.className = 'duplicate-badge' + (mod.shadowed ? ' shadowed' : '');
-    if (mod.shadowed) {
-      duplicateBadge.textContent = t('duplicate.shadowed');
-      duplicateBadge.title = t('duplicate.shadowedTooltip', { path: mod.primaryPath || '' });
-      duplicateBadge.setAttribute('role', 'button');
-      duplicateBadge.setAttribute('aria-label', duplicateBadge.title);
-      duplicateBadge.tabIndex = 0;
-      duplicateBadge.addEventListener('click', (e) => {
-        e.stopPropagation();
-        useDuplicateCopy(mod);
-      });
-      duplicateBadge.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          e.stopPropagation();
-          useDuplicateCopy(mod);
-        }
-      });
-    } else {
-      duplicateBadge.textContent = t('duplicate.primary', { count: mod.duplicateCount || 2 });
-      duplicateBadge.title = t('duplicate.primaryTooltip', {
-        paths: (mod.duplicates || []).join('\n'),
-      });
-    }
-  }
-
-  // Workshop update marker: the Workshop copy on disk changed since the last check.
-  let updateBadge = null;
-  const updateInfo = workshopUpdateFor(mod);
-  if (updateInfo) {
-    updateBadge = document.createElement('span');
-    updateBadge.className = 'workshop-update-badge';
-    updateBadge.textContent = t('health.updateBadge');
-    updateBadge.title = t('health.updateTooltip', {
-      time: new Date(updateInfo.timeUpdated * 1000).toLocaleString(),
-    });
-    updateBadge.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (mod.url) window.api.openExternal(mod.url).catch(() => {});
-    });
-  }
-
-  // Rule-based KenshiPatcher (.patch) badge.
-  let patchRuleBadge = null;
-  if (mod.hasPatchRule) {
-    patchRuleBadge = document.createElement('span');
-    patchRuleBadge.className = 'patch-rule-badge';
-    patchRuleBadge.textContent = '.patch';
-    patchRuleBadge.title = t('patcher.badgeTooltip');
-  }
-
-  // Conflict indicator + highlight
-  const cardItems = [handle, cbWrap, name];
-  if (duplicateBadge) cardItems.push(duplicateBadge);
-  if (updateBadge) cardItems.push(updateBadge);
-  if (patchRuleBadge) cardItems.push(patchRuleBadge);
-  // Conflict markers stay out of the main list on purpose: an overlap is not an
-  // error, and a number on every card reads as one. The Conflicts tab is the
-  // place to review and resolve them.
-  if (linkBadge) cardItems.push(linkBadge);
-
-  // Note marker — hovering shows the note itself
-  const noteText = (modNotes[mod.filename] || '').trim();
-  if (noteText) {
-    const noteBadge = document.createElement('span');
-    noteBadge.className = 'mod-note-badge';
-    noteBadge.textContent = '\u270E'; // pencil
-    noteBadge.title = noteText;
-    cardItems.push(noteBadge);
-  }
-
-  if (modIgnored) {
-    const restoreBtn = document.createElement('button');
-    restoreBtn.type = 'button';
-    restoreBtn.className = 'btn-restore-inline';
-    restoreBtn.textContent = t('filter.restoreShort');
-    restoreBtn.title = t('context.unignoreMod');
-    restoreBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setModsIgnoredBulk([mod], false);
-    });
-    cardItems.push(restoreBtn);
-  }
-
-  cardItems.push(src);
-  card.append(...cardItems);
-
-  // Highlight mods this selection conflicts with
-  if (selectedMod && conflictData && selectedMod.filePath !== mod.filePath) {
-    const selConflicts = conflictData.modConflicts[selectedMod.filename];
-    if (selConflicts) {
-      const relationship = getConflictRelationship(selectedMod.filename, mod.filename, selConflicts);
-      if (relationship === 'overwriting') {
-        card.classList.add('conflict-highlight-green');
-        card.title = t('conflicts.relationshipSelectedWins');
-      } else if (relationship === 'overwritten') {
-        card.classList.add('conflict-highlight-red');
-        card.title = t('conflicts.relationshipThisWins');
-      } else if (relationship === 'dead') {
-        card.classList.add('conflict-highlight-yellow');
-        card.title = t('conflicts.relationshipDead');
-      }
-    }
-  }
-
-  // Dependency warnings — all problems highlighted in red
-  if (isActiveSlot(mod)) {
-    const modDeps = (mod.dependencies || []).concat(mod.references || []);
-    if (modDeps.length > 0) {
-      const problems = [];
-
-      for (const dep of modDeps) {
-        const depMod = findDepMod(dep);
-        if (!depMod) {
-          // Missing: dependency not installed at all
-          problems.push(`${dep} — ${t('deps.notInstalled')}`);
-        } else if (!depMod.active) {
-          // Inactive: dependency exists but is disabled
-          problems.push(`${dep} — ${t('deps.notActive')}`);
-        } else if (globalOrder[mod.filename] && globalOrder[depMod.filename]
-            && globalOrder[mod.filename] < globalOrder[depMod.filename]) {
-          // Wrong order: this mod loads before its dependency
-          problems.push(`${dep} — ${t('deps.loadsAfter')}`);
-        }
-      }
-
-      if (problems.length > 0) {
-        card.classList.add('dep-highlight-red');
-        card.title = [card.title, problems.join('\n')].filter(Boolean).join('\n');
-      }
-    }
-  }
-
-  // Click to select (with multi-select support)
-  card.addEventListener('click', (e) => {
-    if (e.shiftKey && lastClickedMod) {
-      // Shift+click: range select visible mods within the same category
-      const visibleFilenames = [...new Set(getVisibleModsInCategory(mod.category).map((m) => m.filename))];
-      const additive = Boolean(e.ctrlKey || e.metaKey);
-      selectedMods = window.BeepSelection.computeShiftRange(
-        visibleFilenames,
-        lastClickedMod.filename,
-        mod.filename,
-        selectedMods,
-        additive,
-      );
-      selectedMod = mod;
-      if (!visibleFilenames.includes(lastClickedMod.filename)) {
-        lastClickedMod = mod;
-      }
-    } else if (e.ctrlKey || e.metaKey) {
-      // Ctrl+click: toggle individual selection
-      const res = window.BeepSelection.toggleCtrlSelection(
-        selectedMods,
-        mod.filename,
-        selectedMod ? selectedMod.filename : null,
-      );
-      selectedMods = res.selected;
-      selectedMod = res.primaryFilename
-        ? (mods.find((m) => m.filename === res.primaryFilename && !m.shadowed)
-          || mods.find((m) => m.filename === res.primaryFilename)
-          || null)
-        : null;
-      if (selectedMods.has(mod.filename)) {
-        lastClickedMod = mod;
-      } else if (selectedMod) {
-        lastClickedMod = selectedMod;
-      } else {
-        lastClickedMod = null;
-      }
-    } else {
-      // Normal click: single select
-      selectedMods.clear();
-      selectedMods.add(mod.filename);
-      selectedMod = mod;
-      lastClickedMod = mod;
-    }
-    detailPanelController.clearBackStack();
-    renderColumns();
-    if (tabConflicts.classList.contains('active')) renderConflictsTab();
-    updateConflictsTabBadge();
-  });
-
-  // Right-click to assign category / enable / disable (bulk if multi-selected)
-  card.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    // If right-clicking a non-selected mod, switch selection to it
-    if (!selectedMods.has(mod.filename)) {
-      selectedMods.clear();
-      selectedMods.add(mod.filename);
-      selectedMod = mod;
-      lastClickedMod = mod;
-      renderColumns();
-    }
-    showModContextMenu(e.clientX, e.clientY, mod);
-  });
-
-  // Drag
-  card.draggable = true;
-
-  card.addEventListener('dragstart', (e) => {
-    e.dataTransfer.effectAllowed = 'move';
-
-    const isMulti = selectedMods.has(mod.filename) && selectedMods.size > 1;
-    const orderedSelection = isMulti
-      ? window.BeepSelection.orderFilenamesByGlobalOrder([...selectedMods], getAllModsVisualOrder())
-      : [mod.filename];
-    e.dataTransfer.setData('text/plain', orderedSelection.join('\n'));
-
-    // Always build our own drag image. Falling back to the browser default made the
-    // ghost an image of the whole scrolling column: the card sits inside .column-mods
-    // (overflow-y: auto), and Chromium snapshots that scroll container, not the card.
-    const names = orderedSelection.slice(0, 5).map((fn) => {
-      const m = mods.find((x) => x.filename === fn);
-      return m ? m.displayName : fn;
-    });
-
-    const ghost = document.createElement('div');
-    ghost.className = 'drag-ghost';
-    ghost.style.width = `${Math.max(140, card.offsetWidth)}px`;
-    if (isMulti) {
-      const badge = document.createElement('div');
-      badge.className = 'drag-ghost-badge';
-      badge.textContent = t('drag.movingCount', { count: orderedSelection.length });
-      ghost.appendChild(badge);
-    }
-    for (const n of names) {
-      const item = document.createElement('div');
-      item.className = 'drag-ghost-item';
-      item.textContent = n;
-      ghost.appendChild(item);
-    }
-    if (isMulti && orderedSelection.length > 5) {
-      const more = document.createElement('div');
-      more.className = 'drag-ghost-more';
-      more.textContent = t('drag.more', { count: orderedSelection.length - 5 });
-      ghost.appendChild(more);
-    }
-
-    document.body.appendChild(ghost);
-    void ghost.offsetWidth; // force layout so the browser can snapshot it
-    e.dataTransfer.setDragImage(ghost, 12, 12);
-
-    // Remove only after the drag image has been taken. Removing inside the same
-    // frame (rAF) lets Chromium fall back to a full-page snapshot.
-    setTimeout(() => ghost.remove(), 0);
-
-    requestAnimationFrame(() => {
-      if (isMulti) {
-        const selectedSet = new Set(orderedSelection);
-        document.querySelectorAll('.mod-card').forEach((el) => {
-          if (selectedSet.has(el.dataset.filename)) el.classList.add('dragging');
-        });
-      } else {
-        card.classList.add('dragging');
-      }
-    });
-  });
-
-  card.addEventListener('dragend', () => {
-    document.querySelectorAll('.mod-card.dragging, .drag-over-card, .drag-over-column, .drop-above, .drop-below').forEach((el) => {
-      el.classList.remove('dragging', 'drag-over-card', 'drag-over-column', 'drop-above', 'drop-below');
-    });
-  });
-
-  card.addEventListener('dragover', (e) => {
-    if (draggingCatId) return; // reordering a column header
-    e.preventDefault();
-    e.stopPropagation();
-    e.dataTransfer.dropEffect = 'move';
-    // Show insertion indicator based on cursor position (top/bottom half)
-    const rect = card.getBoundingClientRect();
-    const midY = rect.top + rect.height / 2;
-    card.classList.remove('drop-above', 'drop-below');
-    if (e.clientY < midY) {
-      card.classList.add('drop-above');
-    } else {
-      card.classList.add('drop-below');
-    }
-  });
-
-  card.addEventListener('dragleave', () => {
-    card.classList.remove('drop-above', 'drop-below');
-  });
-
-  card.addEventListener('drop', (e) => {
-    if (draggingCatId) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const droppedAbove = card.classList.contains('drop-above');
-    card.classList.remove('drop-above', 'drop-below');
-    const data = e.dataTransfer.getData('text/plain');
-    if (!data) return;
-    const filenames = data.split('\n').filter(Boolean);
-    if (filenames.length === 0 || (filenames.length === 1 && filenames[0] === mod.filename)) return;
-
-    // Compute insertion anchor once BEFORE moving any dragged mod so multi-drag
-    // dropped below a target card preserves the dragged items' relative order.
-    const movingSet = new Set(filenames);
-    let insertBefore = null;
-    if (droppedAbove) {
-      insertBefore = mod.filename;
-    } else {
-      const catMods = getModsForCategory(mod.category);
-      const targetIdx = catMods.findIndex((m) => m.filename === mod.filename);
-      for (let i = targetIdx + 1; i < catMods.length; i += 1) {
-        if (!movingSet.has(catMods[i].filename)) {
-          insertBefore = catMods[i].filename;
-          break;
-        }
-      }
-    }
-
-    const isBulk = filenames.length > 1;
-    if (isBulk) pushUndo();
-    for (const fn of filenames) {
-      const draggedMod = mods.find((m) => m.filename === fn);
-      if (draggedMod && draggedMod.filename !== mod.filename) {
-        moveMod(draggedMod, mod.category, insertBefore, isBulk);
-      }
-    }
-    if (isBulk) { syncModCategories(); persistConfig(); renderColumns(); }
-  });
-
-  return card;
-}
-
-// Promote another copy of a duplicated .mod filename: remember the choice, then
-// repoint (or create) Mods/<name> at that folder so the game loads it. A local
-// folder with that name cannot be overridden — the command reports localCopy.
-async function useDuplicateCopy(mod) {
-  if (!mod.shadowed) return;
-  const key = mod.filename.toLowerCase();
-  const previousChoice = duplicatePrimary[key];
-  const restoreChoice = () => {
-    if (previousChoice === undefined) delete duplicatePrimary[key];
-    else duplicatePrimary[key] = previousChoice;
-  };
-
-  // Optimistic until the link exists; reverted on failure so the UI never
-  // claims a copy is loaded when the link still points elsewhere.
-  duplicatePrimary[key] = mod.filePath;
-  try {
-    const result = await window.api.setDuplicatePrimary({
-      gamePath: config.gamePath,
-      filename: mod.filename,
-      filePath: mod.filePath,
-    });
-    if (result.needsAdmin) {
-      const restart = await showConfirmModal(
-        t('status.duplicateNeedsAdmin') + '\n\n' + t('confirm.adminRelaunch'),
-        false,
-      );
-      if (restart) {
-        // Finish the switch automatically after the elevated restart.
-        config.pendingDuplicateSwitch = {
-          gamePath: config.gamePath,
-          filename: mod.filename,
-          filePath: mod.filePath,
-          duplicateGroup: mod.duplicateGroup || '',
-          previousPrimary: previousChoice,
-        };
-        await persistConfig();
-        window.api.relaunchAsAdmin();
-      } else {
-        restoreChoice();
-        await persistConfig();
-        setStatus(t('status.duplicateSwitchCancelled'), 'error');
-      }
-      return;
-    }
-    if (!result.ok) {
-      restoreChoice();
-      await persistConfig();
-      setStatus(result.localCopy
-        ? t('status.duplicateLocalCopy')
-        : t('status.duplicateSwitchError', { error: result.error || '' }), 'error');
-      return;
-    }
-    if (mod.duplicateGroup) {
-      // The user made a choice; stop flagging this group until it changes again.
-      duplicateAcknowledged[mod.duplicateGroup] = mod.filePath;
-    }
-    await persistConfig();
-    await loadMods();
-    setStatus(t('status.duplicateSwitched', { name: mod.displayName }), 'success');
-  } catch (err) {
-    restoreChoice();
-    await persistConfig();
-    setStatus(t('status.duplicateSwitchError', { error: err.message }), 'error');
-  }
-}
+const {
+  renderColumns,
+  reorderCategory,
+  useDuplicateCopy,
+} = boardController;
 
 // ===== Health Center, Extensions, AutoFix, Crash Doctor & Unilang (migrated to renderer/src/features/{extensions,health-center}.ts) =====
 
