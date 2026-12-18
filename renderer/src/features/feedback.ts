@@ -74,7 +74,7 @@ function ensureErrorListeners(): void {
 
 export function scrubFeedbackText(text: string): string {
   return String(text || '')
-    .replace(/([A-Za-z]:\\Users\\)[^\\/\r\n"']+/gi, '$1%USER%')
+    .replace(/([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\r\n"']+/gi, '$1%USER%')
     .replace(/(\/Users\/|\/home\/)[^/\r\n"']+/g, '$1~')
     .replace(/\b(gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED_TOKEN]');
 }
