@@ -1595,16 +1595,55 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
     return String(input || '').replace(/([A-Za-z]:[\\/]+Users[\\/]+)([^\\/]+)/gi, '$1<USER>');
   }
 
+  function resolveCrashReplyLanguage(): string {
+    const configLang = String(deps.getConfig()?.language || '').trim();
+    const uiLocale = (configLang && configLang.toLowerCase() !== 'auto')
+      ? configLang
+      : (getCurrentLocale() || (typeof navigator !== 'undefined' ? navigator.language : '') || 'en');
+    const sysLang = typeof navigator !== 'undefined' ? String(navigator.language || '').trim() : '';
+    let tag = uiLocale.replace('_', '-');
+    if (tag.toLowerCase() === 'zh' && /^zh[-_](tw|hk|mo|hant)/i.test(sysLang)) {
+      tag = 'zh-TW';
+    } else if (tag.toLowerCase() === 'zh') {
+      tag = 'zh-CN';
+    }
+    const lower = tag.toLowerCase();
+    const names: Record<string, string> = {
+      'en': 'English',
+      'zh-cn': 'Simplified Chinese',
+      'zh-tw': 'Traditional Chinese',
+      'zh': 'Chinese',
+      'de': 'German',
+      'es': 'Spanish',
+      'fr': 'French',
+      'ja': 'Japanese',
+      'ko': 'Korean',
+      'pl': 'Polish',
+      'pt': 'Portuguese',
+      'pt-br': 'Brazilian Portuguese',
+      'ru': 'Russian',
+      'tr': 'Turkish',
+    };
+    const base = lower.split('-')[0];
+    const name = names[lower] || names[base];
+    return name ? `${name} (${tag})` : tag;
+  }
+
   function buildCrashAiPrompt(): string {
     const report = crashReport;
+    const replyLang = resolveCrashReplyLanguage();
     const lines: string[] = [];
 
-    lines.push(t('crashDoctor.promptHeading'));
+    lines.push('# Kenshi Crash Diagnosis Package (Exported by BEEP Kenshi Mod Manager Plus)');
     lines.push('');
-    lines.push(t('crashDoctor.promptIntro'));
+    lines.push('Act as an expert Kenshi modding & crash troubleshooter. Analyze the sanitized crash dump metadata, diagnostic findings, active load order, and log tails below:');
+    lines.push('1. Separate genuine fatal root causes from routine non-fatal engine noise (e.g. missing distant meshes in `kenshi_info.log`).');
+    lines.push('2. Rank the top 1-3 most likely root causes with concrete evidence (DLL, stack frames, exception code, OGRE error, or mod interaction).');
+    lines.push('3. Provide a **concrete, step-by-step fix checklist** (exact mod to disable or replace, load-order adjustment, RE_Kenshi plugin DLL or shader cache action). Avoid generic filler like "reinstall the game".');
+    lines.push(`4. Write your response in ${replyLang}.`);
 
     lines.push('');
-    lines.push(t('crashDoctor.promptSectionSummary'));
+    lines.push('## 1. Crash Summary');
     if (report?.dumpFile) lines.push(`- Dump: \`${report.dumpFile}\``);
     if (report?.dumpModifiedMs) {
       lines.push(`- Time: ${new Date(report.dumpModifiedMs).toISOString()}`);
@@ -1617,9 +1656,9 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
 
     const findings = report?.findings || [];
     lines.push('');
-    lines.push(t('crashDoctor.promptSectionFindings', { count: findings.length }));
+    lines.push(`## 2. Diagnostic Findings (${findings.length})`);
     if (findings.length === 0) {
-      lines.push(t('crashDoctor.promptNoFindings'));
+      lines.push('- (No automated finding matched; focus on log tails and active load order below.)');
     } else {
       for (const f of findings) {
         const sev = (f.severity || 'info').toUpperCase();
@@ -1647,7 +1686,7 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
     for (const c of deps.getCategories()) catNameById.set(c.id, c.name);
 
     lines.push('');
-    lines.push(t('crashDoctor.promptSectionLoadOrder', { count: activeOrder.length }));
+    lines.push(`## 3. Active Load Order (${activeOrder.length} mods)`);
     if (autofixReport && (autofixReport.totalDanglingRefs ?? 0) > 0) {
       lines.push(`- Dangling References (AutoFix): ${autofixReport.totalDanglingRefs}`);
     }
@@ -1669,7 +1708,7 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
     const kenshiTail = report?.kenshiLogTail || [];
     if (kenshiTail.length > 0) {
       lines.push('');
-      lines.push(t('crashDoctor.promptSectionKenshiLog'));
+      lines.push('## 4. kenshi.log Tail');
       lines.push('```text');
       for (const l of kenshiTail.slice(-25)) lines.push(sanitizeCrashPath(l));
       lines.push('```');
@@ -1678,7 +1717,7 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
     const reTail = report?.reKenshiLogTail || [];
     if (reTail.length > 0) {
       lines.push('');
-      lines.push(t('crashDoctor.promptSectionReKenshiLog'));
+      lines.push('## 5. RE_Kenshi_log.txt Tail');
       lines.push('```text');
       for (const l of reTail.slice(-25)) lines.push(sanitizeCrashPath(l));
       lines.push('```');

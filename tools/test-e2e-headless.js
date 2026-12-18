@@ -1911,6 +1911,13 @@ async function run() {
       const textarea = modal.querySelector('.crash-ai-modal-textarea');
       if (!textarea) throw new Error('Missing prompt preview textarea in #crash-ai-export-modal');
       const prompt = textarea.value || '';
+      if (!prompt.includes('# Kenshi Crash Diagnosis Package')) throw new Error('Prompt template must stay neutral English');
+      if (!prompt.includes('## 1. Crash Summary') || !prompt.includes('## 3. Active Load Order')) {
+        throw new Error('Prompt section headings must stay neutral English');
+      }
+      if (!/Write your response in .+/.test(prompt)) {
+        throw new Error('Prompt must include dynamic response language instruction');
+      }
       if (!prompt.includes('crashDump1.0.68.dmp')) throw new Error('Prompt missing dump filename');
       if (!prompt.includes('0xE06D7363')) throw new Error('Prompt missing exception code');
       if (!prompt.includes('KEO.dll')) throw new Error('Prompt missing crash DLL finding');

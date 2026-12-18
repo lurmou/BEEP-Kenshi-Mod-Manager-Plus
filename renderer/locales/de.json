@@ -1030,13 +1030,5 @@
   "crashDoctor.copiedPrompt": "Kopiert! Einfach in einen KI-Chat einfügen.",
   "crashDoctor.saveReport": "Als .md speichern",
   "crashDoctor.savedReport": "Absturzdiagnosebericht gespeichert.",
-  "crashDoctor.promptStats": "{chars} Zeichen · ~{tokens} Tokens",
-  "crashDoctor.promptHeading": "# Kenshi Absturzdiagnose-Paket (Exportiert von BEEP Kenshi Mod Manager Plus)",
-  "crashDoctor.promptIntro": "Handle als erfahrener Kenshi-Modding- und Absturz-Experte. Analysiere die folgenden bereinigten Crash-Dump-Metadaten, Befunde, Logs und die aktive Ladereihenfolge:\n1. Trenne echte fatale Ursachen von normalem Engine-Rauschen (`kenshi_info.log`).\n2. Nenne die 1-3 wahrscheinlichsten Ursachen mit konkreten Belegen (DLL, Stack-Frames, Fehlercode, OGRE-Fehler oder Mod-Konflikt).\n3. Erstelle eine **konkrete Schritt-für-Schritt-Reparaturliste** (Mod deaktivieren/ersetzen, Ladereihenfolge anpassen, RE_Kenshi-DLL/Shader-Cache). Keine pauschalen Tipps wie \"Spiel neu installieren\".",
-  "crashDoctor.promptSectionSummary": "## 1. Absturz-Zusammenfassung",
-  "crashDoctor.promptSectionFindings": "## 2. Diagnose-Befunde ({count})",
-  "crashDoctor.promptNoFindings": "- (Kein automatischer Treffer; bitte Log-Auszüge und Ladereihenfolge unten prüfen.)",
-  "crashDoctor.promptSectionLoadOrder": "## 3. Aktive Ladereihenfolge ({count} Mods)",
-  "crashDoctor.promptSectionKenshiLog": "## 4. kenshi.log Auszug",
-  "crashDoctor.promptSectionReKenshiLog": "## 5. RE_Kenshi_log.txt Auszug"
+  "crashDoctor.promptStats": "{chars} Zeichen · ~{tokens} Tokens"
 }

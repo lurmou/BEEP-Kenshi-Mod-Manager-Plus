@@ -1030,13 +1030,5 @@
   "crashDoctor.copiedPrompt": "Скопировано! Вставьте в чат с ИИ.",
   "crashDoctor.saveReport": "Сохранить .md",
   "crashDoctor.savedReport": "Отчёт диагностики сохранён.",
-  "crashDoctor.promptStats": "{chars} симв. · ~{tokens} токенов",
-  "crashDoctor.promptHeading": "# Пакет диагностики вылета Kenshi (экспорт из BEEP Kenshi Mod Manager Plus)",
-  "crashDoctor.promptIntro": "Выступи в роли эксперта по модам и диагностике вылетов Kenshi. Проанализируй очищенные метаданные дампа, найденные проблемы, логи и активный порядок загрузки:\n1. Отдели реальные фатальные причины вылета от обычного шума движка (`kenshi_info.log`).\n2. Назови 1–3 наиболее вероятные причины с конкретными уликами (DLL, стек вызовов, код исключения, ошибка OGRE или конфликт модов).\n3. Дай **конкретный пошаговый план исправления** (какой мод отключить/заменить, как поменять порядок загрузки, что сделать с DLL RE_Kenshi или кэшем шейдеров). Не давай общих советов вроде «переустановите игру».",
-  "crashDoctor.promptSectionSummary": "## 1. Сводка вылета",
-  "crashDoctor.promptSectionFindings": "## 2. Результаты диагностики ({count})",
-  "crashDoctor.promptNoFindings": "- (Автоматических совпадений нет; проанализируйте хвосты логов и порядок загрузки ниже.)",
-  "crashDoctor.promptSectionLoadOrder": "## 3. Активный порядок загрузки ({count} модов)",
-  "crashDoctor.promptSectionKenshiLog": "## 4. Конец kenshi.log",
-  "crashDoctor.promptSectionReKenshiLog": "## 5. Конец RE_Kenshi_log.txt"
+  "crashDoctor.promptStats": "{chars} симв. · ~{tokens} токенов"
 }

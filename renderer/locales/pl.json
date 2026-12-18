@@ -1030,13 +1030,5 @@
   "crashDoctor.copiedPrompt": "Skopiowano! Wklej do czatu AI.",
   "crashDoctor.saveReport": "Zapisz .md",
   "crashDoctor.savedReport": "Zapisano raport diagnozy awarii.",
-  "crashDoctor.promptStats": "{chars} znaków · ~{tokens} tokenów",
-  "crashDoctor.promptHeading": "# Pakiet Diagnostyki Awarii Kenshi (Wyeksportowany przez BEEP Kenshi Mod Manager Plus)",
-  "crashDoctor.promptIntro": "Wciel się w eksperta od modowania i diagnozowania awarii Kenshi. Przeanalizuj poniższe oczyszczone dane zrzutu, wyniki, logi oraz aktywną kolejność ładowania:\n1. Oddziel prawdziwe przyczyny krytycznych awarii od zwykłego szumu silnika (`kenshi_info.log`).\n2. Wymień 1–3 najbardziej prawdopodobne przyczyny z konkretnymi dowodami (DLL, stos wywołań, kod wyjątku, błąd OGRE lub konflikt modów).\n3. Podaj **konkretną listę naprawczą krok po kroku** (który mod wyłączyć/zastąpić, jak zmienić kolejność, co zrobić z DLL RE_Kenshi lub pamięcią shaderów). Unikaj ogólników typu „przeinstaluj grę”.",
-  "crashDoctor.promptSectionSummary": "## 1. Podsumowanie awarii",
-  "crashDoctor.promptSectionFindings": "## 2. Wyniki diagnostyki ({count})",
-  "crashDoctor.promptNoFindings": "- (Brak automatycznych trafień; skup się na końcówkach logów i kolejności ładowania poniżej.)",
-  "crashDoctor.promptSectionLoadOrder": "## 3. Aktywna kolejność ładowania ({count} modów)",
-  "crashDoctor.promptSectionKenshiLog": "## 4. Końcówka kenshi.log",
-  "crashDoctor.promptSectionReKenshiLog": "## 5. Końcówka RE_Kenshi_log.txt"
+  "crashDoctor.promptStats": "{chars} znaków · ~{tokens} tokenów"
 }

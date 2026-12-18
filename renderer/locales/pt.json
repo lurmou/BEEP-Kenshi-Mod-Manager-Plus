@@ -1030,13 +1030,5 @@
   "crashDoctor.copiedPrompt": "Copiado! Cole em qualquer chat de IA.",
   "crashDoctor.saveReport": "Salvar .md",
   "crashDoctor.savedReport": "Relatório de diagnóstico salvo.",
-  "crashDoctor.promptStats": "{chars} caracteres · ~{tokens} tokens",
-  "crashDoctor.promptHeading": "# Pacote de Diagnóstico de Falha do Kenshi (Exportado pelo BEEP Kenshi Mod Manager Plus)",
-  "crashDoctor.promptIntro": "Atue como especialista em mods e solução de falhas do Kenshi. Analise os metadados do dump, achados, logs e ordem de carregamento ativa abaixo:\n1. Separe causas fatais reais do ruído comum do motor (`kenshi_info.log`).\n2. Liste as 1–3 causas mais prováveis com evidências específicas (DLL, stack frames, código de exceção, erro OGRE ou conflito de mods).\n3. Forneça um **checklist passo a passo concreto** (mod a desativar/substituir, ajuste na ordem de carga, ação em DLL do RE_Kenshi ou cache de shaders). Evite conselhos genéricos como \"reinstale o jogo\".",
-  "crashDoctor.promptSectionSummary": "## 1. Resumo da falha",
-  "crashDoctor.promptSectionFindings": "## 2. Achados do diagnóstico ({count})",
-  "crashDoctor.promptNoFindings": "- (Nenhum achado automático; concentre-se nos logs e na ordem de carregamento abaixo.)",
-  "crashDoctor.promptSectionLoadOrder": "## 3. Ordem de carregamento ativa ({count} mods)",
-  "crashDoctor.promptSectionKenshiLog": "## 4. Final de kenshi.log",
-  "crashDoctor.promptSectionReKenshiLog": "## 5. Final de RE_Kenshi_log.txt"
+  "crashDoctor.promptStats": "{chars} caracteres · ~{tokens} tokens"
 }

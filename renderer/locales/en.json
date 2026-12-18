@@ -1030,13 +1030,5 @@
   "crashDoctor.copiedPrompt": "Copied! Paste into any AI chat.",
   "crashDoctor.saveReport": "Save .md",
   "crashDoctor.savedReport": "Saved crash diagnosis report.",
-  "crashDoctor.promptStats": "{chars} chars · ~{tokens} tokens",
-  "crashDoctor.promptHeading": "# Kenshi Crash Diagnosis Package (Exported by BEEP Kenshi Mod Manager Plus)",
-  "crashDoctor.promptIntro": "Act as an expert Kenshi modding & crash troubleshooter. Analyze the sanitized crash dump metadata, findings, logs, and active load order below:\n1. Separate genuine fatal root causes from routine non-fatal engine noise (e.g. `kenshi_info.log` missing distant meshes).\n2. Rank the top 1-3 most likely root causes with specific evidence (DLL, stack frames, exception code, OGRE error, or mod interaction).\n3. Provide a **concrete, step-by-step fix checklist** (exact mod to disable/replace, load-order adjustment, RE_Kenshi DLL/shader cache action). Avoid generic filler like \"reinstall the game\".",
-  "crashDoctor.promptSectionSummary": "## 1. Crash Summary",
-  "crashDoctor.promptSectionFindings": "## 2. Diagnostic Findings ({count})",
-  "crashDoctor.promptNoFindings": "- (No automated finding matched; focus on log tails and load order below.)",
-  "crashDoctor.promptSectionLoadOrder": "## 3. Active Load Order ({count} mods)",
-  "crashDoctor.promptSectionKenshiLog": "## 4. kenshi.log Tail",
-  "crashDoctor.promptSectionReKenshiLog": "## 5. RE_Kenshi_log.txt Tail"
+  "crashDoctor.promptStats": "{chars} chars · ~{tokens} tokens"
 }
