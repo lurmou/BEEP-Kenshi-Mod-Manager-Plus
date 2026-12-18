@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "クラッシュ診断レポートを保存しました。",
   "crashDoctor.promptStats": "{chars} 文字 · 約 {tokens} トークン",
   "profiles.keepOneHint": "プロファイルは少なくとも1つ残す必要があります",
-  "embedded.openExternalHint": "このページはアプリ内ブラウザで開かれます。表示されない場合はここをクリックしてシステムブラウザで開いてください。"
+  "embedded.openExternalHint": "このページはアプリ内ブラウザで開かれます。表示されない場合はここをクリックしてシステムブラウザで開いてください。",
+  "tag.menuLabel": "関連カラータグ:",
+  "tag.newCustomTitle": "関連カラータグを作成",
+  "tag.labelPlaceholder": "ラベル名（任意・例: 戦闘セット）",
+  "tag.clearTags": "タグをクリア",
+  "tag.chipTooltip": "カラータグ — ホバーで関連Modを強調、クリックで絞り込み",
+  "tag.chipTooltipNamed": "カラータグ「{name}」— ホバーで関連Modを強調、クリックで絞り込み",
+  "tag.filterShort": "カラータグ",
+  "tag.filterSectionTitle": "関連カラータグ",
+  "tag.statusApplied": "{count} 個の Mod にカラータグを設定しました。",
+  "tag.statusRemoved": "{count} 個の Mod からカラータグを解除しました。",
+  "tag.statusCleared": "{count} 個の Mod のタグをクリアしました。"
 }

@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "Rapport de diagnostic enregistré.",
   "crashDoctor.promptStats": "{chars} car. · ~{tokens} tokens",
   "profiles.keepOneHint": "Au moins un profil doit être conservé",
-  "embedded.openExternalHint": "Cette page s’ouvre dans le navigateur intégré. Cliquez ici pour l’ouvrir dans votre navigateur système."
+  "embedded.openExternalHint": "Cette page s’ouvre dans le navigateur intégré. Cliquez ici pour l’ouvrir dans votre navigateur système.",
+  "tag.menuLabel": "Étiquette couleur :",
+  "tag.newCustomTitle": "Nouvelle étiquette couleur",
+  "tag.labelPlaceholder": "Nom facultatif (ex. Pack Combat)",
+  "tag.clearTags": "Effacer les étiquettes",
+  "tag.chipTooltip": "Étiquette couleur — survolez pour surligner les mods liés, cliquez pour filtrer",
+  "tag.chipTooltipNamed": "Étiquette « {name} » — survolez pour surligner, cliquez pour filtrer",
+  "tag.filterShort": "Étiquette",
+  "tag.filterSectionTitle": "ÉTIQUETTES COULEUR",
+  "tag.statusApplied": "Étiquette couleur appliquée à {count} mod(s).",
+  "tag.statusRemoved": "Étiquette couleur retirée de {count} mod(s).",
+  "tag.statusCleared": "Étiquettes effacées sur {count} mod(s)."
 }

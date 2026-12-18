@@ -46,6 +46,12 @@ export interface CategoryItem {
   mods?: string[];
 }
 
+export interface ModTagDef {
+  id: string;
+  color: string;
+  label?: string;
+}
+
 export interface GlobalModSlot {
   filename: string;
   category: string;
@@ -130,6 +136,8 @@ export interface AppConfig {
   proxyUrl?: string;
   categories?: CategoryItem[];
   modNotes?: Record<string, string>;
+  modTagDefs?: ModTagDef[];
+  modTags?: Record<string, string[]>;
   ignoredMods?: string[];
   workshopSeen?: Record<string, number>;
   duplicateAcknowledged?: Record<string, string>;

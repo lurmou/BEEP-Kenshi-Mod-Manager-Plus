@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "Absturzdiagnosebericht gespeichert.",
   "crashDoctor.promptStats": "{chars} Zeichen · ~{tokens} Tokens",
   "profiles.keepOneHint": "Mindestens ein Profil muss erhalten bleiben",
-  "embedded.openExternalHint": "Diese Seite wird im integrierten Browser geöffnet. Hier klicken, um sie stattdessen im Systembrowser zu öffnen."
+  "embedded.openExternalHint": "Diese Seite wird im integrierten Browser geöffnet. Hier klicken, um sie stattdessen im Systembrowser zu öffnen.",
+  "tag.menuLabel": "Verknüpfungs-Farbtag:",
+  "tag.newCustomTitle": "Neuer Verknüpfungs-Farbtag",
+  "tag.labelPlaceholder": "Optionaler Name (z. B. Kampf-Set)",
+  "tag.clearTags": "Tags entfernen",
+  "tag.chipTooltip": "Farbtag — hovern zum Hervorheben verknüpfter Mods, klicken zum Filtern",
+  "tag.chipTooltipNamed": "Farbtag „{name}“ — hovern zum Hervorheben, klicken zum Filtern",
+  "tag.filterShort": "Farbtag",
+  "tag.filterSectionTitle": "VERKNÜPFUNGS-FARBTAGS",
+  "tag.statusApplied": "Farbtag auf {count} Mod(s) angewendet.",
+  "tag.statusRemoved": "Farbtag von {count} Mod(s) entfernt.",
+  "tag.statusCleared": "Tags von {count} Mod(s) entfernt."
 }

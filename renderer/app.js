@@ -10,6 +10,9 @@ let categories = []; // { id, name, color, order }
 let modCategories = {}; // filename -> categoryId
 let modOrders = {}; // categoryId -> [filename, ...]
 let modNotes = {}; // filename -> free-text note ("load above X, below Y")
+let modTagDefs = []; // { id, color, label? } custom link color tags
+let modTags = {}; // filename -> tagId[]
+let activeTagFilter = null; // tagId | null
 let ignoredMods = new Set(); // filenames excluded from management & mods.cfg
 let autoIgnoredTools = new Set(); // lowercase filenames already auto-ignored once
 let contextTarget = null; // category id for context menu
@@ -155,6 +158,12 @@ const workspaceShellController = window.BeepWorkspaceShell.installWorkspaceShell
   setModOrders: (m) => { modOrders = m; },
   getModNotes: () => modNotes,
   setModNotes: (m) => { modNotes = m; },
+  getModTagDefs: () => modTagDefs,
+  setModTagDefs: (d) => { modTagDefs = d; },
+  getModTags: () => modTags,
+  setModTags: (m) => { modTags = m; },
+  getActiveTagFilter: () => activeTagFilter,
+  setActiveTagFilter: (id) => { activeTagFilter = id; },
   getIgnoredMods: () => ignoredMods,
   setIgnoredMods: (s) => { ignoredMods = s; },
   getAutoIgnoredTools: () => autoIgnoredTools,
@@ -485,6 +494,12 @@ const statePersistController = window.BeepStatePersist.installStatePersistFeatur
   setModOrders: (m) => { modOrders = m; },
   getModNotes: () => modNotes,
   setModNotes: (m) => { modNotes = m; },
+  getModTagDefs: () => modTagDefs,
+  setModTagDefs: (d) => { modTagDefs = d; },
+  getModTags: () => modTags,
+  setModTags: (m) => { modTags = m; },
+  getActiveTagFilter: () => activeTagFilter,
+  setActiveTagFilter: (id) => { activeTagFilter = id; },
   getIgnoredMods: () => ignoredMods,
   setIgnoredMods: (s) => { ignoredMods = s; },
   getAutoIgnoredTools: () => autoIgnoredTools,
@@ -567,6 +582,10 @@ const boardController = window.BeepBoard.installBoardFeature({
   getConfig: () => config,
   getCategories: () => categories,
   getModNotes: () => modNotes,
+  getModTagDefs: () => modTagDefs,
+  getModTags: () => modTags,
+  getActiveTagFilter: () => activeTagFilter,
+  setActiveTagFilter: (id) => { activeTagFilter = id; },
   getIgnoredMods: () => ignoredMods,
   getLinkedMods: () => linkedMods,
   getJustMovedMods: () => justMovedMods,
@@ -924,6 +943,13 @@ const modActionsController = window.BeepModActions.installModActionsFeature({
   getConfig: () => config,
   getMods: () => mods,
   getCategories: () => categories,
+  getModTagDefs: () => modTagDefs,
+  setModTagDefs: (d) => { modTagDefs = d; },
+  getModTags: () => modTags,
+  setModTags: (m) => { modTags = m; },
+  getActiveTagFilter: () => activeTagFilter,
+  setActiveTagFilter: (id) => { activeTagFilter = id; },
+  updateBoardFilterUI: () => updateBoardFilterUI(),
   setCategories: (next) => { categories = next; },
   getModCategories: () => modCategories,
   setModCategories: (next) => { modCategories = next; },

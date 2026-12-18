@@ -3,8 +3,8 @@
 // Extracted from renderer/app.js (Batch 3G)
 
 import { initI18n, setLocale, t } from '../lib/i18n';
-import { arraysEqual, dedupePrimaryMods, modMatchesFacet, modMatchesQuery } from '../lib/selection';
-import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope } from '../lib/types';
+import { arraysEqual, dedupePrimaryMods, modMatchesFacet, modMatchesQuery, resolveAllModTagDefs } from '../lib/selection';
+import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope, ModTagDef } from '../lib/types';
 import { withBusyButton, type ConfirmModalOptions } from './modals-ui';
 
 export const DEFAULT_CATEGORIES: Array<{ name: string; color: string }> = [
@@ -60,6 +60,12 @@ export interface WorkspaceShellDeps {
   setModOrders: (map: Record<string, string[]>) => void;
   getModNotes: () => Record<string, string>;
   setModNotes: (map: Record<string, string>) => void;
+  getModTagDefs: () => ModTagDef[];
+  setModTagDefs: (defs: ModTagDef[]) => void;
+  getModTags: () => Record<string, string[]>;
+  setModTags: (map: Record<string, string[]>) => void;
+  getActiveTagFilter: () => string | null;
+  setActiveTagFilter: (tagId: string | null) => void;
   getIgnoredMods: () => Set<string>;
   setIgnoredMods: (set: Set<string>) => void;
   getAutoIgnoredTools: () => Set<string>;
@@ -594,6 +600,11 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
     const activeParts: string[] = [];
     if (scope !== 'all') activeParts.push(t(scopeMeta.key));
     if (facet !== 'all') activeParts.push(t(facetMeta.key));
+    const activeTagId = deps.getActiveTagFilter();
+    if (activeTagId) {
+      const def = resolveAllModTagDefs(deps.getModTagDefs()).find((d) => d.id === activeTagId);
+      activeParts.push(def?.label || t('tag.filterShort'));
+    }
 
     const isFiltered = activeParts.length > 0;
     boardFilterBtn?.classList.toggle('filter-active', isFiltered);
@@ -684,7 +695,59 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
     }
     boardFilterPopover.appendChild(facetList);
 
-    if (deps.getSearchScope() !== 'all' || deps.getBoardFilter() !== 'all' || deps.getActiveOnlyFilter()) {
+    const modTagsMap = deps.getModTags();
+    const usedTagCounts = new Map<string, number>();
+    for (const m of primaryMods) {
+      if (ignored.has(m.filename)) continue;
+      const list = modTagsMap[m.filename];
+      if (!Array.isArray(list)) continue;
+      for (const id of list) {
+        usedTagCounts.set(id, (usedTagCounts.get(id) || 0) + 1);
+      }
+    }
+    if (usedTagCounts.size > 0) {
+      const div2 = document.createElement('div');
+      div2.className = 'filter-divider';
+      boardFilterPopover.appendChild(div2);
+
+      const tagTitle = document.createElement('div');
+      tagTitle.className = 'filter-section-title';
+      tagTitle.textContent = t('tag.filterSectionTitle');
+      boardFilterPopover.appendChild(tagTitle);
+
+      const tagChips = document.createElement('div');
+      tagChips.className = 'filter-scope-chips';
+      const activeTagId = deps.getActiveTagFilter();
+      for (const def of resolveAllModTagDefs(deps.getModTagDefs())) {
+        const cnt = usedTagCounts.get(def.id) || 0;
+        if (cnt === 0 && activeTagId !== def.id) continue;
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'filter-chip filter-tag-chip' + (activeTagId === def.id ? ' active' : '');
+        chip.dataset.tagFilter = def.id;
+        const dot = document.createElement('span');
+        dot.className = 'mod-tag-dot';
+        dot.style.backgroundColor = def.color;
+        chip.appendChild(dot);
+        chip.appendChild(document.createTextNode(`${def.label || t('tag.filterShort')} (${cnt})`));
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deps.setActiveTagFilter(deps.getActiveTagFilter() === def.id ? null : def.id);
+          updateBoardFilterUI();
+          renderBoardFilterPopover();
+          deps.renderColumns();
+        });
+        tagChips.appendChild(chip);
+      }
+      boardFilterPopover.appendChild(tagChips);
+    }
+
+    if (
+      deps.getSearchScope() !== 'all'
+      || deps.getBoardFilter() !== 'all'
+      || deps.getActiveOnlyFilter()
+      || Boolean(deps.getActiveTagFilter())
+    ) {
       const footer = document.createElement('div');
       footer.className = 'filter-popover-footer';
       const resetBtn = document.createElement('button');
@@ -695,6 +758,7 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
         e.stopPropagation();
         deps.setSearchScope('all');
         deps.setBoardFilter('all');
+        deps.setActiveTagFilter(null);
         if (deps.getActiveOnlyFilter()) {
           deps.setActiveOnlyFilter(false);
           deps.updateActiveOnlyBtn();
@@ -1201,6 +1265,8 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
       deps.setModCategories((cfg.modCategories as Record<string, string>) || {});
       deps.setModOrders((cfg.modOrders as Record<string, string[]>) || {});
       deps.setModNotes(cfg.modNotes || {});
+      deps.setModTagDefs(Array.isArray(cfg.modTagDefs) ? cfg.modTagDefs : []);
+      deps.setModTags(cfg.modTags && typeof cfg.modTags === 'object' ? cfg.modTags : {});
       deps.setIgnoredMods(new Set(Array.isArray(cfg.ignoredMods) ? cfg.ignoredMods : []));
       deps.setAutoIgnoredTools(
         new Set(

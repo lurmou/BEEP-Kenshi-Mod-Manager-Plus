@@ -9,7 +9,7 @@ import {
   modMatchesFacet,
   modMatchesQuery,
 } from '../lib/selection';
-import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope } from '../lib/types';
+import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope, ModTagDef } from '../lib/types';
 
 export const CATEGORY_LABEL_KEYS: Record<string, string> = {
   'ui, graphics, performance': 'category.ui',
@@ -49,6 +49,8 @@ export interface UndoSnapshot {
   modCategories: Record<string, string>;
   modOrders: Record<string, string[]>;
   modNotes: Record<string, string>;
+  modTagDefs: ModTagDef[];
+  modTags: Record<string, string[]>;
   ignoredMods: string[];
   modState: Record<string, { category: string | undefined; active: boolean | undefined }>;
 }
@@ -69,6 +71,10 @@ export interface StatePersistDeps {
   setModOrders: (map: Record<string, string[]>) => void;
   getModNotes: () => Record<string, string>;
   setModNotes: (map: Record<string, string>) => void;
+  getModTagDefs: () => ModTagDef[];
+  setModTagDefs: (defs: ModTagDef[]) => void;
+  getModTags: () => Record<string, string[]>;
+  setModTags: (map: Record<string, string[]>) => void;
   getIgnoredMods: () => Set<string>;
   setIgnoredMods: (set: Set<string>) => void;
   getAutoIgnoredTools: () => Set<string>;
@@ -284,6 +290,8 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
     config.modCategories = deps.getModCategories();
     config.modOrders = deps.getModOrders();
     config.modNotes = deps.getModNotes();
+    config.modTagDefs = deps.getModTagDefs();
+    config.modTags = deps.getModTags();
     config.ignoredMods = [...deps.getIgnoredMods()];
     config.autoIgnoredTools = [...deps.getAutoIgnoredTools()];
     config.duplicatePrimary = deps.getDuplicatePrimary();
@@ -329,6 +337,10 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
         Object.entries(deps.getModOrders()).map(([key, list]) => [key, [...list]]),
       ),
       modNotes: { ...deps.getModNotes() },
+      modTagDefs: deps.getModTagDefs().map((d) => ({ ...d })),
+      modTags: Object.fromEntries(
+        Object.entries(deps.getModTags()).map(([fn, list]) => [fn, [...list]]),
+      ),
       ignoredMods: [...deps.getIgnoredMods()],
       modState: Object.fromEntries(
         deps.getMods().map((m) => [m.filename, { category: m.category, active: m.active }]),
@@ -341,6 +353,12 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
     deps.setModCategories(snapshot.modCategories);
     deps.setModOrders(snapshot.modOrders);
     deps.setModNotes(snapshot.modNotes);
+    deps.setModTagDefs(Array.isArray(snapshot.modTagDefs) ? snapshot.modTagDefs.map((d) => ({ ...d })) : []);
+    deps.setModTags(
+      snapshot.modTags && typeof snapshot.modTags === 'object'
+        ? Object.fromEntries(Object.entries(snapshot.modTags).map(([fn, list]) => [fn, [...list]]))
+        : {},
+    );
     const nextIgnored = new Set(Array.isArray(snapshot.ignoredMods) ? snapshot.ignoredMods : []);
     deps.setIgnoredMods(nextIgnored);
     for (const mod of deps.getMods()) {

@@ -6,10 +6,12 @@ import {
   computeShiftRange,
   modMatchesFacet,
   modMatchesQuery,
+  modMatchesTag,
   orderFilenamesByGlobalOrder,
+  resolveAllModTagDefs,
   toggleCtrlSelection,
 } from '../lib/selection';
-import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem } from '../lib/types';
+import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem, ModTagDef } from '../lib/types';
 
 export interface BoardFeatureDeps {
   getMods: () => ModItem[];
@@ -22,6 +24,10 @@ export interface BoardFeatureDeps {
   getConfig: () => AppConfig;
   getCategories: () => CategoryItem[];
   getModNotes: () => Record<string, string>;
+  getModTagDefs: () => ModTagDef[];
+  getModTags: () => Record<string, string[]>;
+  getActiveTagFilter: () => string | null;
+  setActiveTagFilter: (tagId: string | null) => void;
   getIgnoredMods: () => Set<string>;
   getLinkedMods: () => Set<string>;
   getJustMovedMods: () => Set<string>;
@@ -90,6 +96,35 @@ type AnyApi = Record<string, (...args: unknown[]) => unknown>;
 export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
   const api = () => (window as unknown as { api?: AnyApi }).api;
   let draggingCatId: string | null = null;
+
+  function highlightLinkedTag(tagId: string | null, tagColor?: string): void {
+    document.querySelectorAll<HTMLElement>('.mod-card.tag-linked-highlight').forEach((el) => {
+      el.classList.remove('tag-linked-highlight');
+      el.style.removeProperty('--linked-tag-color');
+    });
+    document.querySelectorAll<HTMLElement>('.category-column.tag-linked-col-hint').forEach((el) => {
+      el.classList.remove('tag-linked-col-hint');
+      el.style.removeProperty('--linked-tag-color');
+    });
+    if (!tagId) return;
+    const color = tagColor
+      || resolveAllModTagDefs(deps.getModTagDefs()).find((d) => d.id === tagId)?.color
+      || '#38a3b8';
+    document.querySelectorAll<HTMLElement>('.mod-card[data-tags]').forEach((el) => {
+      const tags = (el.dataset.tags || '').split(' ').filter(Boolean);
+      if (tags.includes(tagId)) {
+        el.classList.add('tag-linked-highlight');
+        el.style.setProperty('--linked-tag-color', color);
+      }
+    });
+    document.querySelectorAll<HTMLElement>('.category-column[data-col-tags]').forEach((colEl) => {
+      const colTags = (colEl.dataset.colTags || '').split(' ').filter(Boolean);
+      if (colTags.includes(tagId) && colEl.querySelector('.column-mods.hidden')) {
+        colEl.classList.add('tag-linked-col-hint');
+        colEl.style.setProperty('--linked-tag-color', color);
+      }
+    });
+  }
 
   function reorderCategory(sourceId: string | null, targetId: string, before: boolean): void {
     if (!sourceId || !targetId || sourceId === targetId) return;
@@ -301,6 +336,58 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
       noteBadge.textContent = '\u270E';
       noteBadge.title = noteText;
       cardItems.push(noteBadge);
+    }
+
+    const modTagsMap = deps.getModTags();
+    const assignedTagIds = Array.isArray(modTagsMap[mod.filename]) ? modTagsMap[mod.filename] : [];
+    if (assignedTagIds.length > 0) {
+      const tagDefMap = new Map(resolveAllModTagDefs(deps.getModTagDefs()).map((d) => [d.id, d]));
+      const validTags = assignedTagIds
+        .map((id) => tagDefMap.get(id))
+        .filter((d): d is ModTagDef => Boolean(d));
+      if (validTags.length > 0) {
+        card.dataset.tags = validTags.map((d) => d.id).join(' ');
+        const tagGroup = document.createElement('span');
+        tagGroup.className = 'mod-tag-group';
+        const activeTagId = deps.getActiveTagFilter();
+        for (const tagDef of validTags) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'mod-tag-chip' + (tagDef.label ? ' has-label' : '') + (activeTagId === tagDef.id ? ' active' : '');
+          chip.dataset.tagId = tagDef.id;
+          chip.style.setProperty('--tag-color', tagDef.color);
+
+          const dot = document.createElement('span');
+          dot.className = 'mod-tag-dot';
+          dot.style.backgroundColor = tagDef.color;
+          chip.appendChild(dot);
+
+          if (tagDef.label) {
+            const lbl = document.createElement('span');
+            lbl.className = 'mod-tag-label';
+            lbl.textContent = tagDef.label;
+            chip.appendChild(lbl);
+          }
+
+          chip.title = tagDef.label
+            ? t('tag.chipTooltipNamed', { name: tagDef.label })
+            : t('tag.chipTooltip');
+          chip.setAttribute('aria-label', chip.title);
+
+          chip.addEventListener('mouseenter', () => highlightLinkedTag(tagDef.id, tagDef.color));
+          chip.addEventListener('mouseleave', () => highlightLinkedTag(null));
+          chip.addEventListener('click', (e) => {
+            e.stopPropagation();
+            highlightLinkedTag(null);
+            const cur = deps.getActiveTagFilter();
+            deps.setActiveTagFilter(cur === tagDef.id ? null : tagDef.id);
+            deps.updateBoardFilterUI();
+            renderColumns();
+          });
+          tagGroup.appendChild(chip);
+        }
+        cardItems.push(tagGroup);
+      }
     }
 
     if (modIgnored) {
@@ -567,9 +654,25 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
     const catMods = deps.getModsForCategory(catId, showIgnored);
     const activeInCat = catMods.filter((m) => deps.isActiveSlot(m));
     const facetCtx = boardFilter !== 'all' ? deps.getBoardFilterContext() : null;
+    const modTagsMap = deps.getModTags();
+    const activeTagFilter = deps.getActiveTagFilter();
     let visibleCatMods = (deps.getActiveOnlyFilter() && !showIgnored) ? catMods.filter((m) => m.active) : catMods;
     if (facetCtx) {
       visibleCatMods = visibleCatMods.filter((m) => modMatchesFacet(m, boardFilter, facetCtx));
+    }
+    if (activeTagFilter) {
+      visibleCatMods = visibleCatMods.filter((m) => modMatchesTag(m, activeTagFilter, modTagsMap));
+    }
+
+    const colTagIds = new Set<string>();
+    for (const m of catMods) {
+      const list = modTagsMap[m.filename];
+      if (Array.isArray(list)) {
+        for (const id of list) colTagIds.add(id);
+      }
+    }
+    if (colTagIds.size > 0) {
+      col.dataset.colTags = [...colTagIds].join(' ');
     }
 
     const headerName = document.createElement('span');
@@ -689,6 +792,24 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
       const headerRow1 = document.createElement('div');
       headerRow1.className = 'column-header-row';
       headerRow1.append(headerName, headerCount);
+      if (isMinimized && colTagIds.size > 0) {
+        const tagDefMap = new Map(resolveAllModTagDefs(deps.getModTagDefs()).map((d) => [d.id, d]));
+        const dotsWrap = document.createElement('span');
+        dotsWrap.className = 'col-tag-dots';
+        let added = 0;
+        for (const id of colTagIds) {
+          if (added >= 5) break;
+          const def = tagDefMap.get(id);
+          if (!def) continue;
+          const d = document.createElement('span');
+          d.className = 'col-tag-dot';
+          d.style.backgroundColor = def.color;
+          d.title = def.label || t('tag.chipTooltip');
+          dotsWrap.appendChild(d);
+          added += 1;
+        }
+        if (added > 0) headerRow1.appendChild(dotsWrap);
+      }
 
       const colorBtn = document.createElement('span');
       colorBtn.className = 'column-move-btn';
@@ -716,6 +837,24 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
       const headerRow1 = document.createElement('div');
       headerRow1.className = 'column-header-row';
       headerRow1.append(headerName, headerCount);
+      if (isMinimized && colTagIds.size > 0) {
+        const tagDefMap = new Map(resolveAllModTagDefs(deps.getModTagDefs()).map((d) => [d.id, d]));
+        const dotsWrap = document.createElement('span');
+        dotsWrap.className = 'col-tag-dots';
+        let added = 0;
+        for (const id of colTagIds) {
+          if (added >= 5) break;
+          const def = tagDefMap.get(id);
+          if (!def) continue;
+          const d = document.createElement('span');
+          d.className = 'col-tag-dot';
+          d.style.backgroundColor = def.color;
+          d.title = def.label || t('tag.chipTooltip');
+          dotsWrap.appendChild(d);
+          added += 1;
+        }
+        if (added > 0) headerRow1.appendChild(dotsWrap);
+      }
 
       const headerRow2 = document.createElement('div');
       headerRow2.className = 'column-header-row';

@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "已保存崩溃诊断报告。",
   "crashDoctor.promptStats": "{chars} 字符 · 约 {tokens} tokens",
   "profiles.keepOneHint": "至少保留一个档案",
-  "embedded.openExternalHint": "此页面在应用内浏览器中打开。若未显示，点击此处改用系统浏览器。"
+  "embedded.openExternalHint": "此页面在应用内浏览器中打开。若未显示，点击此处改用系统浏览器。",
+  "tag.menuLabel": "关联颜色标记：",
+  "tag.newCustomTitle": "新建关联颜色标记",
+  "tag.labelPlaceholder": "可选标签名（如：战斗套装、前置配对）",
+  "tag.clearTags": "清除标记",
+  "tag.chipTooltip": "关联色标 — 悬停高亮同组 Mod，点击筛选",
+  "tag.chipTooltipNamed": "关联色标「{name}」— 悬停高亮同组 Mod，点击筛选",
+  "tag.filterShort": "颜色标记",
+  "tag.filterSectionTitle": "关联颜色标记",
+  "tag.statusApplied": "已为 {count} 个 Mod 添加关联色标。",
+  "tag.statusRemoved": "已从 {count} 个 Mod 移除关联色标。",
+  "tag.statusCleared": "已清除 {count} 个 Mod 的关联色标。"
 }

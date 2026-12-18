@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "Çökme teşhis raporu kaydedildi.",
   "crashDoctor.promptStats": "{chars} karakter · ~{tokens} token",
   "profiles.keepOneHint": "En az bir profil kalmalıdır",
-  "embedded.openExternalHint": "Bu sayfa uygulama içi tarayıcıda açılır. Sistem tarayıcısında açmak için buraya tıklayın."
+  "embedded.openExternalHint": "Bu sayfa uygulama içi tarayıcıda açılır. Sistem tarayıcısında açmak için buraya tıklayın.",
+  "tag.menuLabel": "Bağlantı renk etiketi:",
+  "tag.newCustomTitle": "Yeni Bağlantı Renk Etiketi",
+  "tag.labelPlaceholder": "İsteğe bağlı ad (örn. Savaş Seti)",
+  "tag.clearTags": "Etiketleri temizle",
+  "tag.chipTooltip": "Renk etiketi — bağlı modları vurgulamak için üzerine gelin, filtrelemek için tıklayın",
+  "tag.chipTooltipNamed": "\"{name}\" renk etiketi — vurgulamak için üzerine gelin, filtrelemek için tıklayın",
+  "tag.filterShort": "Renk Etiketi",
+  "tag.filterSectionTitle": "BAĞLANTI RENK ETİKETLERİ",
+  "tag.statusApplied": "{count} mod için renk etiketi uygulandı.",
+  "tag.statusRemoved": "{count} moddan renk etiketi kaldırıldı.",
+  "tag.statusCleared": "{count} modun etiketleri temizlendi."
 }

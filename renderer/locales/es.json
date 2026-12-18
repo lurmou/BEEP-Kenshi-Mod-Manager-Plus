@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "Informe de diagnóstico guardado.",
   "crashDoctor.promptStats": "{chars} caracteres · ~{tokens} tokens",
   "profiles.keepOneHint": "Debe permanecer al menos un perfil",
-  "embedded.openExternalHint": "Esta página se abre en el navegador integrado. Haz clic aquí para abrirla en el navegador del sistema."
+  "embedded.openExternalHint": "Esta página se abre en el navegador integrado. Haz clic aquí para abrirla en el navegador del sistema.",
+  "tag.menuLabel": "Etiqueta de color:",
+  "tag.newCustomTitle": "Nueva etiqueta de color",
+  "tag.labelPlaceholder": "Nombre opcional (ej. Pack Combate)",
+  "tag.clearTags": "Quitar etiquetas",
+  "tag.chipTooltip": "Etiqueta de color — pasa el cursor para resaltar mods vinculados, clic para filtrar",
+  "tag.chipTooltipNamed": "Etiqueta \"{name}\" — pasa el cursor para resaltar, clic para filtrar",
+  "tag.filterShort": "Etiqueta",
+  "tag.filterSectionTitle": "ETIQUETAS DE COLOR",
+  "tag.statusApplied": "Etiqueta de color aplicada a {count} mod(s).",
+  "tag.statusRemoved": "Etiqueta de color quitada de {count} mod(s).",
+  "tag.statusCleared": "Etiquetas borradas de {count} mod(s)."
 }

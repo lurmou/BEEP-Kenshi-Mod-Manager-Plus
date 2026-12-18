@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "Saved crash diagnosis report.",
   "crashDoctor.promptStats": "{chars} chars · ~{tokens} tokens",
   "profiles.keepOneHint": "At least one profile must remain",
-  "embedded.openExternalHint": "This page opens in the in-app browser. Click here to open it in your system browser instead."
+  "embedded.openExternalHint": "This page opens in the in-app browser. Click here to open it in your system browser instead.",
+  "tag.menuLabel": "Link color tag:",
+  "tag.newCustomTitle": "New Link Color Tag",
+  "tag.labelPlaceholder": "Optional label (e.g. Combat Pair, UWE Set)",
+  "tag.clearTags": "Clear tags",
+  "tag.chipTooltip": "Color tag — hover to highlight linked mods, click to filter",
+  "tag.chipTooltipNamed": "Color tag \"{name}\" — hover to highlight linked mods, click to filter",
+  "tag.filterShort": "Color Tag",
+  "tag.filterSectionTitle": "LINK COLOR TAGS",
+  "tag.statusApplied": "Applied color tag to {count} mod(s).",
+  "tag.statusRemoved": "Removed color tag from {count} mod(s).",
+  "tag.statusCleared": "Cleared tags from {count} mod(s)."
 }
