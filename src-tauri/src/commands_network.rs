@@ -504,6 +504,17 @@ fn strip_html_tags(input: &str) -> String {
     decode_html_entities(&out).trim().to_string()
 }
 
+/// Largest char boundary at or before `cap` bytes. Slicing a `str` at a
+/// non-boundary byte index panics, so byte caps over arbitrary HTML must be
+/// floored to a boundary first (a multibyte char can straddle the cap).
+fn floor_char_boundary(s: &str, cap: usize) -> usize {
+    let mut end = cap.min(s.len());
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
 fn extract_id_param(s: &str) -> Option<String> {
     let pos = s.find("?id=").or_else(|| s.find("&id="))?;
     let digits: String = s[pos + 4..]
@@ -532,7 +543,7 @@ fn parse_required_items_html(html: &str) -> Vec<WorkshopHit> {
         .find("class=\"panel\"")
         .or_else(|| slice.find("class=\"rightDetailsBlock\""))
         .or_else(|| slice.find("<script"))
-        .unwrap_or(slice.len().min(32 * 1024));
+        .unwrap_or_else(|| floor_char_boundary(slice, 32 * 1024));
     let block = &slice[..end];
 
     let mut items = Vec::new();
@@ -583,7 +594,7 @@ fn parse_workshop_search_html(html: &str) -> Vec<WorkshopHit> {
         cursor = &cursor[item_pos + 20..];
         let next_item = cursor
             .find("class=\"workshopItem\"")
-            .unwrap_or(cursor.len().min(8192));
+            .unwrap_or_else(|| floor_char_boundary(cursor, 8192));
         let card = &cursor[..next_item];
 
         let id = card
@@ -629,8 +640,12 @@ fn parse_workshop_search_html(html: &str) -> Vec<WorkshopHit> {
 
 fn dep_stem(dep_filename: &str) -> String {
     let trimmed = dep_filename.trim();
-    let without_ext = if trimmed.len() >= 4
-        && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".mod")
+    // Compare the trailing bytes, not a str slice: `&trimmed[len - 4..]`
+    // panics when len - 4 falls inside a multibyte char (a Chinese dep name
+    // without the ".mod" suffix). Once the last four bytes are ASCII ".mod",
+    // len - 4 is a char boundary and slicing there is safe.
+    let bytes = trimmed.as_bytes();
+    let without_ext = if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".mod")
     {
         &trimmed[..trimmed.len() - 4]
     } else {
@@ -713,6 +728,10 @@ async fn fetch_required_items(
         .send()
         .await
         .map_err(|e| e.to_string())?
+        // An HTTP error page parses to zero hits; without this it would be
+        // cached as a legitimate empty result for the whole session.
+        .error_for_status()
+        .map_err(|e| e.to_string())?
         .text()
         .await
         .map_err(|e| e.to_string())?;
@@ -742,6 +761,10 @@ async fn search_workshop_items(
         .header("Accept-Language", "en-US,en;q=0.9")
         .send()
         .await
+        .map_err(|e| e.to_string())?
+        // An HTTP error page parses to zero hits; without this it would be
+        // cached as a legitimate empty result for the whole session.
+        .error_for_status()
         .map_err(|e| e.to_string())?
         .text()
         .await
@@ -983,6 +1006,45 @@ mod tests {
         assert_eq!(items[0].id, "1691422256");
         assert_eq!(items[0].title, "Dark UI");
         assert_eq!(items[1].title, "Transparent UI & Dark Theme");
+    }
+
+    #[test]
+    fn dep_stem_handles_multibyte_names_without_extension() {
+        // len - 4 lands inside a multibyte char here; slicing there panicked.
+        assert_eq!(dep_stem("战斗增强"), "战斗增强");
+        assert_eq!(dep_stem("战斗增强.mod"), "战斗增强");
+        assert_eq!(dep_stem("战斗增强.MOD"), "战斗增强");
+        assert_eq!(dep_stem("Reactive World.mod"), "Reactive World");
+        assert_eq!(dep_stem("Dark UI"), "Dark UI");
+        assert_eq!(dep_stem("256_Squad-Limit.mod"), "256 Squad Limit");
+    }
+
+    #[test]
+    fn html_parsers_survive_multibyte_chars_straddling_byte_caps() {
+        // No panel/script boundary after RequiredItems, so the 32 KiB cap
+        // applies; pad so a multibyte char straddles it.
+        let mut required = String::from(
+            "<div id=\"RequiredItems\"><a href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=123\"><div class=\"requiredItem\">Dep</div></a>",
+        );
+        while required.len() < 32 * 1024 + 4 {
+            required.push('x');
+        }
+        required.push_str(&"战".repeat(64));
+        let items = parse_required_items_html(&required);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "123");
+
+        // Same for the 8 KiB per-card cap in search results.
+        let mut search = String::from(
+            "<div class=\"workshopItem\"><a data-publishedfileid=\"456\" href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=456\"></a><div class=\"workshopItemTitle\">Title</div>",
+        );
+        while search.len() < 8192 + 24 {
+            search.push('x');
+        }
+        search.push_str(&"战".repeat(64));
+        let hits = parse_workshop_search_html(&search);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "456");
     }
 
     #[test]
