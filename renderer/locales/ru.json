@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "Отчёт диагностики сохранён.",
   "crashDoctor.promptStats": "{chars} симв. · ~{tokens} токенов",
   "profiles.keepOneHint": "Должен остаться хотя бы один профиль",
-  "embedded.openExternalHint": "Эта страница открывается во встроенном браузере. Нажмите здесь, чтобы открыть её в системном браузере."
+  "embedded.openExternalHint": "Эта страница открывается во встроенном браузере. Нажмите здесь, чтобы открыть её в системном браузере.",
+  "tag.menuLabel": "Цветовая метка связи:",
+  "tag.newCustomTitle": "Новая цветовая метка",
+  "tag.labelPlaceholder": "Название (необязательно, напр. Боевой набор)",
+  "tag.clearTags": "Очистить метки",
+  "tag.chipTooltip": "Цветовая метка — наведите для подсветки связанных модов, нажмите для фильтра",
+  "tag.chipTooltipNamed": "Цветовая метка «{name}» — наведите для подсветки, нажмите для фильтра",
+  "tag.filterShort": "Цветная метка",
+  "tag.filterSectionTitle": "ЦВЕТОВЫЕ МЕТКИ СВЯЗИ",
+  "tag.statusApplied": "Цветовая метка применена к модам: {count}.",
+  "tag.statusRemoved": "Цветовая метка снята с модов: {count}.",
+  "tag.statusCleared": "Метки очищены у модов: {count}."
 }

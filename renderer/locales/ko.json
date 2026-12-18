@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "충돌 진단 보고서를 저장했습니다.",
   "crashDoctor.promptStats": "{chars}자 · 약 {tokens} 토큰",
   "profiles.keepOneHint": "최소 하나의 프로필은 유지해야 합니다",
-  "embedded.openExternalHint": "이 페이지는 앱 내 브라우저에서 열립니다. 표시되지 않으면 여기를 클릭해 시스템 브라우저로 여세요."
+  "embedded.openExternalHint": "이 페이지는 앱 내 브라우저에서 열립니다. 표시되지 않으면 여기를 클릭해 시스템 브라우저로 여세요.",
+  "tag.menuLabel": "연결 색상 태그:",
+  "tag.newCustomTitle": "새 연결 색상 태그",
+  "tag.labelPlaceholder": "선택 이름 (예: 전투 세트, 선행 쌍)",
+  "tag.clearTags": "태그 지우기",
+  "tag.chipTooltip": "색상 태그 — 마우스를 올려 연결된 모드 강조, 클릭하여 필터",
+  "tag.chipTooltipNamed": "색상 태그 \"{name}\" — 마우스를 올려 연결된 모드 강조, 클릭하여 필터",
+  "tag.filterShort": "색상 태그",
+  "tag.filterSectionTitle": "연결 색상 태그",
+  "tag.statusApplied": "{count}개 모드에 색상 태그를 적용했습니다.",
+  "tag.statusRemoved": "{count}개 모드에서 색상 태그를 제거했습니다.",
+  "tag.statusCleared": "{count}개 모드의 태그를 지웠습니다."
 }

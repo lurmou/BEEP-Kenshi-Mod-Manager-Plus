@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "Relatório de diagnóstico salvo.",
   "crashDoctor.promptStats": "{chars} caracteres · ~{tokens} tokens",
   "profiles.keepOneHint": "Pelo menos um perfil deve permanecer",
-  "embedded.openExternalHint": "Esta página abre no navegador integrado. Clique aqui para abri-la no navegador do sistema."
+  "embedded.openExternalHint": "Esta página abre no navegador integrado. Clique aqui para abri-la no navegador do sistema.",
+  "tag.menuLabel": "Tag de cor:",
+  "tag.newCustomTitle": "Nova tag de cor",
+  "tag.labelPlaceholder": "Rótulo opcional (ex. Par de Combate)",
+  "tag.clearTags": "Limpar tags",
+  "tag.chipTooltip": "Tag de cor — passe o mouse para destacar mods vinculados, clique para filtrar",
+  "tag.chipTooltipNamed": "Tag \"{name}\" — passe o mouse para destacar, clique para filtrar",
+  "tag.filterShort": "Tag de cor",
+  "tag.filterSectionTitle": "TAGS DE COR",
+  "tag.statusApplied": "Tag de cor aplicada a {count} mod(s).",
+  "tag.statusRemoved": "Tag de cor removida de {count} mod(s).",
+  "tag.statusCleared": "Tags removidas de {count} mod(s)."
 }

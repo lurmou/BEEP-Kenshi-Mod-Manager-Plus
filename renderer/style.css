@@ -6654,3 +6654,192 @@ body.kenshi-theme .feedback-dropzone.dragover {
   border-radius: 8px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
 }
+
+/* ===== v1.8.1 Mod Link Color Tags & Linked Highlight ===== */
+
+.mod-tag-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.mod-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tag-color, #38a3b8) 50%, transparent);
+  background: color-mix(in srgb, var(--tag-color, #38a3b8) 16%, transparent);
+  color: #e2e4ec;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.mod-tag-chip.has-label {
+  padding: 2px 6px 2px 5px;
+}
+
+.mod-tag-chip:hover,
+.mod-tag-chip.active {
+  background: color-mix(in srgb, var(--tag-color, #38a3b8) 30%, transparent);
+  border-color: var(--tag-color, #38a3b8);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tag-color, #38a3b8) 45%, transparent);
+}
+
+.mod-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.mod-tag-label {
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.mod-card.tag-linked-highlight {
+  box-shadow: inset 0 0 0 1.5px var(--linked-tag-color, #38a3b8), 0 0 8px color-mix(in srgb, var(--linked-tag-color, #38a3b8) 32%, transparent);
+  background: color-mix(in srgb, var(--linked-tag-color, #38a3b8) 14%, #1e1e22);
+}
+
+body.kenshi-theme .mod-card.tag-linked-highlight {
+  background: color-mix(in srgb, var(--linked-tag-color, #38a3b8) 18%, #3e3428);
+}
+
+.col-tag-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
+.col-tag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.category-column.tag-linked-col-hint .column-header {
+  box-shadow: inset 0 0 0 1.5px var(--linked-tag-color, #38a3b8);
+}
+
+.context-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 7px;
+  max-width: 230px;
+}
+
+.context-tag-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.context-tag-swatch.has-label {
+  width: auto;
+  height: 20px;
+  padding: 0 7px 0 5px;
+  border-radius: 999px;
+  gap: 4px;
+  background: color-mix(in srgb, var(--tag-color, #38a3b8) 18%, #25252c);
+  border: 1px solid color-mix(in srgb, var(--tag-color, #38a3b8) 55%, transparent);
+  color: #e2e4ec;
+  font-size: 11px;
+}
+
+.context-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.context-tag-lbl {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-tag-swatch:hover {
+  transform: scale(1.1);
+}
+
+.context-tag-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1.5px var(--tag-color, #38a3b8);
+}
+
+.context-tag-swatch.partial {
+  border-color: rgba(255, 255, 255, 0.55);
+  border-style: dashed;
+}
+
+.context-tag-action {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid #48485a;
+  background: #25252e;
+  color: #cfd2df;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.context-tag-action:hover {
+  border-color: #8ab4f8;
+  color: #ffffff;
+}
+
+.context-tag-action.context-tag-clear:hover {
+  border-color: #d65a6a;
+  color: #f08a96;
+}
+
+.filter-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+body.kenshi-theme .mod-tag-chip {
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .context-tag-swatch.has-label {
+  background: color-mix(in srgb, var(--tag-color, #38a3b8) 22%, #3a3025);
+  color: #e8dcc8;
+}
+
+body.kenshi-theme .context-tag-action {
+  background: #3a3025;
+  border-color: #6b5b47;
+  color: #e8dcc8;
+}

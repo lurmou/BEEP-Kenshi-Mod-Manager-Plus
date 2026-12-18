@@ -3,11 +3,14 @@
 
 import { t } from '../lib/i18n';
 import {
+  clearModTagsBulk,
   computeSendToInsertion,
   getColumnMenuVisibility,
   getModMenuState,
+  resolveAllModTagDefs,
+  toggleModTagBulk,
 } from '../lib/selection';
-import type { AppConfig, CategoryItem, ModItem } from '../lib/types';
+import type { AppConfig, CategoryItem, ModItem, ModTagDef } from '../lib/types';
 
 export interface DefaultCategoryDef {
   name: string;
@@ -25,6 +28,13 @@ export interface ModActionsDeps {
   setModCategories: (next: Record<string, string>) => void;
   getModOrders: () => Record<string, string[]>;
   setModOrders: (next: Record<string, string[]>) => void;
+  getModTagDefs: () => ModTagDef[];
+  setModTagDefs: (next: ModTagDef[]) => void;
+  getModTags: () => Record<string, string[]>;
+  setModTags: (next: Record<string, string[]>) => void;
+  getActiveTagFilter: () => string | null;
+  setActiveTagFilter: (tagId: string | null) => void;
+  updateBoardFilterUI: () => void;
   getSelectedMods: () => Set<string>;
   getIgnoredMods: () => Set<string>;
   getLinkedMods: () => Set<string>;
@@ -460,8 +470,111 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
     openFolderItem?.classList.toggle('hidden', !menuState.showSingleActions);
     sendSep?.classList.toggle('hidden', allIgnored || !menuState.showSingleActions);
     sendRow?.classList.toggle('hidden', allIgnored || !menuState.showSingleActions);
+    const modContextTagLabel = document.getElementById('mod-context-tag-label');
+    const modContextTags = document.getElementById('mod-context-tags');
+    const modContextCatSep = document.getElementById('mod-context-cat-sep');
+    modContextTagLabel?.classList.toggle('hidden', allIgnored);
+    modContextTags?.classList.toggle('hidden', allIgnored);
+    modContextCatSep?.classList.toggle('hidden', allIgnored);
+
+    if (modContextTags && !allIgnored) {
+      modContextTags.innerHTML = '';
+      const modTagsMap = deps.getModTags();
+      const targetFilenames = bulkMods.map((m) => m.filename);
+      const allTagDefs = resolveAllModTagDefs(deps.getModTagDefs());
+
+      const hasAnyTag = targetFilenames.some((fn) => Array.isArray(modTagsMap[fn]) && modTagsMap[fn].length > 0);
+      for (const def of allTagDefs) {
+        const countWithTag = targetFilenames.filter(
+          (fn) => Array.isArray(modTagsMap[fn]) && modTagsMap[fn].includes(def.id),
+        ).length;
+        const allHave = countWithTag > 0 && countWithTag === targetFilenames.length;
+        const someHave = countWithTag > 0 && countWithTag < targetFilenames.length;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'context-tag-swatch'
+          + (def.label ? ' has-label' : '')
+          + (allHave ? ' active' : '')
+          + (someHave ? ' partial' : '');
+        btn.dataset.tagId = def.id;
+        btn.style.setProperty('--tag-color', def.color);
+        btn.title = def.label || def.color;
+        if (def.label) {
+          const dot = document.createElement('span');
+          dot.className = 'context-tag-dot';
+          dot.style.backgroundColor = def.color;
+          const lbl = document.createElement('span');
+          lbl.className = 'context-tag-lbl';
+          lbl.textContent = def.label;
+          btn.append(dot, lbl);
+        } else {
+          btn.style.backgroundColor = def.color;
+        }
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deps.pushUndo();
+          const res = toggleModTagBulk(deps.getModTags(), targetFilenames, def.id);
+          deps.setModTags(res.next);
+          const curFilter = deps.getActiveTagFilter();
+          if (curFilter && !Object.values(res.next).some((list) => list.includes(curFilter))) {
+            deps.setActiveTagFilter(null);
+            deps.updateBoardFilterUI();
+          }
+          void deps.persistConfig();
+          deps.renderColumns();
+          hideContextMenu();
+          deps.setStatus(
+            res.mode === 'added'
+              ? t('tag.statusApplied', { count: targetFilenames.length })
+              : t('tag.statusRemoved', { count: targetFilenames.length }),
+            'success',
+          );
+        });
+        modContextTags.appendChild(btn);
+      }
+
+      const customBtn = document.createElement('button');
+      customBtn.type = 'button';
+      customBtn.className = 'context-tag-action';
+      customBtn.dataset.action = 'new-custom-tag';
+      customBtn.textContent = '+';
+      customBtn.title = t('tag.newCustomTitle');
+      customBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const targets = [...bulkMods];
+        hideContextMenu();
+        openCreateTagModal(targets);
+      });
+      modContextTags.appendChild(customBtn);
+
+      if (hasAnyTag) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'context-tag-action context-tag-clear';
+        clearBtn.dataset.action = 'clear-mod-tags';
+        clearBtn.textContent = '\u00D7';
+        clearBtn.title = t('tag.clearTags');
+        clearBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deps.pushUndo();
+          const res = clearModTagsBulk(deps.getModTags(), targetFilenames);
+          deps.setModTags(res.next);
+          const curFilter = deps.getActiveTagFilter();
+          if (curFilter && !Object.values(res.next).some((list) => list.includes(curFilter))) {
+            deps.setActiveTagFilter(null);
+            deps.updateBoardFilterUI();
+          }
+          void deps.persistConfig();
+          deps.renderColumns();
+          hideContextMenu();
+          deps.setStatus(t('tag.statusCleared', { count: res.changedCount }), 'success');
+        });
+        modContextTags.appendChild(clearBtn);
+      }
+    }
+
     if (moveLabel) {
-      moveLabel.previousElementSibling?.classList.toggle('hidden', allIgnored);
       moveLabel.classList.toggle('hidden', allIgnored);
     }
     modContextCategories.classList.toggle('hidden', allIgnored);
@@ -725,6 +838,133 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
     '#a54a7a',
     '#6b8f3e',
   ];
+
+  function openCreateTagModal(targetMods: ModItem[]): void {
+    const existingOverlay = document.getElementById('create-tag-modal');
+    if (existingOverlay) existingOverlay.remove();
+
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay dynamic-modal-overlay';
+    overlay.id = 'create-tag-modal';
+
+    const box = document.createElement('div');
+    box.className = 'modal-box';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.style.minWidth = '340px';
+
+    const title = document.createElement('div');
+    title.className = 'modal-title';
+    title.textContent = t('tag.newCustomTitle');
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'modal-input';
+    nameInput.placeholder = t('tag.labelPlaceholder');
+    nameInput.maxLength = 24;
+    nameInput.autocomplete = 'off';
+    nameInput.style.marginBottom = '10px';
+
+    const colorLabel = document.createElement('div');
+    colorLabel.style.cssText = 'font-size:11px;color:#9a9aa8;margin-bottom:4px;';
+    colorLabel.textContent = t('category.colorLabel');
+
+    let chosenColor = '#38a3b8';
+    const colorRow = document.createElement('div');
+    colorRow.className = 'cat-color-row';
+
+    const colorInput = document.createElement('input');
+    colorInput.type = 'color';
+    colorInput.className = 'cat-color-input';
+    colorInput.value = chosenColor;
+
+    const swatchEls: HTMLButtonElement[] = [];
+    const syncSwatches = (): void => {
+      const lower = chosenColor.toLowerCase();
+      for (const sw of swatchEls) {
+        sw.classList.toggle('active', (sw.dataset.color || '').toLowerCase() === lower);
+      }
+    };
+
+    colorInput.addEventListener('input', () => {
+      chosenColor = colorInput.value;
+      syncSwatches();
+    });
+
+    colorRow.appendChild(colorInput);
+    for (const preset of resolveAllModTagDefs(null)) {
+      const sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'cat-color-swatch';
+      sw.dataset.color = preset.color;
+      sw.style.backgroundColor = preset.color;
+      sw.title = preset.color;
+      sw.addEventListener('click', () => {
+        chosenColor = preset.color;
+        colorInput.value = preset.color;
+        syncSwatches();
+      });
+      swatchEls.push(sw);
+      colorRow.appendChild(sw);
+    }
+    syncSwatches();
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'modal-buttons';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn';
+    cancelBtn.textContent = t('modal.cancel');
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'btn btn-primary';
+    okBtn.textContent = t('modal.ok');
+    btnRow.append(cancelBtn, okBtn);
+
+    box.append(title, nameInput, colorLabel, colorRow, btnRow);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    const close = (): void => {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+    };
+    const submit = (): void => {
+      const label = nameInput.value.trim();
+      const newDef: ModTagDef = {
+        id: 'tag-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+        color: chosenColor,
+        ...(label ? { label } : {}),
+      };
+      const targetFilenames = targetMods.map((m) => m.filename);
+      deps.pushUndo();
+      deps.setModTagDefs([...deps.getModTagDefs(), newDef]);
+      const res = toggleModTagBulk(deps.getModTags(), targetFilenames, newDef.id);
+      deps.setModTags(res.next);
+      void deps.persistConfig();
+      deps.renderColumns();
+      deps.updateBoardFilterUI();
+      deps.setStatus(t('tag.statusApplied', { count: targetFilenames.length }), 'success');
+      close();
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        submit();
+      }
+    };
+
+    cancelBtn.addEventListener('click', close);
+    okBtn.addEventListener('click', submit);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+    document.addEventListener('keydown', onKey);
+    requestAnimationFrame(() => nameInput.focus());
+  }
 
   function openCreateCategoryModal(options: { modsToMove?: ModItem[] } = {}): void {
     const modsToMove = options.modsToMove && options.modsToMove.length > 0 ? options.modsToMove : [];
