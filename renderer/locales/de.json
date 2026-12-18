@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "Kopiert! Einfach in einen KI-Chat einfügen.",
   "crashDoctor.saveReport": "Als .md speichern",
   "crashDoctor.savedReport": "Absturzdiagnosebericht gespeichert.",
-  "crashDoctor.promptStats": "{chars} Zeichen · ~{tokens} Tokens"
+  "crashDoctor.promptStats": "{chars} Zeichen · ~{tokens} Tokens",
+  "profiles.keepOneHint": "Mindestens ein Profil muss erhalten bleiben",
+  "embedded.openExternalHint": "Diese Seite wird im integrierten Browser geöffnet. Hier klicken, um sie stattdessen im Systembrowser zu öffnen."
 }

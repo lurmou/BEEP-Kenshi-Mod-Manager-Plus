@@ -547,9 +547,7 @@ export function installProfilesFeature(deps: ProfilesDeps): ProfilesController {
         del.textContent = deleteLabel;
         if (!canDelete) {
           del.disabled = true;
-          del.title = getCurrentLocale().startsWith('zh')
-            ? '至少保留一个档案'
-            : 'At least one profile must remain';
+          del.title = t('profiles.keepOneHint');
         } else {
           del.addEventListener('click', (e) => {
             e.stopPropagation();

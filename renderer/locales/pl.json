@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "Skopiowano! Wklej do czatu AI.",
   "crashDoctor.saveReport": "Zapisz .md",
   "crashDoctor.savedReport": "Zapisano raport diagnozy awarii.",
-  "crashDoctor.promptStats": "{chars} znaków · ~{tokens} tokenów"
+  "crashDoctor.promptStats": "{chars} znaków · ~{tokens} tokenów",
+  "profiles.keepOneHint": "Musi pozostać co najmniej jeden profil",
+  "embedded.openExternalHint": "Ta strona otwiera się w przeglądarce w aplikacji. Kliknij tutaj, aby otworzyć ją w przeglądarce systemowej."
 }

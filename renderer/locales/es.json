@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "¡Copiado! Pégalo en cualquier chat de IA.",
   "crashDoctor.saveReport": "Guardar .md",
   "crashDoctor.savedReport": "Informe de diagnóstico guardado.",
-  "crashDoctor.promptStats": "{chars} caracteres · ~{tokens} tokens"
+  "crashDoctor.promptStats": "{chars} caracteres · ~{tokens} tokens",
+  "profiles.keepOneHint": "Debe permanecer al menos un perfil",
+  "embedded.openExternalHint": "Esta página se abre en el navegador integrado. Haz clic aquí para abrirla en el navegador del sistema."
 }

@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "Kopyalandı! Herhangi bir YZ sohbetine yapıştırın.",
   "crashDoctor.saveReport": ".md Kaydet",
   "crashDoctor.savedReport": "Çökme teşhis raporu kaydedildi.",
-  "crashDoctor.promptStats": "{chars} karakter · ~{tokens} token"
+  "crashDoctor.promptStats": "{chars} karakter · ~{tokens} token",
+  "profiles.keepOneHint": "En az bir profil kalmalıdır",
+  "embedded.openExternalHint": "Bu sayfa uygulama içi tarayıcıda açılır. Sistem tarayıcısında açmak için buraya tıklayın."
 }

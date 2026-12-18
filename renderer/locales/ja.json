@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "コピーしました！AIチャットに貼り付けてください。",
   "crashDoctor.saveReport": ".md で保存",
   "crashDoctor.savedReport": "クラッシュ診断レポートを保存しました。",
-  "crashDoctor.promptStats": "{chars} 文字 · 約 {tokens} トークン"
+  "crashDoctor.promptStats": "{chars} 文字 · 約 {tokens} トークン",
+  "profiles.keepOneHint": "プロファイルは少なくとも1つ残す必要があります",
+  "embedded.openExternalHint": "このページはアプリ内ブラウザで開かれます。表示されない場合はここをクリックしてシステムブラウザで開いてください。"
 }

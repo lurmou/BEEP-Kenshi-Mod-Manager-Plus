@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "Скопировано! Вставьте в чат с ИИ.",
   "crashDoctor.saveReport": "Сохранить .md",
   "crashDoctor.savedReport": "Отчёт диагностики сохранён.",
-  "crashDoctor.promptStats": "{chars} симв. · ~{tokens} токенов"
+  "crashDoctor.promptStats": "{chars} симв. · ~{tokens} токенов",
+  "profiles.keepOneHint": "Должен остаться хотя бы один профиль",
+  "embedded.openExternalHint": "Эта страница открывается во встроенном браузере. Нажмите здесь, чтобы открыть её в системном браузере."
 }

@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "Copié ! Collez-le dans un chat IA.",
   "crashDoctor.saveReport": "Enregistrer .md",
   "crashDoctor.savedReport": "Rapport de diagnostic enregistré.",
-  "crashDoctor.promptStats": "{chars} car. · ~{tokens} tokens"
+  "crashDoctor.promptStats": "{chars} car. · ~{tokens} tokens",
+  "profiles.keepOneHint": "Au moins un profil doit être conservé",
+  "embedded.openExternalHint": "Cette page s’ouvre dans le navigateur intégré. Cliquez ici pour l’ouvrir dans votre navigateur système."
 }

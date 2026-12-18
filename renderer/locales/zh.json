@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "已复制！直接粘贴到任意 AI 对话框即可。",
   "crashDoctor.saveReport": "保存为 .md",
   "crashDoctor.savedReport": "已保存崩溃诊断报告。",
-  "crashDoctor.promptStats": "{chars} 字符 · 约 {tokens} tokens"
+  "crashDoctor.promptStats": "{chars} 字符 · 约 {tokens} tokens",
+  "profiles.keepOneHint": "至少保留一个档案",
+  "embedded.openExternalHint": "此页面在应用内浏览器中打开。若未显示，点击此处改用系统浏览器。"
 }

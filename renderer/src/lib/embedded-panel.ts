@@ -25,10 +25,8 @@ export function installEmbeddedPanelFallback(opts: EmbeddedPanelOptions): void {
   if (views.length === 0) return;
 
   const { invoke, api, getUiScale, setUiScale } = opts;
-  const chinese = (navigator.language || '').toLowerCase().startsWith('zh');
-  const hint = chinese
-    ? '此页面在应用内浏览器中打开。若未显示，点击此处改用系统浏览器。'
-    : 'This page opens in the in-app browser. Click here to open it in your system browser instead.';
+  const fallbackHint =
+    'This page opens in the in-app browser. Click here to open it in your system browser instead.';
 
   let activeId: string | null = null;
   let activeUrl = '';
@@ -205,7 +203,8 @@ export function installEmbeddedPanelFallback(opts: EmbeddedPanelOptions): void {
     let lastOpened = '';
 
     const note = document.createElement('div');
-    note.textContent = hint;
+    note.setAttribute('data-i18n', 'embedded.openExternalHint');
+    note.textContent = fallbackHint;
     note.style.cssText = 'padding:20px 24px;color:#9a9aa5;font-size:13px;line-height:1.7;cursor:pointer;';
     note.addEventListener('click', () => {
       if (url && url !== 'about:blank') openInBrowser(url);

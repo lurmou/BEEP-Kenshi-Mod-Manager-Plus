@@ -1030,5 +1030,7 @@
   "crashDoctor.copiedPrompt": "Copied! Paste into any AI chat.",
   "crashDoctor.saveReport": "Save .md",
   "crashDoctor.savedReport": "Saved crash diagnosis report.",
-  "crashDoctor.promptStats": "{chars} chars · ~{tokens} tokens"
+  "crashDoctor.promptStats": "{chars} chars · ~{tokens} tokens",
+  "profiles.keepOneHint": "At least one profile must remain",
+  "embedded.openExternalHint": "This page opens in the in-app browser. Click here to open it in your system browser instead."
 }

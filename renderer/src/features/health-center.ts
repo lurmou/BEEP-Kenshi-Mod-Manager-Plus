@@ -1702,7 +1702,7 @@ export function installHealthCenterFeature(deps: HealthCenterDeps): HealthCenter
         {
           tab: 'translate',
           dot: translateRunning ? 'warn' : provider ? 'ok' : 'idle',
-          icon: translateRunning ? '…' : provider ? '译' : '—',
+          icon: translateRunning ? '…' : provider ? 'Aa' : '—',
           name: t('health.tabTranslate'),
           sub: provider
             ? (translateRunning
