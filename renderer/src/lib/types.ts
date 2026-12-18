@@ -33,6 +33,8 @@ export interface ModItem {
   hasUnpatchedBackup?: boolean;
   isFixerPatch?: boolean;
   parseError?: boolean | string;
+  order?: number;
+  isToolPlaceholder?: boolean;
 }
 
 export interface CategoryItem {
@@ -272,4 +274,10 @@ export interface BeepBridgeApi {
   onDotnetInstallProgress: (callback: (payload: unknown) => void) => UnsubscribeFn;
   onWorkerProgress: (callback: (payload: unknown) => void) => UnsubscribeFn;
   onUpdateProgress: (callback: (payload: unknown) => void) => UnsubscribeFn;
+}
+
+declare global {
+  interface Window {
+    api: BeepBridgeApi;
+  }
 }

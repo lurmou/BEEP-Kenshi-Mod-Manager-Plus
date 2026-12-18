@@ -47,7 +47,6 @@ interface TauriWindow extends Window {
     invoke: TauriInvokeFn;
   };
   __TAURI__?: TauriGlobal;
-  api?: BeepBridgeApi;
   __beepEmit?: (name: string, payload?: unknown) => void;
 }
 

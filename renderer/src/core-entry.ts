@@ -21,6 +21,8 @@ import * as extensions from './features/extensions';
 import * as healthCenter from './features/health-center';
 import * as statePersist from './features/state-persist';
 import * as board from './features/board';
+import * as modalsUI from './features/modals-ui';
+import * as workspaceShell from './features/workspace-shell';
 
 export * from './lib/types';
 export {
@@ -43,6 +45,8 @@ export {
   healthCenter,
   statePersist,
   board,
+  modalsUI,
+  workspaceShell,
 };
 
 const g = globalThis as Record<string, unknown>;
@@ -77,6 +81,8 @@ g.BeepExtensions = extensions;
 g.BeepHealthCenter = healthCenter;
 g.BeepStatePersist = statePersist;
 g.BeepBoard = board;
+g.BeepModalsUI = modalsUI;
+g.BeepWorkspaceShell = workspaceShell;
 
 // Install Tauri IPC bridge & native embedded-panel fallback synchronously before app.js runs.
 bridge.installTauriBridge();
