@@ -84,24 +84,56 @@ fn stat_line(path: &Path) -> String {
     }
 }
 
-fn fingerprint(active_mods: &[Value], game_path: &str) -> String {
-    // Simple stable hash over the concatenated stat lines (the JS build used
-    // sha1, but the key is internal only — any stable digest works).
+/// Digest of everything one mod contributes to the scan: its identity, the
+/// .mod file itself, and every asset/level/zone file the scan walks (the
+/// same set `walk_dir` returns, so dotfiles, .img previews and nested .mod
+/// files stay excluded). Keying the caches on the .mod alone served stale
+/// results for up to the disk TTL when only files inside the mod folder
+/// changed — `invalidate_conflict_cache` clears memory, but the disk entry
+/// was still reachable under the unchanged fingerprint.
+fn mod_digest(mod_entry: &Value) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut hasher = DefaultHasher::new();
-    game_path.hash(&mut hasher);
-    for mod_entry in active_mods {
-        "\n".hash(&mut hasher);
-        mod_entry
-            .get("filePath")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .hash(&mut hasher);
-        stat_line(Path::new(
-            mod_entry.get("filePath").and_then(|v| v.as_str()).unwrap_or(""),
-        ))
+    mod_entry
+        .get("filename")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
         .hash(&mut hasher);
+    let file_path = mod_entry
+        .get("filePath")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    stat_line(Path::new(file_path)).hash(&mut hasher);
+    if let Some(dir) = Path::new(file_path).parent() {
+        // read_dir order is OS-dependent; sort so an untouched tree always
+        // produces the same digest.
+        let mut assets = walk_dir(dir);
+        assets.sort();
+        for rel_path in &assets {
+            rel_path.hash(&mut hasher);
+            stat_line(&dir.join(rel_path)).hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn fingerprint(active_mods: &[Value], game_path: &str) -> String {
+    // Simple stable hash over the per-mod digests (the JS build used sha1,
+    // but the key is internal only — any stable digest works). Digests are
+    // computed in parallel because the asset walk dominates; they are
+    // combined in load order so reordering mods changes the key. fcs.def is
+    // included because the scan reads property descriptions from it.
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let digests: Vec<u64> = active_mods.par_iter().map(mod_digest).collect();
+    let mut hasher = DefaultHasher::new();
+    game_path.hash(&mut hasher);
+    if !game_path.is_empty() {
+        stat_line(&Path::new(game_path).join("fcs.def")).hash(&mut hasher);
+    }
+    for digest in digests {
+        digest.hash(&mut hasher);
     }
     format!("{:016x}", hasher.finish())
 }
@@ -139,11 +171,13 @@ pub fn cache_clear() {
 
 // ---------------------------------------------------------------------------
 // Persistent cache: survives restarts so the first scan of a session is instant.
-// Keyed by the same fingerprint (mod paths + size + mtime), with a TTL because
-// the fingerprint cannot see asset files changed inside a mod folder.
+// Keyed by the same fingerprint (every file the scan reads: path + size +
+// mtime), with a TTL bounding the residual blind spot — a file replaced with
+// identical size and mtime (e.g. a timestamp-preserving unzip) is invisible
+// to any stat-based key.
 // ---------------------------------------------------------------------------
 
-const DISK_CACHE_VERSION: u64 = 2;
+const DISK_CACHE_VERSION: u64 = 3;
 const DISK_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const DISK_CACHE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -1265,4 +1299,110 @@ fn conflict_diff_sector_conflict(
         "mods": mods_json,
         "summary": { "overlap": overlap.len(), "modCount": mods_json.len() },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "beep-conflict-test-{tag}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Two mods sharing one texture path, plus a game dir with fcs.def.
+    /// Returns (root, active_mods, game_path).
+    fn fixture(tag: &str) -> (PathBuf, Vec<Value>, String) {
+        let root = temp_dir(tag);
+        let game = root.join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("fcs.def"), b"[WEAPON]\n").unwrap();
+        let mut mods = Vec::new();
+        for name in ["Alpha", "Beta"] {
+            let dir = root.join(name);
+            fs::create_dir_all(dir.join("textures")).unwrap();
+            fs::write(dir.join(format!("{name}.mod")), b"MODDATA").unwrap();
+            fs::write(dir.join("textures").join("shared.dds"), b"AAAA").unwrap();
+            mods.push(json!({
+                "filename": format!("{name}.mod"),
+                "filePath": dir.join(format!("{name}.mod")).to_string_lossy(),
+            }));
+        }
+        (root, mods, game.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn fingerprint_is_stable_for_an_untouched_tree() {
+        let (root, mods, game) = fixture("stable");
+        assert_eq!(fingerprint(&mods, &game), fingerprint(&mods, &game));
+        // Load order is part of the result (winner selection), so swapping
+        // mods must change the key.
+        let swapped = vec![mods[1].clone(), mods[0].clone()];
+        assert_ne!(fingerprint(&mods, &game), fingerprint(&swapped, &game));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fingerprint_sees_asset_changes_inside_a_mod_folder() {
+        let (root, mods, game) = fixture("assets");
+        let base = fingerprint(&mods, &game);
+        let beta_tex = root.join("Beta").join("textures");
+
+        // Added asset file, .mod untouched.
+        fs::write(beta_tex.join("extra.dds"), b"XX").unwrap();
+        assert_ne!(fingerprint(&mods, &game), base, "added asset");
+        fs::remove_file(beta_tex.join("extra.dds")).unwrap();
+        assert_eq!(fingerprint(&mods, &game), base, "addition reverted");
+
+        // Edited asset file (size change; mtime resolution varies by FS).
+        fs::write(beta_tex.join("shared.dds"), b"BBBBBBBB").unwrap();
+        assert_ne!(fingerprint(&mods, &game), base, "edited asset");
+        fs::write(beta_tex.join("shared.dds"), b"AAAA").unwrap();
+
+        // Removed asset file.
+        fs::remove_file(beta_tex.join("shared.dds")).unwrap();
+        assert_ne!(fingerprint(&mods, &game), base, "removed asset");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fingerprint_sees_level_zone_and_fcs_def_changes() {
+        let (root, mods, game) = fixture("levels");
+        let base = fingerprint(&mods, &game);
+        let leveldata = root.join("Alpha").join("leveldata");
+        fs::create_dir_all(&leveldata).unwrap();
+
+        fs::write(leveldata.join("interiors.level"), b"L").unwrap();
+        let with_level = fingerprint(&mods, &game);
+        assert_ne!(with_level, base, "added .level");
+
+        fs::write(leveldata.join("zone.1.2.zone"), b"Z").unwrap();
+        assert_ne!(fingerprint(&mods, &game), with_level, "added .zone");
+
+        fs::write(Path::new(&game).join("fcs.def"), b"[WEAPON]\n[ARMOUR]\n").unwrap();
+        assert_ne!(fingerprint(&mods, &game), with_level, "edited fcs.def");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fingerprint_ignores_files_the_scan_ignores() {
+        let (root, mods, game) = fixture("ignored");
+        let base = fingerprint(&mods, &game);
+        let alpha = root.join("Alpha");
+        // Dotfiles, .img previews and nested .mod files are skipped by
+        // walk_dir, so they must not bust the cache either.
+        fs::write(alpha.join(".hidden"), b"x").unwrap();
+        fs::write(alpha.join("preview.img"), b"i").unwrap();
+        fs::write(alpha.join("textures").join("nested.mod"), b"m").unwrap();
+        assert_eq!(fingerprint(&mods, &game), base);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

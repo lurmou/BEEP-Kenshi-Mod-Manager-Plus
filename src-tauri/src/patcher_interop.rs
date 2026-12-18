@@ -174,11 +174,29 @@ fn build_patcher_args(action: &str, mod_filenames: &[String]) -> Result<Vec<Stri
         "updateall" => Ok(vec!["--updateall".to_string()]),
         "listpatchinfo" => Ok(vec!["--listpatchinfo".to_string()]),
         "update" | "freshpatch" | "reset" => {
-            let cleaned: Vec<String> = mod_filenames
-                .iter()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty() && !s.contains(['\r', '\n', '&', '|', ';', '"']))
-                .collect();
+            // The patcher is spawned directly (tokio Command, no shell), so
+            // shell metacharacters in a mod filename (`&`, `|`, `;` are all
+            // legal in Windows filenames) reach it literally and must not be
+            // filtered out: silently dropping such a mod from a batch would
+            // report success while that mod was never patched. The one
+            // character that cannot be represented is the comma, which is
+            // the list separator in this CLI protocol — a comma in a name
+            // would be split into two bogus targets, so reject it (and
+            // control/quote characters, which cannot occur in a real
+            // filename) with an explicit error naming the mod instead.
+            let mut cleaned: Vec<String> = Vec::new();
+            for name in mod_filenames {
+                let name = name.trim();
+                if name.is_empty() {
+                    continue;
+                }
+                if name.contains([',', '\r', '\n', '"']) {
+                    return Err(format!(
+                        "mod filename cannot be passed to KenshiPatcher (contains a comma or quote): {name}"
+                    ));
+                }
+                cleaned.push(name.to_string());
+            }
             if cleaned.is_empty() {
                 return Err(format!(
                     "action --{action} requires at least one mod filename"
@@ -490,7 +508,31 @@ mod tests {
         );
         assert!(build_patcher_args("update", &[]).is_err());
         assert!(build_patcher_args("rm -rf", &[]).is_err());
-        assert!(build_patcher_args("reset", &["bad&cmd".into()]).is_err());
+        // Shell metacharacters are legal filename characters and the
+        // patcher is spawned without a shell: such mods must be passed
+        // through, not silently dropped from the batch.
+        assert_eq!(
+            build_patcher_args(
+                "freshpatch",
+                &["Cats & Dogs.mod".into(), "Plain.mod".into()]
+            )
+            .unwrap(),
+            vec!["--freshpatch", "Cats & Dogs.mod,Plain.mod"]
+        );
+        assert_eq!(
+            build_patcher_args("update", &["A;B.mod".into(), "A|B.mod".into()]).unwrap(),
+            vec!["--update", "A;B.mod,A|B.mod"]
+        );
+        // A comma is the list separator: it cannot be represented, so the
+        // whole call fails loudly instead of splitting into bogus targets.
+        let err = build_patcher_args(
+            "freshpatch",
+            &["Hello, World.mod".into(), "Plain.mod".into()],
+        )
+        .unwrap_err();
+        assert!(err.contains("Hello, World.mod"), "{err}");
+        assert!(build_patcher_args("reset", &["bad\"name.mod".into()]).is_err());
+        assert!(build_patcher_args("reset", &["bad\nname.mod".into()]).is_err());
     }
 
     #[test]
