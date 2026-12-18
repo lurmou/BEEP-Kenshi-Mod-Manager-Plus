@@ -76,28 +76,83 @@ fn detect_install_channel() -> &'static str {
         .unwrap_or("github")
 }
 
-/// Scrub local user directory names and common token patterns before upload.
-pub fn scrub_local_text(input: &str) -> String {
-    let mut out = input.to_string();
+/// Redact the profile name in `<drive>:\Users\<name>\...` paths.
+///
+/// Windows paths are case-insensitive and logs freely mix `\` and `/`, so
+/// the match is too: any drive letter, either separator on both sides of
+/// `Users`, any casing. The name runs to the next separator or quote, which
+/// also covers profile names containing spaces (`Alice Smith`).
+fn redact_users_profile_names(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut copied = 0usize;
+    let mut i = 0usize;
+    // Shortest profile prefix: `C:\Users\` is 9 bytes.
+    while i + 9 <= bytes.len() {
+        let is_profile = bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && matches!(bytes[i + 2], b'\\' | b'/')
+            && &bytes[i + 3..i + 8] == b"users"
+            && matches!(bytes[i + 8], b'\\' | b'/');
+        if !is_profile {
+            i += 1;
+            continue;
+        }
+        let name_start = i + 9;
+        let mut name_end = name_start;
+        while name_end < bytes.len()
+            && !matches!(bytes[name_end], b'\\' | b'/' | b'"' | b'\'' | b'\r' | b'\n')
+        {
+            name_end += 1;
+        }
+        // Trailing spaces belong to the surrounding prose, not the name.
+        let mut span_end = name_end;
+        while span_end > name_start && bytes[span_end - 1] == b' ' {
+            span_end -= 1;
+        }
+        if span_end > name_start && &input[name_start..span_end] != "%USER%" {
+            out.push_str(&input[copied..name_start]);
+            out.push_str("%USER%");
+            copied = span_end;
+        }
+        i = name_end.max(name_start);
+    }
+    out.push_str(&input[copied..]);
+    out
+}
 
-    // Redact Windows C:\Users\<name>\ (case-insensitive)
-    for drive in ['C', 'D', 'E', 'F', 'c', 'd', 'e', 'f'] {
-        for prefix in [format!("{drive}:\\Users\\"), format!("{drive}:/Users/")] {
-            let mut search_from = 0;
-            while let Some(rel_idx) = out[search_from..].find(&prefix) {
-                let start = search_from + rel_idx + prefix.len();
-                let sep_len = out[start..]
-                    .find(['\\', '/', '"', '\'', '\r', '\n', ' '])
-                    .unwrap_or(out.len() - start);
-                if sep_len > 0 && &out[start..start + sep_len] != "%USER%" {
-                    out.replace_range(start..start + sep_len, "%USER%");
-                    search_from = start + "%USER%".len();
-                } else {
-                    search_from = start + sep_len;
-                }
-            }
+/// Redact `\<username>\` / `/<username>/` path segments, case-insensitively
+/// (a lowercased log path must not slip past a mixed-case `USERNAME`).
+fn redact_username_segments(input: &str, username: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let needle = username.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut copied = 0usize;
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find(&needle) {
+        let start = search_from + rel;
+        let end = start + needle.len();
+        let before_ok = start > 0 && matches!(bytes[start - 1], b'\\' | b'/');
+        let after_ok = end == bytes.len()
+            || matches!(bytes[end], b'\\' | b'/' | b'"' | b'\'' | b'\r' | b'\n');
+        if before_ok && after_ok {
+            out.push_str(&input[copied..start]);
+            out.push_str("%USER%");
+            copied = end;
+            search_from = end;
+        } else {
+            search_from = start + 1;
         }
     }
+    out.push_str(&input[copied..]);
+    out
+}
+
+/// Scrub local user directory names and common token patterns before upload.
+pub fn scrub_local_text(input: &str) -> String {
+    let mut out = redact_users_profile_names(input);
 
     // Redact current OS username if known and non-trivial (>= 3 chars)
     if let Ok(user) = std::env::var("USERNAME").or_else(|_| std::env::var("USER")) {
@@ -108,24 +163,26 @@ pub fn scrub_local_text(input: &str) -> String {
                 "user" | "admin" | "root"
             )
         {
-            let win_pat = format!("\\{trimmed}\\");
-            let posix_pat = format!("/{trimmed}/");
-            out = out.replace(&win_pat, "\\%USER%\\");
-            out = out.replace(&posix_pat, "/%USER%/");
+            out = redact_username_segments(&out, trimmed);
         }
     }
 
-    // Redact GitHub tokens if accidentally pasted
+    // Redact GitHub tokens if accidentally pasted. A short look-alike
+    // (`ghp_example`) must not stop the scan: a real token later in the
+    // same text still has to be caught.
     for token_prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"] {
-        while let Some(idx) = out.find(token_prefix) {
+        let mut search_from = 0usize;
+        while let Some(rel_idx) = out[search_from..].find(token_prefix) {
+            let idx = search_from + rel_idx;
             let end = out[idx..]
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .map(|off| idx + off)
                 .unwrap_or(out.len());
             if end - idx > token_prefix.len() + 8 {
                 out.replace_range(idx..end, "[REDACTED_TOKEN]");
+                search_from = idx + "[REDACTED_TOKEN]".len();
             } else {
-                break;
+                search_from = idx + token_prefix.len();
             }
         }
     }
@@ -310,6 +367,62 @@ mod tests {
             "token leaked: {scrubbed}"
         );
         assert!(scrubbed.contains("[REDACTED_TOKEN]"));
+    }
+
+    #[test]
+    fn scrub_local_text_redacts_profile_name_in_every_path_shape() {
+        // Each shape leaked the name before: lowercase `users`, a drive
+        // past F, mixed separators, forward slashes, a space in the name.
+        for raw in [
+            r"c:\users\bob\AppData\config.json",
+            r"G:\Users\bob\Documents\log.txt",
+            r"C:\Users/bob/AppData\config.json",
+            "C:/users/bob/AppData/config.json",
+            r"C:\Users\bob smith\AppData\config.json",
+            r#"error at "D:\USERS\bob\mods\x.mod" failed"#,
+        ] {
+            let scrubbed = scrub_local_text(raw);
+            assert!(!scrubbed.contains("bob"), "username leaked: {scrubbed}");
+            assert!(!scrubbed.contains("smith"), "username leaked: {scrubbed}");
+            assert!(scrubbed.contains("%USER%"), "not redacted: {scrubbed}");
+        }
+        // Healthy text stays untouched.
+        for raw in [
+            "the Users folder is missing",
+            r"D:\SteamLibrary\steamapps\common\Kenshi\kenshi.log",
+            "already scrubbed C:\\Users\\%USER%\\AppData",
+        ] {
+            assert_eq!(scrub_local_text(raw), raw);
+        }
+    }
+
+    #[test]
+    fn scrub_local_text_token_scan_survives_short_lookalike() {
+        let raw = "see ghp_example in docs, real one ghp_1234567890abcdefghij here";
+        let scrubbed = scrub_local_text(raw);
+        assert!(scrubbed.contains("ghp_example"), "look-alike changed: {scrubbed}");
+        assert!(
+            !scrubbed.contains("ghp_1234567890"),
+            "token leaked: {scrubbed}"
+        );
+        assert!(scrubbed.contains("[REDACTED_TOKEN]"));
+    }
+
+    #[test]
+    fn redact_username_segments_is_case_insensitive() {
+        assert_eq!(
+            redact_username_segments(r"D:\games\alice\mods\foo.mod", "Alice"),
+            r"D:\games\%USER%\mods\foo.mod"
+        );
+        assert_eq!(
+            redact_username_segments("/home/ALICE/kenshi.log", "Alice"),
+            "/home/%USER%/kenshi.log"
+        );
+        // Not a path segment: left alone.
+        assert_eq!(
+            redact_username_segments("alice in wonderland", "Alice"),
+            "alice in wonderland"
+        );
     }
 
     #[test]
