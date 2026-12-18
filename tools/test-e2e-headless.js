@@ -1833,8 +1833,59 @@ async function run() {
     await snap('e2e-v17-extensions-modal.png');
     await evalAsync(`(() => { document.getElementById('extensions-close-btn').click(); })()`);
 
+    // 19. v1.8 Move to New Category from mod context menu (multi-select + color swatch + single Ctrl+Z undo)
+    await runCase('v1.8 Move to New Category creates colored category, moves selected mods & undoes atomically', `
+      const initialCatCount = categories.length;
+      const cardA = document.querySelector('.mod-card[data-filename="Dark UI.mod"]');
+      const cardB = document.querySelector('.mod-card[data-filename="256 Squad Limit.mod"]');
+      if (!cardA || !cardB) throw new Error('Expected Dark UI.mod and 256 Squad Limit.mod cards');
+      const prevCatA = mods.find((m) => m.filename === 'Dark UI.mod').category;
+      const prevCatB = mods.find((m) => m.filename === '256 Squad Limit.mod').category;
+
+      clearMultiSelection();
+      cardA.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      cardB.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      if (selectedMods.size !== 2) throw new Error('Expected 2 selected mods, got ' + selectedMods.size);
+
+      cardA.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+      const newCatMenuItem = document.querySelector('#mod-context-categories [data-action="move-to-new-category"]');
+      if (!newCatMenuItem) throw new Error('Missing + New Category... item in #mod-context-categories');
+      newCatMenuItem.click();
+
+      const modal = document.getElementById('create-category-modal');
+      if (!modal) throw new Error('Create category modal did not open');
+      const nameInput = modal.querySelector('input[type="text"]');
+      const swatch = modal.querySelector('.cat-color-swatch[data-color="#a54a7a"]');
+      const okBtn = modal.querySelector('.btn-primary');
+      if (!nameInput || !swatch || !okBtn) throw new Error('Missing inputs/swatch/OK button in create category modal');
+
+      nameInput.value = 'My Custom Favorites';
+      swatch.click();
+      okBtn.click();
+
+      const createdCat = categories.find((c) => c.name === 'My Custom Favorites');
+      if (!createdCat) throw new Error('New category was not created');
+      if (createdCat.color.toLowerCase() !== '#a54a7a') {
+        throw new Error('Expected chosen swatch color #a54a7a, got ' + createdCat.color);
+      }
+      if (mods.find((m) => m.filename === 'Dark UI.mod').category !== createdCat.id
+          || mods.find((m) => m.filename === '256 Squad Limit.mod').category !== createdCat.id) {
+        throw new Error('Both selected mods should have moved into the newly created category');
+      }
+
+      // Single Ctrl+Z must atomically undo BOTH the mod moves AND category creation
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+      if (categories.length !== initialCatCount || categories.some((c) => c.name === 'My Custom Favorites')) {
+        throw new Error('Single Ctrl+Z did not remove the newly created category');
+      }
+      if (mods.find((m) => m.filename === 'Dark UI.mod').category !== prevCatA
+          || mods.find((m) => m.filename === '256 Squad Limit.mod').category !== prevCatB) {
+        throw new Error('Single Ctrl+Z did not restore both mods to their previous categories');
+      }
+    `);
+
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (18/18 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (19/19 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

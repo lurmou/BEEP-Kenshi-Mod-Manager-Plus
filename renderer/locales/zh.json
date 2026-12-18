@@ -1018,5 +1018,9 @@
   "feedback.linkCopied": "已复制 Issue 链接。",
   "feedback.submitFailed": "提交失败",
   "feedback.copyFallback": "复制 Markdown 并打开 Issues",
-  "feedback.fallbackCopied": "已复制格式化反馈内容到剪贴板。"
+  "feedback.fallbackCopied": "已复制格式化反馈内容到剪贴板。",
+  "category.moveToNew": "+ 新建分类并移入…",
+  "category.newAndMoveTitle": "新建分类并移入（{count}）",
+  "category.colorLabel": "颜色：",
+  "status.createdCategoryAndMoved": "已创建分类“{name}”并移入 {count} 个模组。"
 }

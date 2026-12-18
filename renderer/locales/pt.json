@@ -1018,5 +1018,9 @@
   "feedback.linkCopied": "Link copiado.",
   "feedback.submitFailed": "Falha ao enviar",
   "feedback.copyFallback": "Copiar Markdown e abrir Issues",
-  "feedback.fallbackCopied": "Feedback formatado copiado para a área de transferência."
+  "feedback.fallbackCopied": "Feedback formatado copiado para a área de transferência.",
+  "category.moveToNew": "+ Nova categoria...",
+  "category.newAndMoveTitle": "Nova categoria e mover ({count})",
+  "category.colorLabel": "Cor:",
+  "status.createdCategoryAndMoved": "\"{name}\" criada e {count} mod(s) movido(s)."
 }

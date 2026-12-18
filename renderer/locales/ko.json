@@ -1018,5 +1018,9 @@
   "feedback.linkCopied": "Issue 링크가 복사되었습니다.",
   "feedback.submitFailed": "제출 실패",
   "feedback.copyFallback": "Markdown 복사 후 Issues 열기",
-  "feedback.fallbackCopied": "서식이 적용된 피드백을 클립보드에 복사했습니다."
+  "feedback.fallbackCopied": "서식이 적용된 피드백을 클립보드에 복사했습니다.",
+  "category.moveToNew": "+ 새 카테고리로 이동...",
+  "category.newAndMoveTitle": "새 카테고리 생성 및 이동 ({count})",
+  "category.colorLabel": "색상:",
+  "status.createdCategoryAndMoved": "\"{name}\" 생성 및 모드 {count}개 이동 완료."
 }

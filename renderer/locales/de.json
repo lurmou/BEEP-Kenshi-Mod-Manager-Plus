@@ -1018,5 +1018,9 @@
   "feedback.linkCopied": "Issue-Link kopiert.",
   "feedback.submitFailed": "Senden fehlgeschlagen",
   "feedback.copyFallback": "Markdown kopieren & Issues öffnen",
-  "feedback.fallbackCopied": "Formatiertes Feedback in die Zwischenablage kopiert."
+  "feedback.fallbackCopied": "Formatiertes Feedback in die Zwischenablage kopiert.",
+  "category.moveToNew": "+ Neue Kategorie...",
+  "category.newAndMoveTitle": "Neue Kategorie & verschieben ({count})",
+  "category.colorLabel": "Farbe:",
+  "status.createdCategoryAndMoved": "„{name}“ erstellt und {count} Mod(s) verschoben."
 }

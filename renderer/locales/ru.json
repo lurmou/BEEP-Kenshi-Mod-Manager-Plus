@@ -1018,5 +1018,9 @@
   "feedback.linkCopied": "Ссылка скопирована.",
   "feedback.submitFailed": "Ошибка отправки",
   "feedback.copyFallback": "Скопировать Markdown и открыть Issues",
-  "feedback.fallbackCopied": "Текст отчёта скопирован в буфер обмена."
+  "feedback.fallbackCopied": "Текст отчёта скопирован в буфер обмена.",
+  "category.moveToNew": "+ Новая категория...",
+  "category.newAndMoveTitle": "Новая категория и переместить ({count})",
+  "category.colorLabel": "Цвет:",
+  "status.createdCategoryAndMoved": "Создана категория «{name}», перемещено модов: {count}."
 }

@@ -2046,6 +2046,50 @@ body.kenshi-theme .drag-ghost-more {
   margin-right: 6px;
 }
 
+.context-new-category {
+  color: #8ab4f8;
+  font-weight: 500;
+}
+
+body.kenshi-theme .context-new-category {
+  color: #d4a84f;
+}
+
+.cat-color-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.cat-color-input {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #3c3c4a;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cat-color-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.1s ease, border-color 0.1s ease;
+}
+
+.cat-color-swatch:hover {
+  transform: scale(1.1);
+}
+
+.cat-color-swatch.active {
+  border-color: #ffffff;
+}
+
 .context-separator {
   height: 1px;
   background: #333;

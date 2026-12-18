@@ -580,6 +580,21 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
       modContextCategories.appendChild(item);
     }
 
+    const newCatSep = document.createElement('div');
+    newCatSep.className = 'context-separator';
+    modContextCategories.appendChild(newCatSep);
+
+    const newCatItem = document.createElement('div');
+    newCatItem.className = 'context-item context-new-category';
+    newCatItem.dataset.action = 'move-to-new-category';
+    newCatItem.textContent = t('category.moveToNew');
+    newCatItem.addEventListener('click', () => {
+      const targets = [...bulkMods];
+      hideContextMenu();
+      openCreateCategoryModal({ modsToMove: targets });
+    });
+    modContextCategories.appendChild(newCatItem);
+
     clampMenuPosition(modContextMenu, x, y);
   }
 
@@ -698,24 +713,39 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
     }
   });
 
-  // ===== Add Category =====
+  // ===== Add Category / Move to New Category =====
 
-  addCategoryBtn?.addEventListener('click', () => {
+  const CATEGORY_COLOR_SWATCHES = [
+    '#4a9f4a',
+    '#4a6fa5',
+    '#a54a4a',
+    '#a5894a',
+    '#7a4aa5',
+    '#4aa5a5',
+    '#a54a7a',
+    '#6b8f3e',
+  ];
+
+  function openCreateCategoryModal(options: { modsToMove?: ModItem[] } = {}): void {
+    const modsToMove = options.modsToMove && options.modsToMove.length > 0 ? options.modsToMove : [];
     const categories = deps.getCategories();
     const sorted = [...categories].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay dynamic-modal-overlay';
+    overlay.id = 'create-category-modal';
 
     const box = document.createElement('div');
     box.className = 'modal-box';
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
-    box.style.minWidth = '320px';
+    box.style.minWidth = '340px';
 
     const title = document.createElement('div');
     title.className = 'modal-title';
-    title.textContent = t('category.newTitle');
+    title.textContent = modsToMove.length > 0
+      ? t('category.newAndMoveTitle', { count: modsToMove.length })
+      : t('category.newTitle');
 
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
@@ -727,6 +757,50 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
     const errorEl = document.createElement('div');
     errorEl.className = 'modal-error hidden';
     errorEl.style.marginBottom = '8px';
+
+    const colorLabel = document.createElement('div');
+    colorLabel.style.cssText = 'font-size:11px;color:#9a9aa8;margin-bottom:4px;';
+    colorLabel.textContent = t('category.colorLabel');
+
+    let chosenColor = deps.randomColor();
+    const colorRow = document.createElement('div');
+    colorRow.className = 'cat-color-row';
+
+    const colorInput = document.createElement('input');
+    colorInput.type = 'color';
+    colorInput.className = 'cat-color-input';
+    colorInput.value = chosenColor;
+
+    const swatchEls: HTMLButtonElement[] = [];
+    const syncSwatches = (): void => {
+      const lower = chosenColor.toLowerCase();
+      for (const sw of swatchEls) {
+        sw.classList.toggle('active', (sw.dataset.color || '').toLowerCase() === lower);
+      }
+    };
+
+    colorInput.addEventListener('input', () => {
+      chosenColor = colorInput.value;
+      syncSwatches();
+    });
+
+    colorRow.appendChild(colorInput);
+    for (const hex of CATEGORY_COLOR_SWATCHES) {
+      const sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'cat-color-swatch';
+      sw.dataset.color = hex;
+      sw.style.backgroundColor = hex;
+      sw.title = hex;
+      sw.addEventListener('click', () => {
+        chosenColor = hex;
+        colorInput.value = hex;
+        syncSwatches();
+      });
+      swatchEls.push(sw);
+      colorRow.appendChild(sw);
+    }
+    syncSwatches();
 
     const posLabel = document.createElement('div');
     posLabel.style.cssText = 'font-size:11px;color:#9a9aa8;margin-bottom:4px;';
@@ -751,14 +825,16 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
     const buttons = document.createElement('div');
     buttons.className = 'modal-buttons';
     const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
     cancelBtn.className = 'btn';
     cancelBtn.textContent = t('modal.cancel');
     const okBtn = document.createElement('button');
+    okBtn.type = 'button';
     okBtn.className = 'btn btn-primary';
     okBtn.textContent = t('modal.ok');
 
     buttons.append(cancelBtn, okBtn);
-    box.append(title, nameInput, errorEl, posLabel, posSelect, buttons);
+    box.append(title, nameInput, errorEl, colorLabel, colorRow, posLabel, posSelect, buttons);
     overlay.appendChild(box);
     document.body.appendChild(overlay);
     nameInput.focus();
@@ -773,7 +849,7 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
     function close(): void {
       document.removeEventListener('keydown', onDocKey);
       if (overlay.parentNode) document.body.removeChild(overlay);
-      addCategoryBtn?.focus();
+      if (modsToMove.length === 0) addCategoryBtn?.focus();
     }
 
     document.addEventListener('keydown', onDocKey);
@@ -806,6 +882,7 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
           ? currentCats.length
           : (currentCats.find((c) => c.id === posId)?.order ?? currentCats.length);
 
+      // Push a single undo snapshot so Ctrl+Z reverts both category creation and all moved mods together.
       deps.pushUndo();
       for (const c of currentCats) {
         if ((c.order ?? 0) >= insertOrder) c.order = (c.order ?? 0) + 1;
@@ -814,17 +891,33 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
       const newCat: CategoryItem = {
         id: deps.generateId(),
         name,
-        color: deps.randomColor(),
+        color: chosenColor || deps.randomColor(),
         order: insertOrder,
       };
       currentCats.push(newCat);
       deps.getModOrders()[newCat.id] = [];
+
+      if (modsToMove.length > 0) {
+        for (const m of modsToMove) {
+          moveMod(m, newCat.id, null, true);
+        }
+        if (deps.getSelectedMods().size > 1) {
+          deps.clearMultiSelection();
+        }
+        deps.setStatus(
+          t('status.createdCategoryAndMoved', { name, count: modsToMove.length }),
+          'success',
+        );
+      }
+
       deps.syncModCategories();
       void deps.persistConfig();
       deps.renderColumns();
       close();
     });
-  });
+  }
+
+  addCategoryBtn?.addEventListener('click', () => openCreateCategoryModal());
 
   // ===== Reset Categories =====
 

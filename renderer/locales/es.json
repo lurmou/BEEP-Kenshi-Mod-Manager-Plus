@@ -1018,5 +1018,9 @@
   "feedback.linkCopied": "Enlace copiado.",
   "feedback.submitFailed": "Error al enviar",
   "feedback.copyFallback": "Copiar Markdown y abrir Issues",
-  "feedback.fallbackCopied": "Reporte formateado copiado al portapapeles."
+  "feedback.fallbackCopied": "Reporte formateado copiado al portapapeles.",
+  "category.moveToNew": "+ Nueva categoría...",
+  "category.newAndMoveTitle": "Nueva categoría y mover ({count})",
+  "category.colorLabel": "Color:",
+  "status.createdCategoryAndMoved": "Se creó \"{name}\" y se movieron {count} mod(s)."
 }

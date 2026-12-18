@@ -1018,5 +1018,9 @@
   "feedback.linkCopied": "Skopiowano link.",
   "feedback.submitFailed": "Wysyłanie nie powiodło się",
   "feedback.copyFallback": "Kopiuj Markdown i otwórz Issues",
-  "feedback.fallbackCopied": "Skopiowano sformatowane zgłoszenie do schowka."
+  "feedback.fallbackCopied": "Skopiowano sformatowane zgłoszenie do schowka.",
+  "category.moveToNew": "+ Nowa kategoria...",
+  "category.newAndMoveTitle": "Nowa kategoria i przenieś ({count})",
+  "category.colorLabel": "Kolor:",
+  "status.createdCategoryAndMoved": "Utworzono „{name}” i przeniesiono {count} mod(y)."
 }

@@ -1018,5 +1018,9 @@
   "feedback.linkCopied": "Issue リンクをコピーしました。",
   "feedback.submitFailed": "送信に失敗しました",
   "feedback.copyFallback": "Markdown をコピーして Issues を開く",
-  "feedback.fallbackCopied": "整形済みフィードバックをクリップボードにコピーしました。"
+  "feedback.fallbackCopied": "整形済みフィードバックをクリップボードにコピーしました。",
+  "category.moveToNew": "+ 新規カテゴリを作成して移動...",
+  "category.newAndMoveTitle": "新規カテゴリを作成して移動（{count}）",
+  "category.colorLabel": "色：",
+  "status.createdCategoryAndMoved": "「{name}」を作成し、{count} 個のMODを移動しました。"
 }
