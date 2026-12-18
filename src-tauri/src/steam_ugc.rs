@@ -12,6 +12,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::path::{Path, PathBuf};
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -187,18 +188,29 @@ fn run_command_with_timeout(
         .stderr(Stdio::piped())
         .spawn()?;
 
-    let mut stdout_pipe = child.stdout.take().expect("stdout piped");
-    let stdout_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let mut stderr_pipe = child.stderr.take().expect("stderr piped");
-    let stderr_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buf);
-        buf
-    });
+    // Readers forward chunks over channels instead of returning one buffer
+    // on join: joining would wait for pipe EOF, which a descendant that
+    // inherited the write end can postpone indefinitely even after the
+    // child itself has exited.
+    fn spawn_reader<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.send(chunk[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        rx
+    }
+    let stdout_rx = spawn_reader(child.stdout.take().expect("stdout piped"));
+    let stderr_rx = spawn_reader(child.stderr.take().expect("stderr piped"));
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -208,21 +220,57 @@ fn run_command_with_timeout(
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            // Do not join the reader threads here: a descendant that
-            // inherited the pipe write end would keep read_to_end from
-            // ever seeing EOF, reintroducing the hang we just bounded.
-            // Detached readers exit on their own once the pipes close.
-            drop(stdout_thread);
-            drop(stderr_thread);
+            // Dropping the receivers detaches the readers: a descendant
+            // that inherited the pipe write end cannot keep us waiting
+            // for EOF, and readers exit once their sends start failing
+            // or the pipes close.
+            drop(stdout_rx);
+            drop(stderr_rx);
             return Ok(None);
         }
         thread::sleep(Duration::from_millis(50));
     };
 
+    // The child has exited, so EOF normally follows immediately. Collect
+    // for a short grace period only: if a descendant still holds a pipe
+    // open, return what was captured instead of hanging past the deadline
+    // the caller asked for.
+    let grace_deadline = Instant::now() + Duration::from_secs(2);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut stdout_open = true;
+    let mut stderr_open = true;
+    while (stdout_open || stderr_open) && Instant::now() < grace_deadline {
+        let mut progressed = false;
+        if stdout_open {
+            match stdout_rx.try_recv() {
+                Ok(chunk) => {
+                    stdout.extend_from_slice(&chunk);
+                    progressed = true;
+                }
+                Err(TryRecvError::Disconnected) => stdout_open = false,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if stderr_open {
+            match stderr_rx.try_recv() {
+                Ok(chunk) => {
+                    stderr.extend_from_slice(&chunk);
+                    progressed = true;
+                }
+                Err(TryRecvError::Disconnected) => stderr_open = false,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if !progressed {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     Ok(Some(std::process::Output {
         status,
-        stdout: stdout_thread.join().unwrap_or_default(),
-        stderr: stderr_thread.join().unwrap_or_default(),
+        stdout,
+        stderr,
     }))
 }
 
@@ -674,18 +722,39 @@ mod tests {
     fn worker_wait_returns_output_for_fast_child() {
         let mut cmd = if cfg!(windows) {
             let mut c = Command::new("cmd");
-            c.args(["/C", "echo {\"ok\":true}"]);
+            c.args(["/C", "echo beep-worker-ok"]);
             c
         } else {
             let mut c = Command::new("sh");
-            c.args(["-c", "echo '{\"ok\":true}'"]);
+            c.args(["-c", "echo beep-worker-ok"]);
             c
         };
         let output = run_command_with_timeout(&mut cmd, Duration::from_secs(10))
             .unwrap()
             .expect("fast child must finish before the deadline");
         assert!(output.status.success());
-        assert!(String::from_utf8_lossy(&output.stdout).contains("\"ok\":true"));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("beep-worker-ok"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn worker_wait_does_not_hang_when_descendant_holds_pipe() {
+        // The shell exits at once but its background child inherits stdout,
+        // so pipe EOF is ~10s away. Collection must stop at the grace
+        // deadline and still return the output captured so far.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo beep-worker-ok; sleep 10 &"]);
+        let started = Instant::now();
+        let output = run_command_with_timeout(&mut cmd, Duration::from_secs(10))
+            .unwrap()
+            .expect("child itself exits immediately");
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("beep-worker-ok"));
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "grace deadline must cut collection short, took {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
