@@ -1032,5 +1032,16 @@
   "crashDoctor.savedReport": "Zapisano raport diagnozy awarii.",
   "crashDoctor.promptStats": "{chars} znaków · ~{tokens} tokenów",
   "profiles.keepOneHint": "Musi pozostać co najmniej jeden profil",
-  "embedded.openExternalHint": "Ta strona otwiera się w przeglądarce w aplikacji. Kliknij tutaj, aby otworzyć ją w przeglądarce systemowej."
+  "embedded.openExternalHint": "Ta strona otwiera się w przeglądarce w aplikacji. Kliknij tutaj, aby otworzyć ją w przeglądarce systemowej.",
+  "tag.menuLabel": "Kolorowy tag powiązań:",
+  "tag.newCustomTitle": "Nowy kolorowy tag",
+  "tag.labelPlaceholder": "Opcjonalna nazwa (np. Zestaw Walki)",
+  "tag.clearTags": "Wyczyść tagi",
+  "tag.chipTooltip": "Kolorowy tag — najedź, aby podświetlić powiązane mody, kliknij, aby filtrować",
+  "tag.chipTooltipNamed": "Tag „{name}” — najedź, aby podświetlić, kliknij, aby filtrować",
+  "tag.filterShort": "Kolorowy tag",
+  "tag.filterSectionTitle": "KOLOROWE TAGI POWIĄZAŃ",
+  "tag.statusApplied": "Dodano kolorowy tag do {count} mod(ów).",
+  "tag.statusRemoved": "Usunięto kolorowy tag z {count} mod(ów).",
+  "tag.statusCleared": "Wyczyszczono tagi z {count} mod(ów)."
 }

@@ -1943,8 +1943,68 @@ async function run() {
       document.getElementById('health-close-btn').click();
     `);
 
+    await runCase('v1.8.1 Link Color Tags pair mods, highlight on hover, filter on click & undo atomically', `
+      const allCards = [...document.querySelectorAll('.mod-card')].filter((c) => !c.classList.contains('mod-shadowed'));
+      if (allCards.length < 2) throw new Error('Need at least 2 mod cards for tag pairing test');
+      const cardA = allCards[0];
+      const cardB = allCards[1];
+      const fnA = cardA.dataset.filename;
+      const fnB = cardB.dataset.filename;
+      const origBorderA = cardA.style.borderLeftColor;
+
+      // Multi-select A and B
+      cardA.click();
+      cardB.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      cardB.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 200, clientY: 200 }));
+
+      const swatch = document.querySelector('#mod-context-tags .context-tag-swatch[data-tag-id="tag-cyan"]');
+      if (!swatch) throw new Error('Missing preset tag-cyan swatch in #mod-context-tags');
+      swatch.click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const afterA = document.querySelector('.mod-card[data-filename="' + fnA.replace(/"/g, '\\\\"') + '"]');
+      const afterB = document.querySelector('.mod-card[data-filename="' + fnB.replace(/"/g, '\\\\"') + '"]');
+      if (!afterA || !afterB) throw new Error('Tagged cards missing after re-render');
+      if (afterA.style.borderLeftColor !== origBorderA) {
+        throw new Error('Link color tag must not overwrite category borderLeftColor');
+      }
+      const chipA = afterA.querySelector('.mod-tag-chip[data-tag-id="tag-cyan"]');
+      const chipB = afterB.querySelector('.mod-tag-chip[data-tag-id="tag-cyan"]');
+      if (!chipA || !chipB) throw new Error('Missing .mod-tag-chip on paired mods');
+
+      // Hover chipA -> both A and B receive .tag-linked-highlight
+      chipA.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+      const highlighted = [...document.querySelectorAll('.mod-card.tag-linked-highlight')].map((el) => el.dataset.filename);
+      if (!highlighted.includes(fnA) || !highlighted.includes(fnB)) {
+        throw new Error('Hovering tag chip did not highlight both paired mods: ' + JSON.stringify(highlighted));
+      }
+      chipA.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+      if (document.querySelectorAll('.mod-card.tag-linked-highlight').length !== 0) {
+        throw new Error('Mouseleave did not clear .tag-linked-highlight');
+      }
+
+      // Click chipA -> filters board to only tagged mods
+      chipA.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const filteredCards = [...document.querySelectorAll('.mod-card')].map((el) => el.dataset.filename);
+      if (filteredCards.length !== 2 || !filteredCards.includes(fnA) || !filteredCards.includes(fnB)) {
+        throw new Error('Clicking tag chip did not filter board to paired mods: ' + JSON.stringify(filteredCards));
+      }
+
+      // Click chip again -> clears filter
+      document.querySelector('.mod-tag-chip[data-tag-id="tag-cyan"]').click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      // Atomic Ctrl+Z undo removes tag from both mods
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 60));
+      if (document.querySelectorAll('.mod-tag-chip[data-tag-id="tag-cyan"]').length !== 0) {
+        throw new Error('Ctrl+Z did not atomically undo link color tag assignment');
+      }
+    `);
+
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (20/20 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (21/21 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

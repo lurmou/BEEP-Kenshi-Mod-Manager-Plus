@@ -1,5 +1,16 @@
 // Pure multi-select, filtering, dependency resolution, and context-menu helpers.
-import type { GlobalModSlot, ModFacet, ModFacetContext, ModItem, ModSearchScope } from './types';
+import type { GlobalModSlot, ModFacet, ModFacetContext, ModItem, ModSearchScope, ModTagDef } from './types';
+
+export const MOD_TAG_PRESETS: readonly ModTagDef[] = [
+  { id: 'tag-rose', color: '#d65a6a' },
+  { id: 'tag-amber', color: '#d99536' },
+  { id: 'tag-emerald', color: '#47a872' },
+  { id: 'tag-cyan', color: '#38a3b8' },
+  { id: 'tag-cobalt', color: '#5284d6' },
+  { id: 'tag-violet', color: '#9568d6' },
+  { id: 'tag-magenta', color: '#c95fa3' },
+  { id: 'tag-lime', color: '#8bb042' },
+];
 
 export interface ToggleCtrlResult {
   selected: Set<string>;
@@ -345,4 +356,94 @@ export function resolveDependencyMod<T extends ModItem>(
       ? isActiveSlot
       : (m: T) => Boolean(m.active) && !m.shadowed;
   return pool.find((m) => active(m)) || pool.find((m) => !m.shadowed) || pool[0];
+}
+
+export function resolveAllModTagDefs(customDefs?: readonly ModTagDef[] | null): ModTagDef[] {
+  const byId = new Map<string, ModTagDef>();
+  for (const preset of MOD_TAG_PRESETS) {
+    byId.set(preset.id, { ...preset });
+  }
+  if (Array.isArray(customDefs)) {
+    for (const def of customDefs) {
+      if (!def || !def.id || !def.color) continue;
+      byId.set(def.id, {
+        id: String(def.id),
+        color: String(def.color),
+        ...(def.label && String(def.label).trim() ? { label: String(def.label).trim() } : {}),
+      });
+    }
+  }
+  return [...byId.values()];
+}
+
+export function modMatchesTag(
+  mod: ModItem | null | undefined,
+  activeTagId: string | null | undefined,
+  modTagsMap?: Record<string, string[]> | null,
+): boolean {
+  if (!activeTagId) return true;
+  if (!mod || !mod.filename || !modTagsMap) return false;
+  const tags = modTagsMap[mod.filename];
+  return Array.isArray(tags) && tags.includes(activeTagId);
+}
+
+export function toggleModTagBulk(
+  modTagsMap: Record<string, string[]> | null | undefined,
+  targetFilenames: Iterable<string> | null | undefined,
+  tagId: string,
+): { next: Record<string, string[]>; mode: 'added' | 'removed'; changedCount: number } {
+  const next: Record<string, string[]> = {};
+  if (modTagsMap && typeof modTagsMap === 'object') {
+    for (const [fn, list] of Object.entries(modTagsMap)) {
+      if (Array.isArray(list) && list.length > 0) {
+        next[fn] = [...new Set(list.filter(Boolean))];
+      }
+    }
+  }
+  const targets = [...new Set([...(targetFilenames || [])].filter(Boolean))];
+  if (targets.length === 0 || !tagId) {
+    return { next, mode: 'added', changedCount: 0 };
+  }
+  const allHave = targets.every((fn) => Array.isArray(next[fn]) && next[fn].includes(tagId));
+  let changedCount = 0;
+  if (allHave) {
+    for (const fn of targets) {
+      const cur = next[fn] || [];
+      const filtered = cur.filter((id) => id !== tagId);
+      if (filtered.length !== cur.length) changedCount += 1;
+      if (filtered.length > 0) next[fn] = filtered;
+      else delete next[fn];
+    }
+    return { next, mode: 'removed', changedCount };
+  }
+  for (const fn of targets) {
+    const cur = next[fn] || [];
+    if (!cur.includes(tagId)) {
+      next[fn] = [...cur, tagId];
+      changedCount += 1;
+    }
+  }
+  return { next, mode: 'added', changedCount };
+}
+
+export function clearModTagsBulk(
+  modTagsMap: Record<string, string[]> | null | undefined,
+  targetFilenames: Iterable<string> | null | undefined,
+): { next: Record<string, string[]>; changedCount: number } {
+  const next: Record<string, string[]> = {};
+  if (modTagsMap && typeof modTagsMap === 'object') {
+    for (const [fn, list] of Object.entries(modTagsMap)) {
+      if (Array.isArray(list) && list.length > 0) {
+        next[fn] = [...new Set(list.filter(Boolean))];
+      }
+    }
+  }
+  let changedCount = 0;
+  for (const fn of new Set([...(targetFilenames || [])].filter(Boolean))) {
+    if (next[fn] && next[fn].length > 0) {
+      delete next[fn];
+      changedCount += 1;
+    }
+  }
+  return { next, changedCount };
 }

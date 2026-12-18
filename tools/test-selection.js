@@ -21,6 +21,11 @@ const {
   modMatchesFacet,
   dependencyPool,
   resolveDependencyMod,
+  MOD_TAG_PRESETS,
+  resolveAllModTagDefs,
+  modMatchesTag,
+  toggleModTagBulk,
+  clearModTagsBulk,
 } = require('../renderer/selection-helpers.js');
 const {
   classifyModsForQuickSort,
@@ -673,6 +678,42 @@ test('resolveDependencyMod prefers exact filename over substring match', () => {
   assert.strictEqual(resolveDependencyMod(mods, 'Nope.mod', isActiveSlot), null);
   assert.strictEqual(resolveDependencyMod(mods, '', isActiveSlot), null);
   assert.deepStrictEqual(dependencyPool(mods, 'Nope.mod'), []);
+});
+
+test('v1.8.1 link color tags: presets, bulk toggle, clear & tag filtering', () => {
+  assert.strictEqual(MOD_TAG_PRESETS.length, 8);
+  const defs = resolveAllModTagDefs([{ id: 'tag-custom', color: '#ff00aa', label: 'Combat Pair' }]);
+  assert.strictEqual(defs.length, 9);
+  assert.strictEqual(defs[8].label, 'Combat Pair');
+
+  // Bulk add to 2 mods
+  let res = toggleModTagBulk({}, ['A.mod', 'B.mod'], 'tag-cyan');
+  assert.strictEqual(res.mode, 'added');
+  assert.strictEqual(res.changedCount, 2);
+  assert.deepStrictEqual(res.next, { 'A.mod': ['tag-cyan'], 'B.mod': ['tag-cyan'] });
+
+  // Mixed selection adds to the missing mod
+  res = toggleModTagBulk(res.next, ['A.mod', 'C.mod'], 'tag-cyan');
+  assert.strictEqual(res.mode, 'added');
+  assert.strictEqual(res.changedCount, 1);
+  assert.deepStrictEqual(res.next['C.mod'], ['tag-cyan']);
+
+  // All selected already have tag -> removes from all selected
+  res = toggleModTagBulk(res.next, ['A.mod', 'B.mod'], 'tag-cyan');
+  assert.strictEqual(res.mode, 'removed');
+  assert.strictEqual(res.changedCount, 2);
+  assert.strictEqual(res.next['A.mod'], undefined);
+  assert.deepStrictEqual(res.next['C.mod'], ['tag-cyan']);
+
+  // Filtering
+  assert.strictEqual(modMatchesTag({ filename: 'C.mod' }, 'tag-cyan', res.next), true);
+  assert.strictEqual(modMatchesTag({ filename: 'A.mod' }, 'tag-cyan', res.next), false);
+  assert.strictEqual(modMatchesTag({ filename: 'A.mod' }, null, res.next), true);
+
+  // Clear tags bulk
+  const cleared = clearModTagsBulk(res.next, ['C.mod', 'A.mod']);
+  assert.strictEqual(cleared.changedCount, 1);
+  assert.deepStrictEqual(cleared.next, {});
 });
 
 console.log('ALL SELECTION TESTS PASSED');
