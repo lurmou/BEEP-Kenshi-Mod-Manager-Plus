@@ -180,6 +180,32 @@ export function classifyMod(
   return null;
 }
 
+// Steam installs workshop items as
+// steamapps/workshop/content/<appid>/<workshopId>/<file>.mod, so the id is
+// the segment after the appid — taking a fixed offset from the filename
+// lands on the appid itself (233860) for the standard layout. Parse the
+// structure instead; fall back to a numeric parent folder for
+// non-standard layouts, then to the mod URL at the call site.
+function workshopIdFromPath(filePath: string, filename: string): string {
+  const parts = String(filePath || '').replace(/\\/g, '/').split('/');
+  for (let i = 0; i + 3 < parts.length; i += 1) {
+    if (
+      parts[i].toLowerCase() === 'workshop' &&
+      parts[i + 1].toLowerCase() === 'content' &&
+      /^\d+$/.test(parts[i + 2]) &&
+      /^\d+$/.test(parts[i + 3])
+    ) {
+      return parts[i + 3];
+    }
+  }
+  const modIdx = parts.lastIndexOf(filename);
+  const parent = modIdx >= 1 ? parts[modIdx - 1] : '';
+  const grandparent = modIdx >= 2 ? parts[modIdx - 2].toLowerCase() : '';
+  // A numeric parent directly under content/ is the appid, not an item id.
+  if (grandparent === 'content') return '';
+  return /^\d+$/.test(parent) ? parent : '';
+}
+
 export function classifyModsForQuickSort(
   targetMods: readonly ModItem[] | null | undefined,
   categories: readonly CategoryItem[] | null | undefined,
@@ -196,10 +222,7 @@ export function classifyModsForQuickSort(
 
     let wid = '';
     if (mod.source === 'steam' && mod.filePath) {
-      const parts = String(mod.filePath).replace(/\\/g, '/').split('/');
-      const modIdx = parts.lastIndexOf(mod.filename);
-      const folderId = modIdx >= 2 ? parts[modIdx - 2] : '';
-      if (/^\d+$/.test(folderId)) wid = folderId;
+      wid = workshopIdFromPath(mod.filePath, mod.filename);
     }
     if (!wid && mod.url) {
       const m = String(mod.url).match(/[?&]id=(\d+)/);

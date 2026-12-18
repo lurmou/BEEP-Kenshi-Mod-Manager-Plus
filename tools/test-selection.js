@@ -219,6 +219,34 @@ test('classifyModsForQuickSort classifies by tags, keywords, and leaves meta-mod
   assert.deepStrictEqual(plan.unmatched.map((u) => u.filename), ['BEEP Kenshi Mod Manager Plus.mod']);
 });
 
+test('classifyModsForQuickSort resolves workshop id from the standard Steam path layout', () => {
+  const categories = [{ id: 'c-ui', name: 'UI, Graphics, Performance', order: 0 }];
+  const details = { '222333444': { title: 'Mystery', tags: ['Graphical'] } };
+  const base = { filename: 'Mystery.mod', displayName: 'Mystery', source: 'steam' };
+  const forms = [
+    // Standard layout: content/<appid>/<workshopId>/<file>.mod. The old
+    // fixed offset read the appid (233860) as the id, so tags never matched
+    // and the URL fallback was skipped.
+    { ...base, filePath: 'D:\\SteamLibrary\\steamapps\\workshop\\content\\233860\\222333444\\Mystery.mod', url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=222333444' },
+    // File nested in a subfolder of the workshop item.
+    { ...base, filePath: 'D:/Steam/steamapps/workshop/content/233860/222333444/sub/Mystery.mod' },
+    // Non-standard layout with numeric parent folder, no URL.
+    { ...base, filePath: 'D:/ws/222333444/Mystery.mod' },
+    // URL only (healthy path, unchanged).
+    { ...base, url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=222333444' },
+  ];
+  for (const mod of forms) {
+    const plan = classifyModsForQuickSort([mod], categories, details, [mod]);
+    assert.strictEqual(plan.matched.length, 1, JSON.stringify(mod));
+    assert.strictEqual(plan.matched[0].targetCatId, 'c-ui');
+    assert.strictEqual(plan.matched[0].reasonType, 'tag');
+  }
+  // No id anywhere: stays unmatched rather than matching the appid entry.
+  const orphan = { ...base, filePath: 'D:/Steam/steamapps/workshop/content/233860/Mystery.mod' };
+  const plan = classifyModsForQuickSort([orphan], categories, { '233860': { tags: ['Graphical'] } }, [orphan]);
+  assert.deepStrictEqual(plan.unmatched.map((m) => m.filename), ['Mystery.mod']);
+});
+
 test('getModMenuState computes single, shadowed, and mixed multi-select menu states', () => {
   const singleInactive = getModMenuState([{ filename: 'a.mod', active: false, shadowed: false }]);
   assert.deepStrictEqual(singleInactive, {
