@@ -10,7 +10,8 @@
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -172,6 +173,55 @@ pub fn maybe_run_cli_worker() -> Option<i32> {
     Some(if result.ok { 0 } else { 1 })
 }
 
+/// Run `cmd` to completion, capturing stdout/stderr, but give up after
+/// `timeout`: the child is killed and `Ok(None)` is returned. Reader
+/// threads drain both pipes so a chatty child cannot deadlock on a full
+/// pipe buffer while we poll for exit.
+fn run_command_with_timeout(
+    cmd: &mut Command,
+    timeout: Duration,
+) -> std::io::Result<Option<std::process::Output>> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+
+    let mut stdout_pipe = child.stdout.take().expect("stdout piped");
+    let stdout_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let mut stderr_pipe = child.stderr.take().expect("stderr piped");
+    let stderr_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_thread.join();
+            let _ = stderr_thread.join();
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+
+    Ok(Some(std::process::Output {
+        status,
+        stdout: stdout_thread.join().unwrap_or_default(),
+        stderr: stderr_thread.join().unwrap_or_default(),
+    }))
+}
+
 /// Spawn a short-lived child process of the current BEEP binary to invoke Steamworks `ISteamUGC`.
 pub fn spawn_steam_ugc_worker(
     app_id: u32,
@@ -225,9 +275,23 @@ pub fn spawn_steam_ugc_worker(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Failed to spawn Steamworks helper process: {e}"))?;
+    // The worker normally exits in ~1s, but SteamAPI_Init can block for a
+    // long time when Steam is not running or its IPC stalls. Waiting with
+    // no deadline (Command::output) would hang this command forever, so
+    // bound the wait and kill the worker past the deadline. The budget
+    // covers init plus the worker's own throttling (120ms per batch of 10
+    // plus callback flush), with generous headroom.
+    let chunks = workshop_ids.len().div_ceil(10) as u64;
+    let timeout = Duration::from_secs(30) + Duration::from_millis(200 * chunks);
+    let output = run_command_with_timeout(&mut cmd, timeout)
+        .map_err(|e| format!("Failed to spawn Steamworks helper process: {e}"))?
+        .ok_or_else(|| {
+            format!(
+                "Steamworks helper process did not finish within {}s and was terminated. \
+                 Ensure Steam is running and signed in, then retry.",
+                timeout.as_secs()
+            )
+        })?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     if let Some(json_line) = stdout.lines().rev().find(|l| l.trim_start().starts_with('{')) {
@@ -600,5 +664,46 @@ mod tests {
 
         assert_eq!(locate_steam_api_library(&base), Some(lib_path));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn worker_wait_returns_output_for_fast_child() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "echo {\"ok\":true}"]);
+            c
+        } else {
+            let mut c = Command::new("sh");
+            c.args(["-c", "echo '{\"ok\":true}'"]);
+            c
+        };
+        let output = run_command_with_timeout(&mut cmd, Duration::from_secs(10))
+            .unwrap()
+            .expect("fast child must finish before the deadline");
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("\"ok\":true"));
+    }
+
+    #[test]
+    fn worker_wait_kills_child_past_deadline() {
+        // Simulates SteamAPI_Init blocking (Steam not running / IPC stall):
+        // the wait must end at the deadline instead of hanging forever.
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "30", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        let started = Instant::now();
+        let output = run_command_with_timeout(&mut cmd, Duration::from_millis(300)).unwrap();
+        assert!(output.is_none(), "overdue child must be reported as timed out");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "deadline must cut the wait short, took {:?}",
+            started.elapsed()
+        );
     }
 }
