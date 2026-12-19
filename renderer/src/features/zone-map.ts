@@ -180,11 +180,13 @@ export function aggregateZoneConflicts(
     for (const group of Object.values(map)) {
       const mods = Object.values(group.mods);
       if (mods.length > 0) {
-        group.winner = mods.reduce((best, m) =>
-          m.loadOrder > best.loadOrder ||
-          (m.loadOrder === best.loadOrder && m.filename < best.filename)
-            ? m
-            : best,
+        group.winner = mods.reduce(
+          (best, m) =>
+            m.loadOrder > best.loadOrder ||
+            (m.loadOrder === best.loadOrder && m.filename < best.filename)
+              ? m
+              : best,
+          mods[0],
         ).filename;
       }
     }

@@ -818,7 +818,7 @@ test('zone map group winner is the highest load order, not the last conflict pro
     const { exterior, interior } = aggregateZoneConflicts(payload);
     assert.strictEqual(exterior.length, 1);
     assert.strictEqual(exterior[0].winner, 'High.mod');
-    assert.deepStrictEqual(Object.keys(exterior[0].mods).sort(), ['High.mod', 'Low.mod', 'Mid.mod']);
+    assert.deepStrictEqual(Object.keys(exterior[0].mods).sort((a, b) => a.localeCompare(b)), ['High.mod', 'Low.mod', 'Mid.mod']);
     assert.strictEqual(exterior[0].details.length, 2);
     assert.strictEqual(interior.length, 0);
   }
