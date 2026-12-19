@@ -30,6 +30,7 @@ const {
 const {
   classifyModsForQuickSort,
 } = require('../renderer/quick-sort.js');
+const { parseImportedModList } = require('../renderer/dist/beep-core.cjs').modListIO;
 
 function test(name, fn) {
   try {
@@ -742,6 +743,18 @@ test('v1.8.1 link color tags: presets, bulk toggle, clear & tag filtering', () =
   const cleared = clearModTagsBulk(res.next, ['C.mod', 'A.mod']);
   assert.strictEqual(cleared.changedCount, 1);
   assert.deepStrictEqual(cleared.next, {});
+});
+
+test('parseImportedModList accepts any-case .mod extension and active token', () => {
+  // Backend scan accepts Foo.MOD and export writes it verbatim; re-import must not drop it.
+  const beep = parseImportedModList('[Cat]\nFoo.MOD|active\nBar.Mod|inactive\nbaz.mod|Active\nqux.modx|active\n');
+  assert.deepStrictEqual(beep.flat, [
+    { filename: 'Foo.MOD', active: true, catName: 'Cat' },
+    { filename: 'Bar.Mod', active: false, catName: 'Cat' },
+    { filename: 'baz.mod', active: true, catName: 'Cat' },
+  ]);
+  const plain = parseImportedModList('Foo.MOD\nBar.Mod\nbaz.mod\nqux.mod.bak\nnote.txt\n');
+  assert.deepStrictEqual(plain.filenames, ['Foo.MOD', 'Bar.Mod', 'baz.mod']);
 });
 
 console.log('ALL SELECTION TESTS PASSED');
