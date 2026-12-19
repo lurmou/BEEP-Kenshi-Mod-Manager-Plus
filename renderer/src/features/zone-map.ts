@@ -58,7 +58,7 @@ interface ZoneConflictDetail {
   winner: string;
 }
 
-interface ZoneConflictGroup {
+export interface ZoneConflictGroup {
   key: string;
   zx: number;
   zy: number;
@@ -117,6 +117,82 @@ export interface ZoneMapController {
   open: (focusZone?: string) => void;
   close: () => void;
   showZoneOnMap: (zoneFile: string) => void;
+}
+
+// Aggregate LEVEL conflicts into per-zone groups. The backend pushes each
+// conflict under every participating mod, and a zone can hold several
+// conflicts with different winners, so the group winner must not be
+// whichever conflict is processed last: it is the participating mod with
+// the highest load order (the same rule the backend uses per conflict).
+export function aggregateZoneConflicts(
+  modConflicts: Record<string, ConflictEntry[]>,
+): Record<'exterior' | 'interior', ZoneConflictGroup[]> {
+  const layers: Record<'exterior' | 'interior', Record<string, ZoneConflictGroup>> = {
+    exterior: {},
+    interior: {},
+  };
+  const detailSeen: Record<string, Set<string>> = {};
+
+  for (const conflicts of Object.values(modConflicts)) {
+    for (const c of conflicts) {
+      if (!c.type.startsWith('LEVEL:') || !c.zones) continue;
+      const layer: 'exterior' | 'interior' = c.type === 'LEVEL:INTERIORS' ? 'interior' : 'exterior';
+      const zoneMap = layers[layer];
+
+      for (const z of c.zones) {
+        const key = `${z.zx},${z.zy}`;
+        if (!zoneMap[key]) {
+          zoneMap[key] = {
+            key: `zone.${z.zx}.${z.zy}`,
+            zx: z.zx,
+            zy: z.zy,
+            mods: {},
+            winner: c.winner,
+            details: [],
+          };
+        }
+        for (const m of c.allMods) {
+          zoneMap[key].mods[m.filename] = { filename: m.filename, loadOrder: m.loadOrder };
+        }
+        if (c.zonePaths) zoneMap[key].zonePaths = c.zonePaths;
+
+        const seenKey = `${layer}:${key}`;
+        if (!detailSeen[seenKey]) detailSeen[seenKey] = new Set();
+        const detailKey = `${c.type}|${c.name}|${c.key}`;
+        if (!detailSeen[seenKey].has(detailKey)) {
+          detailSeen[seenKey].add(detailKey);
+          if (zoneMap[key].details.length < 50) {
+            zoneMap[key].details.push({
+              key: detailKey,
+              type: c.type,
+              name: c.name,
+              prop: c.key,
+              values: c.values,
+              winner: c.winner,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const finish = (map: Record<string, ZoneConflictGroup>): ZoneConflictGroup[] => {
+    for (const group of Object.values(map)) {
+      const mods = Object.values(group.mods);
+      if (mods.length > 0) {
+        group.winner = mods.reduce(
+          (best, m) =>
+            m.loadOrder > best.loadOrder ||
+            (m.loadOrder === best.loadOrder && m.filename < best.filename)
+              ? m
+              : best,
+          mods[0],
+        ).filename;
+      }
+    }
+    return Object.values(map).sort((a, b) => (a.zy !== b.zy ? a.zy - b.zy : a.zx - b.zx));
+  };
+  return { exterior: finish(layers.exterior), interior: finish(layers.interior) };
 }
 
 function getApi(): BeepBridgeApi | undefined {
@@ -652,60 +728,9 @@ export function installZoneMapModal(deps: ZoneMapDeps): ZoneMapController {
     const conflictData = deps.getConflictData();
     if (!conflictData || !zoneMapModal) return;
 
-    const layers: Record<'exterior' | 'interior', Record<string, ZoneConflictGroup>> = {
-      exterior: {},
-      interior: {},
-    };
-    const detailSeen: Record<string, Set<string>> = {};
-
-    for (const [, conflicts] of Object.entries(conflictData.modConflicts)) {
-      for (const c of conflicts) {
-        if (!c.type.startsWith('LEVEL:') || !c.zones) continue;
-        const layer: 'exterior' | 'interior' = c.type === 'LEVEL:INTERIORS' ? 'interior' : 'exterior';
-        const zoneMap = layers[layer];
-
-        for (const z of c.zones) {
-          const key = `${z.zx},${z.zy}`;
-          if (!zoneMap[key]) {
-            zoneMap[key] = {
-              key: `zone.${z.zx}.${z.zy}`,
-              zx: z.zx,
-              zy: z.zy,
-              mods: {},
-              winner: c.winner,
-              details: [],
-            };
-          }
-          for (const m of c.allMods) {
-            zoneMap[key].mods[m.filename] = { filename: m.filename, loadOrder: m.loadOrder };
-          }
-          zoneMap[key].winner = c.winner;
-          if (c.zonePaths) zoneMap[key].zonePaths = c.zonePaths;
-
-          const seenKey = `${layer}:${key}`;
-          if (!detailSeen[seenKey]) detailSeen[seenKey] = new Set();
-          const detailKey = `${c.type}|${c.name}|${c.key}`;
-          if (!detailSeen[seenKey].has(detailKey)) {
-            detailSeen[seenKey].add(detailKey);
-            if (zoneMap[key].details.length < 50) {
-              zoneMap[key].details.push({
-                key: detailKey,
-                type: c.type,
-                name: c.name,
-                prop: c.key,
-                values: c.values,
-                winner: c.winner,
-              });
-            }
-          }
-        }
-      }
-    }
-
-    const sortZones = (map: Record<string, ZoneConflictGroup>): ZoneConflictGroup[] =>
-      Object.values(map).sort((a, b) => (a.zy !== b.zy ? a.zy - b.zy : a.zx - b.zx));
-    allZoneConflicts.exterior = sortZones(layers.exterior);
-    allZoneConflicts.interior = sortZones(layers.interior);
+    const aggregated = aggregateZoneConflicts(conflictData.modConflicts);
+    allZoneConflicts.exterior = aggregated.exterior;
+    allZoneConflicts.interior = aggregated.interior;
     zoneConflicts = allZoneConflicts[zoneLayer];
     allModEdits = conflictData.perModEdits || {};
 

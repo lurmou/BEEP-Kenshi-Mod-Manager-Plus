@@ -32,6 +32,7 @@ const {
 } = require('../renderer/quick-sort.js');
 const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
 const { t: translate } = require('../renderer/dist/beep-core.cjs').i18n;
+const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
 
 function test(name, fn) {
   try {
@@ -795,6 +796,40 @@ test('i18n t() inserts parameter values literally, without $-pattern or placehol
   assert.strictEqual(translate('{name} / {name}', { name: '$&' }), '$& / $&');
   // A placeholder inside a value is not re-expanded by a later parameter.
   assert.strictEqual(translate('{name}: {count} mods', { name: '{count}', count: 3 }), '{count}: 3 mods');
+});
+
+test('zone map group winner is the highest load order, not the last conflict processed', () => {
+  const placement = {
+    type: 'LEVEL:EXTERIORS', name: 'sector 1,2', key: 'placement', winner: 'High.mod',
+    allMods: [{ filename: 'Low.mod', loadOrder: 1 }, { filename: 'High.mod', loadOrder: 5 }],
+    zones: [{ zx: 1, zy: 2 }],
+  };
+  const prop = {
+    type: 'LEVEL:EXTERIORS', name: 'building', key: 'prop', winner: 'Mid.mod',
+    allMods: [{ filename: 'Low.mod', loadOrder: 1 }, { filename: 'Mid.mod', loadOrder: 3 }],
+    zones: [{ zx: 1, zy: 2 }],
+  };
+  // The backend pushes each conflict under every participating mod; the
+  // group winner must not depend on that iteration order.
+  for (const payload of [
+    { 'Low.mod': [placement, prop], 'High.mod': [placement], 'Mid.mod': [prop] },
+    { 'Mid.mod': [prop], 'Low.mod': [prop, placement], 'High.mod': [placement] },
+  ]) {
+    const { exterior, interior } = aggregateZoneConflicts(payload);
+    assert.strictEqual(exterior.length, 1);
+    assert.strictEqual(exterior[0].winner, 'High.mod');
+    assert.deepStrictEqual(Object.keys(exterior[0].mods).sort((a, b) => a.localeCompare(b)), ['High.mod', 'Low.mod', 'Mid.mod']);
+    assert.strictEqual(exterior[0].details.length, 2);
+    assert.strictEqual(interior.length, 0);
+  }
+  // Healthy paths: single conflict keeps its winner; interiors stay separate;
+  // non-LEVEL and zone-less conflicts are ignored.
+  const single = aggregateZoneConflicts({
+    'Low.mod': [placement, { type: 'ASSET', name: 'x', key: 'y', winner: 'Low.mod', allMods: [] }],
+    'High.mod': [placement, { ...prop, type: 'LEVEL:INTERIORS', zones: [{ zx: 1, zy: 2 }] }],
+  });
+  assert.strictEqual(single.exterior[0].winner, 'High.mod');
+  assert.strictEqual(single.interior[0].winner, 'Mid.mod');
 });
 
 console.log('ALL SELECTION TESTS PASSED');
