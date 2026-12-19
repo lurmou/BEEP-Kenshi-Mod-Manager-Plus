@@ -2,7 +2,7 @@
 // Extracted from renderer/app.js in v1.8 strict TypeScript migration.
 
 import { t } from '../lib/i18n';
-import { modMatchesFacet, modMatchesQuery } from '../lib/selection';
+import { applyActiveModSet, modMatchesFacet, modMatchesQuery } from '../lib/selection';
 import type { CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope } from '../lib/types';
 
 export interface SavedModPack {
@@ -270,10 +270,7 @@ export function installDetailPanelFeature(deps: DetailPanelDeps): DetailPanelCon
       deps.setModNotes({ ...pack.modNotes });
     }
 
-    const activeSet = new Set(pack.activeMods || []);
-    for (const mod of deps.getMods()) {
-      mod.active = activeSet.has(mod.filename);
-    }
+    applyActiveModSet(deps.getMods(), pack.activeMods || [], deps.getIgnoredMods());
 
     deps.clearConflictsState();
     deps.applyCategoriesToMods();

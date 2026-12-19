@@ -1,6 +1,7 @@
 // Load Profiles & Restore Load Order Backups feature module (v1.8 TS migration, Batch 3B).
 
 import { getCurrentLocale, t } from '../lib/i18n';
+import { applyActiveModSet } from '../lib/selection';
 import type { AppConfig, BeepBridgeApi, CategoryItem, ModItem } from '../lib/types';
 
 export interface LoadProfile {
@@ -141,11 +142,7 @@ export function installProfilesFeature(deps: ProfilesDeps): ProfilesController {
   function applyProfileActiveMods(profile: LoadProfile | null): boolean {
     const mods = deps.getMods();
     if (!profile || !Array.isArray(profile.activeMods) || mods.length === 0) return false;
-    const activeSet = new Set(profile.activeMods);
-    const ignoredMods = deps.getIgnoredMods();
-    for (const mod of mods) {
-      mod.active = activeSet.has(mod.filename) && !ignoredMods.has(mod.filename);
-    }
+    applyActiveModSet(mods, profile.activeMods, deps.getIgnoredMods());
     return true;
   }
 
