@@ -57,13 +57,16 @@ export async function setLocale(locale: string): Promise<void> {
 
 export function t(key: string | null | undefined, params?: Record<string, string | number>): string {
   if (!key) return '';
-  let str = strings[key] || fallbackStrings[key] || key;
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
-    }
-  }
-  return str;
+  const str = strings[key] || fallbackStrings[key] || key;
+  if (!params) return str;
+  // Single pass with a replacer function: parameter values are inserted
+  // literally. A string replacement would interpret $&, $$, $' and $` in
+  // user-controlled values (profile/mod names, error text) as substitution
+  // patterns, and sequential per-key passes would re-expand placeholders
+  // that appear inside an earlier value.
+  return str.replace(/\{([^{}]+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
+  );
 }
 
 export function setFormattedStrongText(el: Element, text: string | null | undefined): void {
