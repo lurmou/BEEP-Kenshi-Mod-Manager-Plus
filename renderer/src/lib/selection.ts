@@ -341,6 +341,16 @@ export function dependencyPool<T extends ModItem>(modList: readonly T[] | null |
   if (!depLower || !Array.isArray(modList)) return [];
   const exact = modList.filter((m) => String(m.filename || '').toLowerCase() === depLower);
   if (exact.length > 0) return exact;
+  // Bare dependency name (no .mod suffix): the file named exactly
+  // "<dep>.mod" is the dependency, not a substring-extended neighbour
+  // such as "My<dep>.mod" or "<dep>Extra.mod" that happens to be active
+  // or listed first. Substring matching is only a last-resort fallback.
+  if (!depLower.endsWith('.mod')) {
+    const stemExact = modList.filter(
+      (m) => String(m.filename || '').toLowerCase() === `${depLower}.mod`,
+    );
+    if (stemExact.length > 0) return stemExact;
+  }
   return modList.filter((m) => String(m.filename || '').toLowerCase().includes(depLower));
 }
 
