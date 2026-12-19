@@ -186,7 +186,11 @@ export function classifyMod(
 // lands on the appid itself (233860) for the standard layout. Parse the
 // structure instead; fall back to a numeric parent folder for
 // non-standard layouts, then to the mod URL at the call site.
-function workshopIdFromPath(filePath: string, filename: string): string {
+export function workshopIdFromPath(
+  filePath: string,
+  filename: string,
+  numericParentFallback = true,
+): string {
   const parts = String(filePath || '').replace(/\\/g, '/').split('/');
   for (let i = 0; i + 3 < parts.length; i += 1) {
     if (
@@ -198,6 +202,7 @@ function workshopIdFromPath(filePath: string, filename: string): string {
       return parts[i + 3];
     }
   }
+  if (!numericParentFallback) return '';
   const modIdx = parts.lastIndexOf(filename);
   const parent = modIdx >= 1 ? parts[modIdx - 1] : '';
   const grandparent = modIdx >= 2 ? parts[modIdx - 2].toLowerCase() : '';

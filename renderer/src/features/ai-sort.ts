@@ -78,13 +78,21 @@ function getApi(): BeepBridgeApi | undefined {
   return (window as unknown as { api?: BeepBridgeApi }).api;
 }
 
-export function getWorkshopId(mod: Pick<ModItem, 'filePath'>): string | null {
-  const parts = String(mod.filePath || '').replace(/\\/g, '/').split('/');
-  const contentIdx = parts.indexOf('content');
-  if (contentIdx >= 0 && contentIdx + 2 < parts.length) {
-    return parts[contentIdx + 2];
-  }
-  return null;
+export function getWorkshopId(
+  mod: Pick<ModItem, 'filePath' | 'filename' | 'source'>,
+): string | null {
+  // Share Quick Sort's structural parse (workshop/content/<appid>/<id>):
+  // taking the segment after the first 'content' returns 'steamapps' when
+  // an ancestor folder is named content, misses uppercase WORKSHOP/CONTENT,
+  // and invents an id for local mods under any content/<a>/<b> folder.
+  // The numeric-parent fallback is Steam-only, so a local mod in a numeric
+  // folder is not mistaken for a workshop item.
+  const wid = quickSort.workshopIdFromPath(
+    mod.filePath || '',
+    mod.filename || '',
+    mod.source === 'steam',
+  );
+  return wid || null;
 }
 
 export function normalizeKey(value: string | null | undefined): string {

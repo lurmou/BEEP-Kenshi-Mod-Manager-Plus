@@ -30,6 +30,7 @@ const {
 const {
   classifyModsForQuickSort,
 } = require('../renderer/quick-sort.js');
+const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
 
 function test(name, fn) {
   try {
@@ -245,6 +246,36 @@ test('classifyModsForQuickSort resolves workshop id from the standard Steam path
   const orphan = { ...base, filePath: 'D:/Steam/steamapps/workshop/content/233860/Mystery.mod' };
   const plan = classifyModsForQuickSort([orphan], categories, { '233860': { tags: ['Graphical'] } }, [orphan]);
   assert.deepStrictEqual(plan.unmatched.map((m) => m.filename), ['Mystery.mod']);
+});
+
+test('getWorkshopId parses the Steam workshop structure, not the first content segment', () => {
+  const steam = { filename: 'Foo.mod', source: 'steam' };
+  const local = { filename: 'Foo.mod', source: 'local' };
+  const cases = [
+    // Healthy standard layout (unchanged).
+    [{ ...steam, filePath: 'D:\\Steam\\steamapps\\workshop\\content\\233860\\222333444\\Foo.mod' }, '222333444'],
+    // Ancestor folder named content: first-'content' offset returned 'steamapps'.
+    [{ ...steam, filePath: 'D:/content/Steam/steamapps/workshop/content/233860/222333444/Foo.mod' }, '222333444'],
+    // Windows paths are case-insensitive.
+    [{ ...steam, filePath: 'D:/Steam/steamapps/WORKSHOP/CONTENT/233860/222333444/Foo.mod' }, '222333444'],
+    // Nested inside the workshop item folder.
+    [{ ...steam, filePath: 'D:/Steam/steamapps/workshop/content/233860/222333444/sub/Foo.mod' }, '222333444'],
+    // Non-standard Steam layout: numeric parent folder is the item id.
+    [{ ...steam, filePath: 'D:/ws/222333444/Foo.mod' }, '222333444'],
+    // Appid folder with no item folder: not an id (old code returned 'Foo.mod').
+    [{ ...steam, filePath: 'D:/Steam/steamapps/workshop/content/233860/Foo.mod' }, null],
+    // Non-numeric item folder is not an id.
+    [{ ...steam, filePath: 'D:/Steam/steamapps/workshop/content/233860/abc/Foo.mod' }, null],
+    // Local mods never get an invented id from content/<a>/<b> or a numeric folder.
+    [{ ...local, filePath: 'D:/Mods/content/123/456/Foo.mod' }, null],
+    [{ ...local, filePath: 'D:/Mods/456/Foo.mod' }, null],
+    // A local copy inside a real workshop structure still resolves.
+    [{ ...local, filePath: 'D:/Steam/steamapps/workshop/content/233860/222333444/Foo.mod' }, '222333444'],
+    [{ ...steam, filePath: '' }, null],
+  ];
+  for (const [mod, want] of cases) {
+    assert.strictEqual(getWorkshopId(mod), want, JSON.stringify(mod));
+  }
 });
 
 test('getModMenuState computes single, shadowed, and mixed multi-select menu states', () => {
