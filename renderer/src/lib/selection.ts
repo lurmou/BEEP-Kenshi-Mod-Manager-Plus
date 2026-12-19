@@ -147,6 +147,21 @@ export function applyBulkActiveState(
   return { changedCount };
 }
 
+export function applyActiveModSet(
+  allMods: ModItem[] | null | undefined,
+  activeFilenames: Iterable<string> | null | undefined,
+  ignoredMods?: ReadonlySet<string> | null,
+): void {
+  const activeSet = new Set(activeFilenames || []);
+  for (const mod of Array.isArray(allMods) ? allMods : []) {
+    if (!mod) continue;
+    // Ignored mods stay inactive: ignoring forces active=false and
+    // un-ignoring does not reactivate, so a saved active set (pack/profile)
+    // must not resurrect an ignored mod behind that invariant.
+    mod.active = activeSet.has(mod.filename) && !(ignoredMods && ignoredMods.has(mod.filename));
+  }
+}
+
 export function getColumnMenuVisibility(catId: string, uncategorizedId?: string): ColumnMenuVisibility {
   const uncat = uncategorizedId || 'uncategorized';
   const isUncat = catId === uncat;

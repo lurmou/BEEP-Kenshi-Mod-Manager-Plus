@@ -11,6 +11,7 @@ const {
   dedupePrimaryMods,
   decideBulkToggleTarget,
   applyBulkActiveState,
+  applyActiveModSet,
   getColumnMenuVisibility,
   getModMenuState,
   arraysEqual,
@@ -862,6 +863,23 @@ test('zone map group winner is the highest load order, not the last conflict pro
   });
   assert.strictEqual(single.exterior[0].winner, 'High.mod');
   assert.strictEqual(single.interior[0].winner, 'Mid.mod');
+});
+
+test('applyActiveModSet keeps ignored mods inactive when restoring a saved active set', () => {
+  const cases = [
+    // [activeFilenames, ignored, expectedActiveByFilename]
+    [['a.mod', 'b.mod'], ['b.mod'], { 'a.mod': true, 'b.mod': false, 'c.mod': false }],
+    [['a.mod', 'b.mod'], [], { 'a.mod': true, 'b.mod': true, 'c.mod': false }],
+    [[], ['b.mod'], { 'a.mod': false, 'b.mod': false, 'c.mod': false }],
+    [['a.mod', 'b.mod', 'c.mod'], null, { 'a.mod': true, 'b.mod': true, 'c.mod': true }],
+    [null, ['a.mod'], { 'a.mod': false, 'b.mod': false, 'c.mod': false }],
+  ];
+  for (const [activeNames, ignored, expected] of cases) {
+    const mods = ['a.mod', 'b.mod', 'c.mod'].map((filename) => ({ filename, active: true }));
+    applyActiveModSet(mods, activeNames, ignored ? new Set(ignored) : null);
+    assert.deepStrictEqual(Object.fromEntries(mods.map((m) => [m.filename, m.active])), expected);
+  }
+  applyActiveModSet(null, ['a.mod'], new Set());
 });
 
 console.log('ALL SELECTION TESTS PASSED');
