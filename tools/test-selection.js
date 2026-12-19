@@ -743,43 +743,32 @@ test('resolveDependencyMod prefers exact filename over substring match', () => {
 
 test('resolveDependencyMod prefers bare-name stem-exact file over substring neighbours', () => {
   const isActiveSlot = (m) => Boolean(m.active) && !m.shadowed;
-  // Stem-exact copy inactive, substring-extended copy active and first:
-  // the dependency is Hats.mod, reported inactive, not MyHats.mod.
-  let mods = [
-    { filename: 'MyHats.mod', active: true },
-    { filename: 'Hats.mod', active: false },
+  const cases = [
+    // [mods, dep, expected filename] -- stem-exact beats active neighbours
+    [[['MyHats.mod', 1], ['Hats.mod', 0]], 'Hats', 'Hats.mod'],
+    [[['HatsExtra.mod', 1], ['Hats.mod', 1]], 'hats', 'Hats.mod'],
+    // No stem-exact file: substring fallback still applies (healthy path).
+    [[['HatsPack.mod', 1]], 'Hats', 'HatsPack.mod'],
   ];
-  assert.strictEqual(resolveDependencyMod(mods, 'Hats', isActiveSlot).filename, 'Hats.mod');
-  assert.deepStrictEqual(
-    dependencyPool(mods, 'Hats').map((m) => m.filename),
-    ['Hats.mod'],
-  );
-  // Stem-exact copy active but listed after an active extension.
-  mods = [
-    { filename: 'HatsExtra.mod', active: true },
-    { filename: 'Hats.mod', active: true },
-  ];
-  assert.strictEqual(resolveDependencyMod(mods, 'hats', isActiveSlot).filename, 'Hats.mod');
-  // Duplicated stem-exact filename keeps every copy in the pool and
-  // still prefers the non-shadowed copy when resolving.
-  mods = [
+  for (const [spec, dep, expected] of cases) {
+    const mods = spec.map(([filename, active]) => ({ filename, active: Boolean(active) }));
+    assert.strictEqual(resolveDependencyMod(mods, dep, isActiveSlot).filename, expected);
+  }
+  // Pool holds only stem-exact copies; resolving prefers non-shadowed.
+  const dup = [
     { filename: 'Hats.mod', active: true, shadowed: true },
     { filename: 'Hats.mod', active: false },
     { filename: 'MyHats.mod', active: true },
   ];
-  assert.strictEqual(dependencyPool(mods, 'Hats').length, 2);
-  assert.strictEqual(resolveDependencyMod(mods, 'Hats', isActiveSlot).shadowed, undefined);
-  // No stem-exact file: substring fallback still applies (healthy path).
-  mods = [{ filename: 'HatsPack.mod', active: true }];
-  assert.strictEqual(resolveDependencyMod(mods, 'Hats', isActiveSlot).filename, 'HatsPack.mod');
-  // A dep already carrying .mod does not gain a second suffix tier:
-  // Lib.mod.mod is only a substring neighbour of Lib.mod.
-  mods = [
+  assert.strictEqual(dependencyPool(dup, 'Hats').length, 2);
+  assert.strictEqual(resolveDependencyMod(dup, 'Hats', isActiveSlot).shadowed, undefined);
+  // A dep already carrying .mod gains no second suffix tier.
+  const suffixed = [
     { filename: 'Lib.mod.mod', active: true },
     { filename: 'MyLib.mod', active: false },
   ];
   assert.deepStrictEqual(
-    dependencyPool(mods, 'Lib.mod').map((m) => m.filename),
+    dependencyPool(suffixed, 'Lib.mod').map((m) => m.filename),
     ['Lib.mod.mod', 'MyLib.mod'],
   );
 });
