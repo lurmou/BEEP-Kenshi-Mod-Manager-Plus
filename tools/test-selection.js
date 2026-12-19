@@ -31,6 +31,7 @@ const {
   classifyModsForQuickSort,
 } = require('../renderer/quick-sort.js');
 const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
+const { t: translate } = require('../renderer/dist/beep-core.cjs').i18n;
 
 function test(name, fn) {
   try {
@@ -773,6 +774,27 @@ test('v1.8.1 link color tags: presets, bulk toggle, clear & tag filtering', () =
   const cleared = clearModTagsBulk(res.next, ['C.mod', 'A.mod']);
   assert.strictEqual(cleared.changedCount, 1);
   assert.deepStrictEqual(cleared.next, {});
+});
+
+test('i18n t() inserts parameter values literally, without $-pattern or placeholder re-expansion', () => {
+  // Unknown keys fall back to the key itself as the template, so these
+  // exercise the real interpolation without loading a locale file.
+  // Healthy paths: plain value, repeated placeholder, numeric zero,
+  // unknown placeholder left untouched, no params.
+  assert.strictEqual(translate('Profile "{name}" switched', { name: 'Vanilla' }), 'Profile "Vanilla" switched');
+  assert.strictEqual(translate('{name} / {name}', { name: 'A' }), 'A / A');
+  assert.strictEqual(translate('{count} mods', { count: 0 }), '0 mods');
+  assert.strictEqual(translate('{name} {missing}', { name: 'A' }), 'A {missing}');
+  assert.strictEqual(translate('{name}'), '{name}');
+  // $-patterns in user-controlled values (profile/mod names, error text)
+  // must not be treated as replacement patterns.
+  assert.strictEqual(translate('Profile "{name}" switched', { name: '$&' }), 'Profile "$&" switched');
+  assert.strictEqual(translate('Profile "{name}" switched', { name: '$$100' }), 'Profile "$$100" switched');
+  assert.strictEqual(translate('Profile "{name}" switched', { name: "$'" }), 'Profile "$\'" switched');
+  assert.strictEqual(translate('Profile "{name}" switched', { name: '$`' }), 'Profile "$`" switched');
+  assert.strictEqual(translate('{name} / {name}', { name: '$&' }), '$& / $&');
+  // A placeholder inside a value is not re-expanded by a later parameter.
+  assert.strictEqual(translate('{name}: {count} mods', { name: '{count}', count: 3 }), '{count}: 3 mods');
 });
 
 console.log('ALL SELECTION TESTS PASSED');
