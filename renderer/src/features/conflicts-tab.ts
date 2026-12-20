@@ -130,6 +130,81 @@ export function getConflictRelationship(
   return 'dead';
 }
 
+/**
+ * Evaluate candidate category orders against the conflict list.
+ *
+ * Positions must mirror computeLoadOrder()/getModsForCategory(): a mod's
+ * place comes from its own category, ordered entries first (in list order)
+ * and mods missing from that category's order list after them, alphabetically.
+ * Reading positions straight off the order lists instead drops active mods
+ * that are not listed yet (e.g. a newly installed mod while the uncategorized
+ * list is already non-empty) and honours stale entries filed under another
+ * category, so winners and the dead-mod count diverge from the real load
+ * order the conflict scan used.
+ */
+export function evaluateConflictOrders(
+  orders: Record<string, string[]>,
+  conflicts: ConflictEntry[],
+  conflictFilenames: string[],
+  mods: ModItem[],
+  categories: CategoryItem[],
+  uncategorizedId: string,
+  isActiveSlot: (mod: ModItem) => boolean,
+): ConflictOrdersEval {
+  const modMap = new Map<string, ModItem>();
+  for (const mod of mods) {
+    if (!mod.shadowed && !modMap.has(mod.filename)) modMap.set(mod.filename, mod);
+  }
+
+  const sortedCats: Array<{ id: string }> = [...categories].sort(
+    (a, b) => (a.order ?? 0) - (b.order ?? 0),
+  );
+  sortedCats.push({ id: uncategorizedId });
+  const pos = new Map<string, number>();
+  let index = 0;
+  for (const cat of sortedCats) {
+    const orderList = orders[cat.id] || [];
+    const catMods = [...modMap.values()]
+      .filter((mod) => mod.category === cat.id && isActiveSlot(mod))
+      .sort((a, b) => {
+        const ai = orderList.indexOf(a.filename);
+        const bi = orderList.indexOf(b.filename);
+        if (ai >= 0 && bi >= 0) return ai - bi;
+        if (ai >= 0) return -1;
+        if (bi >= 0) return 1;
+        return (a.displayName || a.filename).localeCompare(b.displayName || b.filename);
+      });
+    for (const mod of catMods) {
+      if (pos.has(mod.filename)) continue;
+      pos.set(mod.filename, index++);
+    }
+  }
+
+  const wins = new Map<string, number>();
+  for (const conflict of conflicts) {
+    let winner: string | null = null;
+    let best = -1;
+    for (const entry of conflict.allMods || []) {
+      const position = pos.get(entry.filename);
+      if (position != null && position > best) {
+        best = position;
+        winner = entry.filename;
+      }
+    }
+    if (winner) wins.set(winner, (wins.get(winner) || 0) + 1);
+  }
+
+  const deadMods: string[] = [];
+  for (const filename of conflictFilenames) {
+    const mod = modMap.get(filename);
+    if (!mod || !isActiveSlot(mod)) continue;
+    if ((wins.get(filename) || 0) === 0) deadMods.push(filename);
+  }
+  let totalWins = 0;
+  for (const count of wins.values()) totalWins += count;
+  return { dead: deadMods.length, wins: totalWins, deadMods };
+}
+
 export function installConflictsTabFeature(deps: ConflictsTabDeps): ConflictsTabController {
   const generateConflictsBtn = document.getElementById('generate-conflicts-btn');
   const scanProgressEl = document.getElementById('scan-progress');
@@ -335,48 +410,15 @@ export function installConflictsTabFeature(deps: ConflictsTabDeps): ConflictsTab
   ): ConflictOrdersEval {
     const conflictData = deps.getConflictData();
     if (!conflictData) return { dead: 0, wins: 0, deadMods: [] };
-    const modMap = new Map<string, ModItem>();
-    for (const mod of deps.getMods()) {
-      if (!mod.shadowed) modMap.set(mod.filename, mod);
-    }
-
-    const sortedCats: Array<{ id: string }> = [...deps.getCategories()].sort(
-      (a, b) => (a.order ?? 0) - (b.order ?? 0),
+    return evaluateConflictOrders(
+      orders,
+      conflicts,
+      Object.keys(conflictData.modConflicts || {}),
+      deps.getMods(),
+      deps.getCategories(),
+      deps.UNCATEGORIZED,
+      deps.isActiveSlot,
     );
-    sortedCats.push({ id: deps.UNCATEGORIZED });
-    const pos = new Map<string, number>();
-    let index = 0;
-    for (const cat of sortedCats) {
-      for (const filename of orders[cat.id] || []) {
-        const mod = modMap.get(filename);
-        if (!mod || !deps.isActiveSlot(mod) || pos.has(filename)) continue;
-        pos.set(filename, index++);
-      }
-    }
-
-    const wins = new Map<string, number>();
-    for (const conflict of conflicts) {
-      let winner: string | null = null;
-      let best = -1;
-      for (const entry of conflict.allMods || []) {
-        const position = pos.get(entry.filename);
-        if (position != null && position > best) {
-          best = position;
-          winner = entry.filename;
-        }
-      }
-      if (winner) wins.set(winner, (wins.get(winner) || 0) + 1);
-    }
-
-    const deadMods: string[] = [];
-    for (const filename of Object.keys(conflictData.modConflicts || {})) {
-      const mod = modMap.get(filename);
-      if (!mod || !deps.isActiveSlot(mod)) continue;
-      if ((wins.get(filename) || 0) === 0) deadMods.push(filename);
-    }
-    let totalWins = 0;
-    for (const count of wins.values()) totalWins += count;
-    return { dead: deadMods.length, wins: totalWins, deadMods };
   }
 
   function cloneOrders(orders: Record<string, string[]>): Record<string, string[]> {

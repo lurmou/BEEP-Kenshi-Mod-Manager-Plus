@@ -34,6 +34,7 @@ const {
 const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
 const { t: translate } = require('../renderer/dist/beep-core.cjs').i18n;
 const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
+const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 
 function test(name, fn) {
   try {
@@ -880,6 +881,84 @@ test('applyActiveModSet keeps ignored mods inactive when restoring a saved activ
     assert.deepStrictEqual(Object.fromEntries(mods.map((m) => [m.filename, m.active])), expected);
   }
   applyActiveModSet(null, ['a.mod'], new Set());
+});
+
+
+test('evaluateConflictOrders positions mirror the real load order, not just the order lists', () => {
+  const cats = [{ id: 'core', order: 0 }];
+  const isActive = (m) => Boolean(m.active) && !m.shadowed;
+  const conflict = (a, b) => ({
+    type: 'ASSET', name: 'x', key: 'k', winner: b,
+    allMods: [{ filename: a, loadOrder: 0 }, { filename: b, loadOrder: 1 }],
+  });
+  const evaluate = (orders, conflicts, mods) => evaluateConflictOrders(
+    orders, conflicts, [...new Set(conflicts.flatMap((c) => c.allMods.map((m) => m.filename)))],
+    mods, cats, 'uncat', isActive,
+  );
+
+  // Active mod missing from its category order list (newly installed while
+  // the uncategorized list is already non-empty) loads after the listed
+  // mods and wins; it must not be counted dead.
+  let mods = [
+    { filename: 'Old.mod', category: 'uncat', active: true },
+    { filename: 'New.mod', category: 'uncat', active: true },
+  ];
+  let result = evaluate({ uncat: ['Old.mod'] }, [conflict('Old.mod', 'New.mod')], mods);
+  assert.deepStrictEqual(result.deadMods, ['Old.mod']);
+  assert.strictEqual(result.wins, 1);
+
+  // Several missing mods sort alphabetically at the category tail.
+  mods = [
+    { filename: 'Listed.mod', category: 'core', active: true },
+    { filename: 'Beta.mod', category: 'core', active: true },
+    { filename: 'Alpha.mod', category: 'core', active: true },
+  ];
+  result = evaluate({ core: ['Listed.mod'] }, [conflict('Alpha.mod', 'Beta.mod')], mods);
+  assert.deepStrictEqual(result.deadMods, ['Alpha.mod']);
+
+  // A stale entry under another category does not move the mod: X belongs
+  // to core (missing from core's list, so core tail) and still loads before
+  // the uncategorized Z, which wins.
+  mods = [
+    { filename: 'X.mod', category: 'core', active: true },
+    { filename: 'Y.mod', category: 'core', active: true },
+    { filename: 'Z.mod', category: 'uncat', active: true },
+  ];
+  result = evaluate(
+    { core: ['Y.mod'], uncat: ['Z.mod', 'X.mod'] },
+    [conflict('X.mod', 'Z.mod')],
+    mods,
+  );
+  assert.deepStrictEqual(result.deadMods, ['X.mod']);
+
+  // Healthy path: every mod listed in its own category keeps list order,
+  // categories load in category order, uncategorized last.
+  mods = [
+    { filename: 'A.mod', category: 'core', active: true },
+    { filename: 'B.mod', category: 'core', active: true },
+    { filename: 'C.mod', category: 'uncat', active: true },
+  ];
+  result = evaluate(
+    { core: ['B.mod', 'A.mod'], uncat: ['C.mod'] },
+    [conflict('B.mod', 'A.mod'), conflict('A.mod', 'C.mod')],
+    mods,
+  );
+  assert.deepStrictEqual(result.deadMods, ['B.mod']);
+  assert.strictEqual(result.wins, 2);
+
+  // Inactive and shadowed mods take no position and are never dead.
+  mods = [
+    { filename: 'On.mod', category: 'core', active: true },
+    { filename: 'Off.mod', category: 'core', active: false },
+    { filename: 'Shadow.mod', category: 'core', active: true, shadowed: true },
+  ];
+  result = evaluate(
+    { core: ['Off.mod', 'Shadow.mod', 'On.mod'] },
+    [conflict('Off.mod', 'On.mod')],
+    mods,
+  );
+  assert.deepStrictEqual(result.deadMods, []);
+  assert.strictEqual(result.wins, 1);
 });
 
 console.log('ALL SELECTION TESTS PASSED');
