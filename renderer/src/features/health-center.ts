@@ -137,7 +137,7 @@ export interface HealthCenterController {
   setHealthActiveTab: (tab: string) => void;
   uniqueDeps: (mod: ModItem) => string[];
   dependencyReport: () => DependencyReport;
-  enableAllDependencies: () => { enabled: number; missing: string[] };
+  enableAllDependencies: () => { enabled: number; missing: string[]; blocked: string[] };
   repairLoadOrder: () => { changed: boolean; cycles: number; remaining: DependencyRow[] };
   workshopUpdateFor: (mod: ModItem | null | undefined) => WorkshopUpdateItem | null;
   checkWorkshopUpdates: () => Promise<void>;
@@ -152,6 +152,57 @@ export interface HealthCenterController {
 }
 
 type AnyApi = Record<string, (...args: unknown[]) => unknown>;
+
+
+export interface DependencyEnablePlan {
+  planned: string[];
+  missing: string[];
+  blocked: string[];
+}
+
+/**
+ * Plan which inactive dependencies "enable all" can actually switch on.
+ * A dependency whose only copy is ignored or shadowed can never become an
+ * active slot through setModActive (ignored mods are force-disabled, a
+ * shadowed copy never loads), so planning it would report a phantom
+ * enable and, worse, traverse through it to enable its own dependencies
+ * even though it stays off. Such dependencies are reported as blocked
+ * and are not traversed.
+ */
+export function planDependencyEnable(
+  mods: ModItem[],
+  isActiveSlot: (mod: ModItem) => boolean,
+  isIgnored: (filename: string) => boolean,
+  findDepMod: (dep: string) => ModItem | null,
+  depsOf: (mod: ModItem) => string[],
+): DependencyEnablePlan {
+  const planned = new Set<string>();
+  const missing = new Set<string>();
+  const blocked = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const mod of mods) {
+      if (mod.shadowed) continue;
+      if (!isActiveSlot(mod) && !planned.has(mod.filename)) continue;
+      for (const dep of depsOf(mod)) {
+        const depMod = findDepMod(dep);
+        if (!depMod) {
+          missing.add(dep);
+          continue;
+        }
+        if (isActiveSlot(depMod) || planned.has(depMod.filename)) continue;
+        if (depMod.shadowed || isIgnored(depMod.filename)) {
+          blocked.add(depMod.filename);
+          continue;
+        }
+        planned.add(depMod.filename);
+        changed = true;
+      }
+    }
+  }
+  return { planned: [...planned], missing: [...missing], blocked: [...blocked] };
+}
 
 export function installHealthCenterFeature(deps: HealthCenterDeps): HealthCenterController {
   const api = () => (window as unknown as { api?: AnyApi }).api;
@@ -211,46 +262,42 @@ export function installHealthCenterFeature(deps: HealthCenterDeps): HealthCenter
     };
   }
 
-  function enableAllDependencies(): { enabled: number; missing: string[] } {
-    const planned = new Set<string>();
-    const missing = new Set<string>();
-    const mods = deps.getMods();
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const mod of mods) {
-        if (mod.shadowed) continue;
-        if (!deps.isActiveSlot(mod) && !planned.has(mod.filename)) continue;
-        for (const dep of uniqueDeps(mod)) {
-          const depMod = deps.findDepMod(dep);
-          if (!depMod) {
-            missing.add(dep);
-            continue;
-          }
-          if (!deps.isActiveSlot(depMod) && !planned.has(depMod.filename)) {
-            planned.add(depMod.filename);
-            changed = true;
-          }
-        }
-      }
-    }
+  function enableAllDependencies(): { enabled: number; missing: string[]; blocked: string[] } {
+    const plan = planDependencyEnable(
+      deps.getMods(),
+      deps.isActiveSlot,
+      (filename) => deps.getIgnoredMods().has(filename),
+      deps.findDepMod,
+      uniqueDeps,
+    );
+    const planned = plan.planned;
+    const missing = new Set(plan.missing);
+    const blocked = new Set(plan.blocked);
 
-    if (planned.size > 0) {
+    if (planned.length > 0) {
       deps.pushUndo();
       for (const filename of planned) deps.setModActive(filename, true);
       deps.syncModCategories();
       void deps.persistConfig();
       deps.renderColumns();
-      deps.setStatus(t('status.depsEnabled', {
-        count: planned.size,
+      const enabledMsg = t('status.depsEnabled', {
+        count: planned.length,
         missing: missing.size,
-      }), missing.size > 0 ? 'error' : 'success');
+      });
+      deps.setStatus(
+        blocked.size > 0
+          ? `${enabledMsg} ${t('status.depsBlocked', { count: blocked.size })}`
+          : enabledMsg,
+        missing.size > 0 || blocked.size > 0 ? 'error' : 'success',
+      );
+    } else if (blocked.size > 0) {
+      deps.setStatus(t('status.depsBlocked', { count: blocked.size }), 'error');
     } else {
       deps.setStatus(missing.size > 0
         ? t('status.depsNothingEnableMissing', { missing: missing.size })
         : t('status.depsNone'), missing.size > 0 ? 'error' : 'success');
     }
-    return { enabled: planned.size, missing: [...missing] };
+    return { enabled: planned.length, missing: [...missing], blocked: [...blocked] };
   }
 
   function repairLoadOrder(): { changed: boolean; cycles: number; remaining: DependencyRow[] } {
@@ -548,8 +595,18 @@ export function installHealthCenterFeature(deps: HealthCenterDeps): HealthCenter
   function enableDependenciesForDep(dep: string): void {
     const targets = dependencyPool(deps.getMods(), dep);
     if (targets.length === 0) return;
+    // Ignored mods are force-disabled and a shadowed-only copy never
+    // loads: enabling either silently does nothing, so say so instead
+    // of pushing an undo step and persisting an unchanged config.
+    const enableable = targets.filter(
+      (mod) => !mod.shadowed && !deps.getIgnoredMods().has(mod.filename),
+    );
+    if (enableable.length === 0) {
+      deps.setStatus(t('status.depsBlocked', { count: 1 }), 'error');
+      return;
+    }
     deps.pushUndo();
-    for (const mod of targets) deps.setModActive(mod.filename, true);
+    for (const mod of enableable) deps.setModActive(mod.filename, true);
     deps.syncModCategories();
     void deps.persistConfig();
     deps.renderColumns();

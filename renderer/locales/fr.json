@@ -249,6 +249,7 @@
   "status.depsEnabled": "{count} dépendance(s) activée(s) ({missing} encore manquante(s)).",
   "status.depsNone": "Aucune dépendance désactivée à activer.",
   "status.depsNothingEnableMissing": "{missing} dépendance(s) non installée(s).",
+  "status.depsBlocked": "{count} dépendances sont ignorées ou masquées par une copie et ne peuvent pas être activées avant résolution.",
   "status.depsRepaired": "Ordre de chargement ajusté.",
   "status.depsRepairClean": "L'ordre de chargement respecte déjà toutes les dépendances.",
   "status.depsCrossCategory": "{count} dépendance(s) se chargent encore trop tard car elles sont dans une catégorie ultérieure.",

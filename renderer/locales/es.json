@@ -249,6 +249,7 @@
   "status.depsEnabled": "Se activaron {count} dependencias (aún faltan {missing}).",
   "status.depsNone": "No hay dependencias desactivadas por activar.",
   "status.depsNothingEnableMissing": "Hay {missing} dependencias que no están instaladas.",
+  "status.depsBlocked": "{count} dependencias están ignoradas u ocultas por una copia y no se pueden activar hasta resolverlo.",
   "status.depsRepaired": "Orden de carga ajustado.",
   "status.depsRepairClean": "El orden de carga ya cumple todas las dependencias.",
   "status.depsCrossCategory": "{count} dependencias siguen cargándose después porque están en una categoría posterior.",

@@ -249,6 +249,7 @@
   "status.depsEnabled": "{count} 件の依存関係を有効化しました（残り {missing} 件は未インストール）。",
   "status.depsNone": "有効化できる無効な依存関係はありません。",
   "status.depsNothingEnableMissing": "{missing} 件の依存関係が未インストールです。",
+  "status.depsBlocked": "{count} 件の依存関係が無視またはコピーに隠れており、解消するまで有効化できません。",
   "status.depsRepaired": "ロード順を調整しました。",
   "status.depsRepairClean": "ロード順はすでに依存関係を満たしています。",
   "status.depsCrossCategory": "{count} 件の依存関係は後のカテゴリにあるため、引き続き後から読み込まれます。",
