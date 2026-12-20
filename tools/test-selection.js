@@ -35,6 +35,7 @@ const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
 const { t: translate } = require('../renderer/dist/beep-core.cjs').i18n;
 const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
+const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
 
 function test(name, fn) {
   try {
@@ -959,6 +960,57 @@ test('evaluateConflictOrders positions mirror the real load order, not just the 
   );
   assert.deepStrictEqual(result.deadMods, []);
   assert.strictEqual(result.wins, 1);
+});
+
+
+test('planDependencyEnable does not plan ignored or shadowed-only dependencies', () => {
+  const plan = (mods, ignored) => planDependencyEnable(
+    mods,
+    (m) => Boolean(m.active) && !m.shadowed && !ignored.has(m.filename),
+    (fn) => ignored.has(fn),
+    (dep) => mods.find((m) => m.filename.toLowerCase() === dep.toLowerCase()) || null,
+    (m) => m.dependencies || [],
+  );
+
+  // Ignored dependency: not planned, and its own dependency is not
+  // enabled through it while it stays off.
+  let result = plan([
+    { filename: 'A.mod', active: true, dependencies: ['B.mod'] },
+    { filename: 'B.mod', active: false, dependencies: ['C.mod'] },
+    { filename: 'C.mod', active: false, dependencies: [] },
+  ], new Set(['B.mod']));
+  assert.deepStrictEqual(result.planned, []);
+  assert.deepStrictEqual(result.blocked, ['B.mod']);
+  assert.deepStrictEqual(result.missing, []);
+
+  // Shadowed-only copy can never become the active slot.
+  result = plan([
+    { filename: 'A.mod', active: true, dependencies: ['B.mod'] },
+    { filename: 'B.mod', active: false, shadowed: true, dependencies: [] },
+  ], new Set());
+  assert.deepStrictEqual(result.planned, []);
+  assert.deepStrictEqual(result.blocked, ['B.mod']);
+
+  // Healthy chain still plans transitively, missing stays missing, and
+  // an already-active dependency is neither planned nor blocked.
+  result = plan([
+    { filename: 'A.mod', active: true, dependencies: ['B.mod', 'D.mod', 'Gone.mod'] },
+    { filename: 'B.mod', active: false, dependencies: ['C.mod'] },
+    { filename: 'C.mod', active: false, dependencies: [] },
+    { filename: 'D.mod', active: true, dependencies: [] },
+  ], new Set());
+  assert.deepStrictEqual(result.planned.sort(), ['B.mod', 'C.mod']);
+  assert.deepStrictEqual(result.blocked, []);
+  assert.deepStrictEqual(result.missing, ['Gone.mod']);
+
+  // A blocked branch does not stop a healthy branch from planning.
+  result = plan([
+    { filename: 'A.mod', active: true, dependencies: ['B.mod', 'E.mod'] },
+    { filename: 'B.mod', active: false, dependencies: [] },
+    { filename: 'E.mod', active: false, dependencies: [] },
+  ], new Set(['B.mod']));
+  assert.deepStrictEqual(result.planned, ['E.mod']);
+  assert.deepStrictEqual(result.blocked, ['B.mod']);
 });
 
 console.log('ALL SELECTION TESTS PASSED');

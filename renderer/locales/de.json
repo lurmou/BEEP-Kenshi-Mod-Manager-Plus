@@ -249,6 +249,7 @@
   "status.depsEnabled": "{count} Abhängigkeiten aktiviert ({missing} fehlen noch).",
   "status.depsNone": "Keine deaktivierten Abhängigkeiten zum Aktivieren vorhanden.",
   "status.depsNothingEnableMissing": "{missing} Abhängigkeiten sind nicht installiert.",
+  "status.depsBlocked": "{count} Abhängigkeiten sind ignoriert oder verdeckt und können erst nach Behebung aktiviert werden.",
   "status.depsRepaired": "Ladereihenfolge angepasst.",
   "status.depsRepairClean": "Die Ladereihenfolge erfüllt bereits alle Abhängigkeiten.",
   "status.depsCrossCategory": "{count} Abhängigkeiten laden weiterhin später, da sie in einer späteren Kategorie liegen.",

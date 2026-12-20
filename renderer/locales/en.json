@@ -249,6 +249,7 @@
   "status.depsEnabled": "Enabled {count} dependencies ({missing} still missing).",
   "status.depsNone": "No disabled dependencies to enable.",
   "status.depsNothingEnableMissing": "{missing} dependencies are not installed.",
+  "status.depsBlocked": "{count} dependencies are ignored or shadowed and cannot be enabled until that is resolved.",
   "status.depsRepaired": "Load order adjusted.",
   "status.depsRepairClean": "Load order already satisfies dependencies.",
   "status.depsCrossCategory": "{count} dependencies still load later because they are in a later category.",

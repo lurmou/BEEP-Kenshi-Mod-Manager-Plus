@@ -238,6 +238,7 @@
   "status.depsEnabled": "已启用 {count} 个依赖（仍有 {missing} 个未安装）。",
   "status.depsNone": "没有需要启用的依赖。",
   "status.depsNothingEnableMissing": "有 {missing} 个依赖未安装。",
+  "status.depsBlocked": "有 {count} 个依赖处于被忽略或被副本遮蔽状态，解除后才能启用。",
   "status.depsRepaired": "已调整加载顺序。",
   "status.depsRepairClean": "加载顺序已满足依赖。",
   "status.depsCrossCategory": "仍有 {count} 个依赖位于更晚的分类，无法在不移动模组的情况下修复。",

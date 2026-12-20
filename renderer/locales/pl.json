@@ -249,6 +249,7 @@
   "status.depsEnabled": "Włączono zależności: {count} (nadal brakuje: {missing}).",
   "status.depsNone": "Brak wyłączonych zależności do włączenia.",
   "status.depsNothingEnableMissing": "Brakujące (niezainstalowane) zależności: {missing}.",
+  "status.depsBlocked": "{count} zależności jest ignorowanych lub zasłoniętych kopią i nie można ich włączyć przed rozwiązaniem problemu.",
   "status.depsRepaired": "Dostosowano kolejność ładowania.",
   "status.depsRepairClean": "Kolejność ładowania już spełnia wszystkie zależności.",
   "status.depsCrossCategory": "{count} zależności nadal ładuje się później, ponieważ znajdują się w dalszej kategorii.",

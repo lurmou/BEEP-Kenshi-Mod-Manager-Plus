@@ -249,6 +249,7 @@
   "status.depsEnabled": "의존성 {count}개를 활성화했습니다 (미설치 {missing}개 남음).",
   "status.depsNone": "활성화할 비활성 의존성이 없습니다.",
   "status.depsNothingEnableMissing": "의존성 {missing}개가 설치되어 있지 않습니다.",
+  "status.depsBlocked": "종속성 {count}개가 무시되었거나 복사본에 가려져 있어 해결 전에는 활성화할 수 없습니다.",
   "status.depsRepaired": "로드 순서를 조정했습니다.",
   "status.depsRepairClean": "현재 로드 순서가 이미 모든 의존성을 충족합니다.",
   "status.depsCrossCategory": "의존성 {count}개가 더 뒤쪽 카테고리에 있어 여전히 나중에 로드됩니다.",
