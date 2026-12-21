@@ -104,8 +104,11 @@ export function parseImportedModList(content: string): ParsedModList {
       if (!currentCat) continue;
       const parts = line.split('|');
       const filename = parts[0].trim();
-      const active = parts.length > 1 ? parts[1].trim() === 'active' : true;
-      if (filename.endsWith('.mod')) {
+      const active = parts.length > 1 ? parts[1].trim().toLowerCase() === 'active' : true;
+      // Backend scan accepts any-case .mod (mods.rs lowercases before checking),
+      // and export writes the filename verbatim, so import must accept it too
+      // or an exported list silently drops those mods on re-import.
+      if (/\.mod$/i.test(filename)) {
         catMap[currentCat].push({ filename, active });
         flat.push({ filename, active, catName: currentCat });
       }
@@ -113,7 +116,7 @@ export function parseImportedModList(content: string): ParsedModList {
     return { isBeepFormat: true, catMap, filenames: [], flat };
   }
 
-  const filenames = lines.filter((l) => l.endsWith('.mod'));
+  const filenames = lines.filter((l) => /\.mod$/i.test(l));
   const flat: ParsedFlatEntry[] = filenames.map((filename) => ({
     filename,
     active: null,

@@ -57,6 +57,7 @@ export interface BoardFeatureDeps {
   getConflictRelationship: (selectedFile: string, otherFile: string, selConflicts: unknown) => string | null;
   showInputModal: (prompt: string, defaultValue?: string) => Promise<string | null>;
   showConfirmModal: (message: string, isDanger?: boolean) => Promise<boolean>;
+  ensureSavedBeforeRelaunch: () => Promise<boolean>;
   pushUndo: () => void;
   syncModCategories: () => void;
   persistConfig: () => Promise<void>;
@@ -168,7 +169,7 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
           t('status.duplicateNeedsAdmin') + '\n\n' + t('confirm.adminRelaunch'),
           false,
         );
-        if (restart) {
+        if (restart && await deps.ensureSavedBeforeRelaunch()) {
           config.pendingDuplicateSwitch = {
             gamePath: config.gamePath,
             filename: mod.filename,

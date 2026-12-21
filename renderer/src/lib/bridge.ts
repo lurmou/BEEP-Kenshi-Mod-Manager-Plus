@@ -156,6 +156,8 @@ export function installTauriBridge(): BeepBridgeApi | null {
     launchGame: (gamePath: string) => invoke('launch_game', { gamePath }),
     launchFcs: (gamePath: string) => invoke('launch_fcs', { gamePath }),
     relaunchAsAdmin: () => invoke('relaunch_as_admin'),
+    onAdminRelaunchFailed: (callback: () => void) =>
+      listenTauriEvent('admin-relaunch-failed', 'adminRelaunchFailed', () => callback()),
     openModsFolder: (gamePath: string) => invoke('open_mods_folder', { gamePath }),
     openExternal: (url: string) => invoke('open_external', { url }),
     showInFolder: (filePath: string) => invoke('show_in_folder', { filePath }),

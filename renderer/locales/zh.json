@@ -508,6 +508,7 @@
   "status.duplicateSwitchError": "切换副本失败：{error}",
   "status.duplicateLocalCopy": "Mods 文件夹中已有同名实体目录，无法使用工坊副本。需要先移除该目录才能切换。",
   "status.duplicateNeedsAdmin": "创建 Mods/ 链接需要管理员权限。以管理员身份重启后会自动完成切换。",
+  "status.adminRelaunchFailed": "管理员重启已取消或失败。程序仍在以普通权限运行。",
   "status.duplicateSwitchCancelled": "已取消切换副本，加载的副本保持不变。",
   "duplicate.primary": "重名 ×{count}",
   "duplicate.primaryTooltip": "另有一份安装在：\n{paths}\n同一时间只能加载一个副本。",
