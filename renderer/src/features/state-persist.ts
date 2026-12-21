@@ -556,7 +556,7 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
 
   function toggleSelectedModsActive(): number {
     const selected = getSelectedPrimaryMods();
-    const target = decideBulkToggleTarget(selected);
+    const target = decideBulkToggleTarget(selected, deps.getIgnoredMods());
     if (target === null) return 0;
     return setModsActiveBulk(selected, target);
   }

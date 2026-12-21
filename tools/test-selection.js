@@ -135,6 +135,63 @@ test('decideBulkToggleTarget handles all-inactive, mixed, all-active, and shadow
   );
 });
 
+test('bulk toggle decision and menu state exclude ignored mods like the executor does', () => {
+  const ignored = new Set(['ig.mod']);
+  // Active + ignored-inactive: toggle must turn off, not decide "on" and no-op.
+  assert.strictEqual(
+    decideBulkToggleTarget(
+      [
+        { filename: 'a.mod', active: true, shadowed: false },
+        { filename: 'ig.mod', active: false, shadowed: false },
+      ],
+      ignored,
+    ),
+    false,
+  );
+  // Only ignored selected: nothing toggleable.
+  assert.strictEqual(
+    decideBulkToggleTarget([{ filename: 'ig.mod', active: false, shadowed: false }], ignored),
+    null,
+  );
+  // Inactive + ignored: still turns on (healthy path preserved).
+  assert.strictEqual(
+    decideBulkToggleTarget(
+      [
+        { filename: 'b.mod', active: false, shadowed: false },
+        { filename: 'ig.mod', active: false, shadowed: false },
+      ],
+      ignored,
+    ),
+    true,
+  );
+  // Menu: ignored neither offers Enable nor inflates its count.
+  const mixed = getModMenuState(
+    [
+      { filename: 'a.mod', active: true, shadowed: false },
+      { filename: 'ig.mod', active: false, shadowed: false },
+    ],
+    ignored,
+  );
+  assert.strictEqual(mixed.showEnable, false);
+  assert.strictEqual(mixed.enableCount, 0);
+  assert.strictEqual(mixed.showDisable, true);
+  assert.strictEqual(mixed.disableCount, 1);
+  const enableable = getModMenuState(
+    [
+      { filename: 'b.mod', active: false, shadowed: false },
+      { filename: 'ig.mod', active: false, shadowed: false },
+    ],
+    ignored,
+  );
+  assert.strictEqual(enableable.showEnable, true);
+  assert.strictEqual(enableable.enableCount, 1);
+  // Without an ignored set, behaviour is unchanged.
+  assert.strictEqual(
+    decideBulkToggleTarget([{ filename: 'ig.mod', active: false, shadowed: false }]),
+    true,
+  );
+});
+
 test('applyBulkActiveState toggles duplicate copies in sync and counts unique changed mods', () => {
   const allMods = [
     { filename: 'a.mod', active: false, shadowed: false },
