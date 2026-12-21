@@ -1,6 +1,6 @@
 {
   "name": "beep-kenshi-mod-manager-plus",
-  "version": "1.7.2",
+  "version": "1.8.1",
   "description": "BEEP Kenshi Mod Manager Plus — Tauri 2 + Rust load order manager for Kenshi with categories, health checks, load-order backups, profiles, dependency graph, Workshop update detection and conflict review. Based on BEEP Kenshi Mod Manager by Derthi (MIT).",
   "main": "main.js",
   "license": "MIT",
@@ -18,6 +18,8 @@
     "build:linux": "electron-builder --linux dir && node tools/postbuild.js linux",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
+    "typecheck": "tsc --noEmit",
+    "build:ui": "vite build",
     "tauri:zip": "node tools/zip-tauri.js",
     "workshop:stage": "node tools/stage-workshop.js",
     "release:all": "node tools/release-all.js",
@@ -52,10 +54,12 @@
     ]
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0",
     "rcedit": "^5.0.2",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
   }
 }

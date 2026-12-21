@@ -11,6 +11,7 @@ const {
   dedupePrimaryMods,
   decideBulkToggleTarget,
   applyBulkActiveState,
+  applyActiveModSet,
   getColumnMenuVisibility,
   getModMenuState,
   arraysEqual,
@@ -21,10 +22,20 @@ const {
   modMatchesFacet,
   dependencyPool,
   resolveDependencyMod,
+  MOD_TAG_PRESETS,
+  resolveAllModTagDefs,
+  modMatchesTag,
+  toggleModTagBulk,
+  clearModTagsBulk,
 } = require('../renderer/selection-helpers.js');
 const {
   classifyModsForQuickSort,
 } = require('../renderer/quick-sort.js');
+const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
+const { t: translate } = require('../renderer/dist/beep-core.cjs').i18n;
+const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
+const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
+const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
 
 function test(name, fn) {
   try {
@@ -124,6 +135,63 @@ test('decideBulkToggleTarget handles all-inactive, mixed, all-active, and shadow
   );
 });
 
+test('bulk toggle decision and menu state exclude ignored mods like the executor does', () => {
+  const ignored = new Set(['ig.mod']);
+  // Active + ignored-inactive: toggle must turn off, not decide "on" and no-op.
+  assert.strictEqual(
+    decideBulkToggleTarget(
+      [
+        { filename: 'a.mod', active: true, shadowed: false },
+        { filename: 'ig.mod', active: false, shadowed: false },
+      ],
+      ignored,
+    ),
+    false,
+  );
+  // Only ignored selected: nothing toggleable.
+  assert.strictEqual(
+    decideBulkToggleTarget([{ filename: 'ig.mod', active: false, shadowed: false }], ignored),
+    null,
+  );
+  // Inactive + ignored: still turns on (healthy path preserved).
+  assert.strictEqual(
+    decideBulkToggleTarget(
+      [
+        { filename: 'b.mod', active: false, shadowed: false },
+        { filename: 'ig.mod', active: false, shadowed: false },
+      ],
+      ignored,
+    ),
+    true,
+  );
+  // Menu: ignored neither offers Enable nor inflates its count.
+  const mixed = getModMenuState(
+    [
+      { filename: 'a.mod', active: true, shadowed: false },
+      { filename: 'ig.mod', active: false, shadowed: false },
+    ],
+    ignored,
+  );
+  assert.strictEqual(mixed.showEnable, false);
+  assert.strictEqual(mixed.enableCount, 0);
+  assert.strictEqual(mixed.showDisable, true);
+  assert.strictEqual(mixed.disableCount, 1);
+  const enableable = getModMenuState(
+    [
+      { filename: 'b.mod', active: false, shadowed: false },
+      { filename: 'ig.mod', active: false, shadowed: false },
+    ],
+    ignored,
+  );
+  assert.strictEqual(enableable.showEnable, true);
+  assert.strictEqual(enableable.enableCount, 1);
+  // Without an ignored set, behaviour is unchanged.
+  assert.strictEqual(
+    decideBulkToggleTarget([{ filename: 'ig.mod', active: false, shadowed: false }]),
+    true,
+  );
+});
+
 test('applyBulkActiveState toggles duplicate copies in sync and counts unique changed mods', () => {
   const allMods = [
     { filename: 'a.mod', active: false, shadowed: false },
@@ -212,6 +280,64 @@ test('classifyModsForQuickSort classifies by tags, keywords, and leaves meta-mod
   assert.strictEqual(byFile['Mystery Steam Mod.mod'].reasonType, 'tag');
   assert.strictEqual(byFile['AwesomeMod_CN.mod'].targetCatId, 'c-trans');
   assert.deepStrictEqual(plan.unmatched.map((u) => u.filename), ['BEEP Kenshi Mod Manager Plus.mod']);
+});
+
+test('classifyModsForQuickSort resolves workshop id from the standard Steam path layout', () => {
+  const categories = [{ id: 'c-ui', name: 'UI, Graphics, Performance', order: 0 }];
+  const details = { '222333444': { title: 'Mystery', tags: ['Graphical'] } };
+  const base = { filename: 'Mystery.mod', displayName: 'Mystery', source: 'steam' };
+  const forms = [
+    // Standard layout: content/<appid>/<workshopId>/<file>.mod. The old
+    // fixed offset read the appid (233860) as the id, so tags never matched
+    // and the URL fallback was skipped.
+    { ...base, filePath: 'D:\\SteamLibrary\\steamapps\\workshop\\content\\233860\\222333444\\Mystery.mod', url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=222333444' },
+    // File nested in a subfolder of the workshop item.
+    { ...base, filePath: 'D:/Steam/steamapps/workshop/content/233860/222333444/sub/Mystery.mod' },
+    // Non-standard layout with numeric parent folder, no URL.
+    { ...base, filePath: 'D:/ws/222333444/Mystery.mod' },
+    // URL only (healthy path, unchanged).
+    { ...base, url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=222333444' },
+  ];
+  for (const mod of forms) {
+    const plan = classifyModsForQuickSort([mod], categories, details, [mod]);
+    assert.strictEqual(plan.matched.length, 1, JSON.stringify(mod));
+    assert.strictEqual(plan.matched[0].targetCatId, 'c-ui');
+    assert.strictEqual(plan.matched[0].reasonType, 'tag');
+  }
+  // No id anywhere: stays unmatched rather than matching the appid entry.
+  const orphan = { ...base, filePath: 'D:/Steam/steamapps/workshop/content/233860/Mystery.mod' };
+  const plan = classifyModsForQuickSort([orphan], categories, { '233860': { tags: ['Graphical'] } }, [orphan]);
+  assert.deepStrictEqual(plan.unmatched.map((m) => m.filename), ['Mystery.mod']);
+});
+
+test('getWorkshopId parses the Steam workshop structure, not the first content segment', () => {
+  const steam = { filename: 'Foo.mod', source: 'steam' };
+  const local = { filename: 'Foo.mod', source: 'local' };
+  const cases = [
+    // Healthy standard layout (unchanged).
+    [{ ...steam, filePath: 'D:\\Steam\\steamapps\\workshop\\content\\233860\\222333444\\Foo.mod' }, '222333444'],
+    // Ancestor folder named content: first-'content' offset returned 'steamapps'.
+    [{ ...steam, filePath: 'D:/content/Steam/steamapps/workshop/content/233860/222333444/Foo.mod' }, '222333444'],
+    // Windows paths are case-insensitive.
+    [{ ...steam, filePath: 'D:/Steam/steamapps/WORKSHOP/CONTENT/233860/222333444/Foo.mod' }, '222333444'],
+    // Nested inside the workshop item folder.
+    [{ ...steam, filePath: 'D:/Steam/steamapps/workshop/content/233860/222333444/sub/Foo.mod' }, '222333444'],
+    // Non-standard Steam layout: numeric parent folder is the item id.
+    [{ ...steam, filePath: 'D:/ws/222333444/Foo.mod' }, '222333444'],
+    // Appid folder with no item folder: not an id (old code returned 'Foo.mod').
+    [{ ...steam, filePath: 'D:/Steam/steamapps/workshop/content/233860/Foo.mod' }, null],
+    // Non-numeric item folder is not an id.
+    [{ ...steam, filePath: 'D:/Steam/steamapps/workshop/content/233860/abc/Foo.mod' }, null],
+    // Local mods never get an invented id from content/<a>/<b> or a numeric folder.
+    [{ ...local, filePath: 'D:/Mods/content/123/456/Foo.mod' }, null],
+    [{ ...local, filePath: 'D:/Mods/456/Foo.mod' }, null],
+    // A local copy inside a real workshop structure still resolves.
+    [{ ...local, filePath: 'D:/Steam/steamapps/workshop/content/233860/222333444/Foo.mod' }, '222333444'],
+    [{ ...steam, filePath: '' }, null],
+  ];
+  for (const [mod, want] of cases) {
+    assert.strictEqual(getWorkshopId(mod), want, JSON.stringify(mod));
+  }
 });
 
 test('getModMenuState computes single, shadowed, and mixed multi-select menu states', () => {
@@ -442,7 +568,18 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   const root = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
-  const adapterJs = fs.readFileSync(path.join(root, 'renderer', 'tauri-adapter.js'), 'utf8');
+  function readAllTsFiles(dir) {
+    let out = '';
+    if (!fs.existsSync(dir)) return out;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out += readAllTsFiles(full);
+      else if (entry.name.endsWith('.ts')) out += '\n' + fs.readFileSync(full, 'utf8');
+    }
+    return out;
+  }
+  const rendererSrc = appJs + readAllTsFiles(path.join(root, 'renderer', 'src'));
+  const adapterJs = fs.readFileSync(path.join(root, 'renderer', 'src', 'lib', 'embedded-panel.ts'), 'utf8');
   const en = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'en.json'), 'utf8'));
   const zh = JSON.parse(fs.readFileSync(path.join(root, 'renderer', 'locales', 'zh.json'), 'utf8'));
 
@@ -478,7 +615,7 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   ];
   for (const id of requiredIds) {
     assert(html.includes(`id="${id}"`), `Missing #${id} in renderer/index.html`);
-    assert(appJs.includes(id), `Missing reference to #${id} in renderer/app.js`);
+    assert(rendererSrc.includes(id), `Missing reference to #${id} in renderer/app.js or renderer/src/**/*.ts`);
   }
   assert(!html.includes('id="category-jump-select"'), 'Removed category-jump-select should not exist');
   assert(!html.includes('id="first-run-hint"'), 'Duplicate first-run-hint banner should be removed');
@@ -495,9 +632,9 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
     html.includes('<button id="save-btn" class="btn"'),
     '#save-btn must start as secondary .btn and gain .btn-primary only when dirty',
   );
-  const i18nJs = fs.readFileSync(path.join(root, 'renderer', 'i18n.js'), 'utf8');
-  assert(i18nJs.includes('document.documentElement.lang = currentLocale'), 'i18n.js must keep <html lang> synced');
-  const isZhMatches = appJs.match(/\bconst\s+isZh\b|\bisZh\s*\?/g) || [];
+  const i18nJs = fs.readFileSync(path.join(root, 'renderer', 'src', 'lib', 'i18n.ts'), 'utf8');
+  assert(i18nJs.includes('document.documentElement.lang = currentLocale'), 'i18n.ts must keep <html lang> synced');
+  const isZhMatches = rendererSrc.match(/\bconst\s+isZh\b|\bisZh\s*\?/g) || [];
   assert.strictEqual(isZhMatches.length, 0, 'All inline isZh branches must use t() keys');
   assert.deepStrictEqual(
     Object.keys(en).sort(),
@@ -510,17 +647,16 @@ test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.
   assert(html.includes('data-action="select-all"'), 'Missing select-all item in #context-menu');
   assert(html.includes('data-action="quick-sort"'), 'Missing quick-sort item in #context-menu');
   assert(html.includes('id="ai-export-warning" class="ai-export-warning hidden" data-i18n="aiExport.warning"'), '#ai-export-warning must have data-i18n');
-  assert(html.includes('<script src="selection-helpers.js"></script>'), 'Missing selection-helpers.js script tag');
-  assert(html.includes('<script src="quick-sort.js"></script>'), 'Missing quick-sort.js script tag');
+  assert(html.includes('<script src="dist/beep-core.js"></script>'), 'Missing dist/beep-core.js script tag');
   assert(
-    html.indexOf('<script src="quick-sort.js"></script>') < html.indexOf('<script src="app.js"></script>'),
-    'quick-sort.js must load before app.js',
+    html.indexOf('<script src="dist/beep-core.js"></script>') < html.indexOf('<script src="app.js"></script>'),
+    'dist/beep-core.js must load before app.js',
   );
 
   // Batch 1 & 1.5 static regressions
-  const reorderMatches = appJs.match(/function reorderCategory\(/g) || [];
+  const reorderMatches = rendererSrc.match(/function reorderCategory\(/g) || [];
   assert.strictEqual(reorderMatches.length, 1, 'Dead duplicate reorderCategory must stay removed');
-  assert(appJs.includes('payload.patchPath || payload.outputPath'), 'Partial translation patchPath key missing');
+  assert(rendererSrc.includes('payload.patchPath || payload.outputPath'), 'Partial translation patchPath key missing');
   assert(adapterJs.includes('.dropdown:not(.hidden)'), 'overlaysOpen must include dropdown menus');
   assert(adapterJs.includes('.uncat-warning-popover:not(.hidden)'), 'overlaysOpen must include uncat warning popover');
   assert(adapterJs.includes('.board-filter-popover:not(.hidden)'), 'overlaysOpen must include board filter popover');
@@ -663,6 +799,275 @@ test('resolveDependencyMod prefers exact filename over substring match', () => {
   assert.strictEqual(resolveDependencyMod(mods, 'Nope.mod', isActiveSlot), null);
   assert.strictEqual(resolveDependencyMod(mods, '', isActiveSlot), null);
   assert.deepStrictEqual(dependencyPool(mods, 'Nope.mod'), []);
+});
+
+test('resolveDependencyMod prefers bare-name stem-exact file over substring neighbours', () => {
+  const isActiveSlot = (m) => Boolean(m.active) && !m.shadowed;
+  const cases = [
+    // [mods, dep, expected filename] -- stem-exact beats active neighbours
+    [[['MyHats.mod', 1], ['Hats.mod', 0]], 'Hats', 'Hats.mod'],
+    [[['HatsExtra.mod', 1], ['Hats.mod', 1]], 'hats', 'Hats.mod'],
+    // No stem-exact file: substring fallback still applies (healthy path).
+    [[['HatsPack.mod', 1]], 'Hats', 'HatsPack.mod'],
+  ];
+  for (const [spec, dep, expected] of cases) {
+    const mods = spec.map(([filename, active]) => ({ filename, active: Boolean(active) }));
+    assert.strictEqual(resolveDependencyMod(mods, dep, isActiveSlot).filename, expected);
+  }
+  // Pool holds only stem-exact copies; resolving prefers non-shadowed.
+  const dup = [
+    { filename: 'Hats.mod', active: true, shadowed: true },
+    { filename: 'Hats.mod', active: false },
+    { filename: 'MyHats.mod', active: true },
+  ];
+  assert.strictEqual(dependencyPool(dup, 'Hats').length, 2);
+  assert.strictEqual(resolveDependencyMod(dup, 'Hats', isActiveSlot).shadowed, undefined);
+  // A dep already carrying .mod gains no second suffix tier.
+  const suffixed = [
+    { filename: 'Lib.mod.mod', active: true },
+    { filename: 'MyLib.mod', active: false },
+  ];
+  assert.deepStrictEqual(
+    dependencyPool(suffixed, 'Lib.mod').map((m) => m.filename),
+    ['Lib.mod.mod', 'MyLib.mod'],
+  );
+});
+
+test('v1.8.1 link color tags: presets, bulk toggle, clear & tag filtering', () => {
+  assert.strictEqual(MOD_TAG_PRESETS.length, 8);
+  const defs = resolveAllModTagDefs([{ id: 'tag-custom', color: '#ff00aa', label: 'Combat Pair' }]);
+  assert.strictEqual(defs.length, 9);
+  assert.strictEqual(defs[8].label, 'Combat Pair');
+
+  // Bulk add to 2 mods
+  let res = toggleModTagBulk({}, ['A.mod', 'B.mod'], 'tag-cyan');
+  assert.strictEqual(res.mode, 'added');
+  assert.strictEqual(res.changedCount, 2);
+  assert.deepStrictEqual(res.next, { 'A.mod': ['tag-cyan'], 'B.mod': ['tag-cyan'] });
+
+  // Mixed selection adds to the missing mod
+  res = toggleModTagBulk(res.next, ['A.mod', 'C.mod'], 'tag-cyan');
+  assert.strictEqual(res.mode, 'added');
+  assert.strictEqual(res.changedCount, 1);
+  assert.deepStrictEqual(res.next['C.mod'], ['tag-cyan']);
+
+  // All selected already have tag -> removes from all selected
+  res = toggleModTagBulk(res.next, ['A.mod', 'B.mod'], 'tag-cyan');
+  assert.strictEqual(res.mode, 'removed');
+  assert.strictEqual(res.changedCount, 2);
+  assert.strictEqual(res.next['A.mod'], undefined);
+  assert.deepStrictEqual(res.next['C.mod'], ['tag-cyan']);
+
+  // Filtering
+  assert.strictEqual(modMatchesTag({ filename: 'C.mod' }, 'tag-cyan', res.next), true);
+  assert.strictEqual(modMatchesTag({ filename: 'A.mod' }, 'tag-cyan', res.next), false);
+  assert.strictEqual(modMatchesTag({ filename: 'A.mod' }, null, res.next), true);
+
+  // Clear tags bulk
+  const cleared = clearModTagsBulk(res.next, ['C.mod', 'A.mod']);
+  assert.strictEqual(cleared.changedCount, 1);
+  assert.deepStrictEqual(cleared.next, {});
+});
+
+test('i18n t() inserts parameter values literally, without $-pattern or placeholder re-expansion', () => {
+  // Unknown keys fall back to the key itself as the template, so these
+  // exercise the real interpolation without loading a locale file.
+  // Healthy paths: plain value, repeated placeholder, numeric zero,
+  // unknown placeholder left untouched, no params.
+  assert.strictEqual(translate('Profile "{name}" switched', { name: 'Vanilla' }), 'Profile "Vanilla" switched');
+  assert.strictEqual(translate('{name} / {name}', { name: 'A' }), 'A / A');
+  assert.strictEqual(translate('{count} mods', { count: 0 }), '0 mods');
+  assert.strictEqual(translate('{name} {missing}', { name: 'A' }), 'A {missing}');
+  assert.strictEqual(translate('{name}'), '{name}');
+  // $-patterns in user-controlled values (profile/mod names, error text)
+  // must not be treated as replacement patterns.
+  assert.strictEqual(translate('Profile "{name}" switched', { name: '$&' }), 'Profile "$&" switched');
+  assert.strictEqual(translate('Profile "{name}" switched', { name: '$$100' }), 'Profile "$$100" switched');
+  assert.strictEqual(translate('Profile "{name}" switched', { name: "$'" }), 'Profile "$\'" switched');
+  assert.strictEqual(translate('Profile "{name}" switched', { name: '$`' }), 'Profile "$`" switched');
+  assert.strictEqual(translate('{name} / {name}', { name: '$&' }), '$& / $&');
+  // A placeholder inside a value is not re-expanded by a later parameter.
+  assert.strictEqual(translate('{name}: {count} mods', { name: '{count}', count: 3 }), '{count}: 3 mods');
+});
+
+test('zone map group winner is the highest load order, not the last conflict processed', () => {
+  const placement = {
+    type: 'LEVEL:EXTERIORS', name: 'sector 1,2', key: 'placement', winner: 'High.mod',
+    allMods: [{ filename: 'Low.mod', loadOrder: 1 }, { filename: 'High.mod', loadOrder: 5 }],
+    zones: [{ zx: 1, zy: 2 }],
+  };
+  const prop = {
+    type: 'LEVEL:EXTERIORS', name: 'building', key: 'prop', winner: 'Mid.mod',
+    allMods: [{ filename: 'Low.mod', loadOrder: 1 }, { filename: 'Mid.mod', loadOrder: 3 }],
+    zones: [{ zx: 1, zy: 2 }],
+  };
+  // The backend pushes each conflict under every participating mod; the
+  // group winner must not depend on that iteration order.
+  for (const payload of [
+    { 'Low.mod': [placement, prop], 'High.mod': [placement], 'Mid.mod': [prop] },
+    { 'Mid.mod': [prop], 'Low.mod': [prop, placement], 'High.mod': [placement] },
+  ]) {
+    const { exterior, interior } = aggregateZoneConflicts(payload);
+    assert.strictEqual(exterior.length, 1);
+    assert.strictEqual(exterior[0].winner, 'High.mod');
+    assert.deepStrictEqual(Object.keys(exterior[0].mods).sort((a, b) => a.localeCompare(b)), ['High.mod', 'Low.mod', 'Mid.mod']);
+    assert.strictEqual(exterior[0].details.length, 2);
+    assert.strictEqual(interior.length, 0);
+  }
+  // Healthy paths: single conflict keeps its winner; interiors stay separate;
+  // non-LEVEL and zone-less conflicts are ignored.
+  const single = aggregateZoneConflicts({
+    'Low.mod': [placement, { type: 'ASSET', name: 'x', key: 'y', winner: 'Low.mod', allMods: [] }],
+    'High.mod': [placement, { ...prop, type: 'LEVEL:INTERIORS', zones: [{ zx: 1, zy: 2 }] }],
+  });
+  assert.strictEqual(single.exterior[0].winner, 'High.mod');
+  assert.strictEqual(single.interior[0].winner, 'Mid.mod');
+});
+
+test('applyActiveModSet keeps ignored mods inactive when restoring a saved active set', () => {
+  const cases = [
+    // [activeFilenames, ignored, expectedActiveByFilename]
+    [['a.mod', 'b.mod'], ['b.mod'], { 'a.mod': true, 'b.mod': false, 'c.mod': false }],
+    [['a.mod', 'b.mod'], [], { 'a.mod': true, 'b.mod': true, 'c.mod': false }],
+    [[], ['b.mod'], { 'a.mod': false, 'b.mod': false, 'c.mod': false }],
+    [['a.mod', 'b.mod', 'c.mod'], null, { 'a.mod': true, 'b.mod': true, 'c.mod': true }],
+    [null, ['a.mod'], { 'a.mod': false, 'b.mod': false, 'c.mod': false }],
+  ];
+  for (const [activeNames, ignored, expected] of cases) {
+    const mods = ['a.mod', 'b.mod', 'c.mod'].map((filename) => ({ filename, active: true }));
+    applyActiveModSet(mods, activeNames, ignored ? new Set(ignored) : null);
+    assert.deepStrictEqual(Object.fromEntries(mods.map((m) => [m.filename, m.active])), expected);
+  }
+  applyActiveModSet(null, ['a.mod'], new Set());
+});
+
+
+test('evaluateConflictOrders positions mirror the real load order, not just the order lists', () => {
+  const cats = [{ id: 'core', order: 0 }];
+  const isActive = (m) => Boolean(m.active) && !m.shadowed;
+  const conflict = (a, b) => ({
+    type: 'ASSET', name: 'x', key: 'k', winner: b,
+    allMods: [{ filename: a, loadOrder: 0 }, { filename: b, loadOrder: 1 }],
+  });
+  const evaluate = (orders, conflicts, mods) => evaluateConflictOrders(
+    orders, conflicts, [...new Set(conflicts.flatMap((c) => c.allMods.map((m) => m.filename)))],
+    mods, cats, 'uncat', isActive,
+  );
+
+  // Active mod missing from its category order list (newly installed while
+  // the uncategorized list is already non-empty) loads after the listed
+  // mods and wins; it must not be counted dead.
+  let mods = [
+    { filename: 'Old.mod', category: 'uncat', active: true },
+    { filename: 'New.mod', category: 'uncat', active: true },
+  ];
+  let result = evaluate({ uncat: ['Old.mod'] }, [conflict('Old.mod', 'New.mod')], mods);
+  assert.deepStrictEqual(result.deadMods, ['Old.mod']);
+  assert.strictEqual(result.wins, 1);
+
+  // Several missing mods sort alphabetically at the category tail.
+  mods = [
+    { filename: 'Listed.mod', category: 'core', active: true },
+    { filename: 'Beta.mod', category: 'core', active: true },
+    { filename: 'Alpha.mod', category: 'core', active: true },
+  ];
+  result = evaluate({ core: ['Listed.mod'] }, [conflict('Alpha.mod', 'Beta.mod')], mods);
+  assert.deepStrictEqual(result.deadMods, ['Alpha.mod']);
+
+  // A stale entry under another category does not move the mod: X belongs
+  // to core (missing from core's list, so core tail) and still loads before
+  // the uncategorized Z, which wins.
+  mods = [
+    { filename: 'X.mod', category: 'core', active: true },
+    { filename: 'Y.mod', category: 'core', active: true },
+    { filename: 'Z.mod', category: 'uncat', active: true },
+  ];
+  result = evaluate(
+    { core: ['Y.mod'], uncat: ['Z.mod', 'X.mod'] },
+    [conflict('X.mod', 'Z.mod')],
+    mods,
+  );
+  assert.deepStrictEqual(result.deadMods, ['X.mod']);
+
+  // Healthy path: every mod listed in its own category keeps list order,
+  // categories load in category order, uncategorized last.
+  mods = [
+    { filename: 'A.mod', category: 'core', active: true },
+    { filename: 'B.mod', category: 'core', active: true },
+    { filename: 'C.mod', category: 'uncat', active: true },
+  ];
+  result = evaluate(
+    { core: ['B.mod', 'A.mod'], uncat: ['C.mod'] },
+    [conflict('B.mod', 'A.mod'), conflict('A.mod', 'C.mod')],
+    mods,
+  );
+  assert.deepStrictEqual(result.deadMods, ['B.mod']);
+  assert.strictEqual(result.wins, 2);
+
+  // Inactive and shadowed mods take no position and are never dead.
+  mods = [
+    { filename: 'On.mod', category: 'core', active: true },
+    { filename: 'Off.mod', category: 'core', active: false },
+    { filename: 'Shadow.mod', category: 'core', active: true, shadowed: true },
+  ];
+  result = evaluate(
+    { core: ['Off.mod', 'Shadow.mod', 'On.mod'] },
+    [conflict('Off.mod', 'On.mod')],
+    mods,
+  );
+  assert.deepStrictEqual(result.deadMods, []);
+  assert.strictEqual(result.wins, 1);
+});
+
+
+test('planDependencyEnable does not plan ignored or shadowed-only dependencies', () => {
+  const plan = (mods, ignored) => planDependencyEnable(
+    mods,
+    (m) => Boolean(m.active) && !m.shadowed && !ignored.has(m.filename),
+    (fn) => ignored.has(fn),
+    (dep) => mods.find((m) => m.filename.toLowerCase() === dep.toLowerCase()) || null,
+    (m) => m.dependencies || [],
+  );
+
+  // Ignored dependency: not planned, and its own dependency is not
+  // enabled through it while it stays off.
+  let result = plan([
+    { filename: 'A.mod', active: true, dependencies: ['B.mod'] },
+    { filename: 'B.mod', active: false, dependencies: ['C.mod'] },
+    { filename: 'C.mod', active: false, dependencies: [] },
+  ], new Set(['B.mod']));
+  assert.deepStrictEqual(result.planned, []);
+  assert.deepStrictEqual(result.blocked, ['B.mod']);
+  assert.deepStrictEqual(result.missing, []);
+
+  // Shadowed-only copy can never become the active slot.
+  result = plan([
+    { filename: 'A.mod', active: true, dependencies: ['B.mod'] },
+    { filename: 'B.mod', active: false, shadowed: true, dependencies: [] },
+  ], new Set());
+  assert.deepStrictEqual(result.planned, []);
+  assert.deepStrictEqual(result.blocked, ['B.mod']);
+
+  // Healthy chain still plans transitively, missing stays missing, and
+  // an already-active dependency is neither planned nor blocked.
+  result = plan([
+    { filename: 'A.mod', active: true, dependencies: ['B.mod', 'D.mod', 'Gone.mod'] },
+    { filename: 'B.mod', active: false, dependencies: ['C.mod'] },
+    { filename: 'C.mod', active: false, dependencies: [] },
+    { filename: 'D.mod', active: true, dependencies: [] },
+  ], new Set());
+  assert.deepStrictEqual(result.planned.sort(), ['B.mod', 'C.mod']);
+  assert.deepStrictEqual(result.blocked, []);
+  assert.deepStrictEqual(result.missing, ['Gone.mod']);
+
+  // A blocked branch does not stop a healthy branch from planning.
+  result = plan([
+    { filename: 'A.mod', active: true, dependencies: ['B.mod', 'E.mod'] },
+    { filename: 'B.mod', active: false, dependencies: [] },
+    { filename: 'E.mod', active: false, dependencies: [] },
+  ], new Set(['B.mod']));
+  assert.deepStrictEqual(result.planned, ['E.mod']);
+  assert.deepStrictEqual(result.blocked, ['B.mod']);
 });
 
 console.log('ALL SELECTION TESTS PASSED');

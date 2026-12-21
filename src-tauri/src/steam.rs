@@ -276,24 +276,48 @@ pub fn detect_steam() -> Option<Value> {
 }
 
 fn find_kenshi_in_libraries(libraries: &[PathBuf]) -> Option<Value> {
-    for lib in libraries {
+    // Preference passes, strongest evidence first. A leftover
+    // `steamapps/common/Kenshi` folder (e.g. only `mods/` remains after the
+    // game moved to another library) or a stale manifest in an earlier
+    // library must not shadow a real install in a later one. The weaker
+    // forms stay as fallbacks so a lone partial folder is still reported
+    // exactly as before.
+    let game_result = |lib: &Path| {
         let game = lib.join("steamapps/common/Kenshi");
         let workshop = lib.join(format!("steamapps/workshop/content/{}", KENSHI_APP_ID));
-        if game.exists() {
-            return Some(json!({
-                "gamePath": game.to_string_lossy(),
-                "steamModsPath": if workshop.exists() { workshop.to_string_lossy().into_owned() } else { String::new() }
-            }));
+        json!({
+            "gamePath": game.to_string_lossy(),
+            "steamModsPath": if workshop.exists() { workshop.to_string_lossy().into_owned() } else { String::new() }
+        })
+    };
+    for lib in libraries {
+        if is_kenshi_folder(&lib.join("steamapps/common/Kenshi")) {
+            return Some(game_result(lib));
+        }
+    }
+    for lib in libraries {
+        if lib.join("steamapps/common/Kenshi").exists() {
+            return Some(game_result(lib));
+        }
+    }
+    let manifest_result = |lib: &Path| {
+        let workshop = lib.join(format!("steamapps/workshop/content/{}", KENSHI_APP_ID));
+        json!({
+            "gamePath": Value::Null,
+            "steamModsPath": if workshop.exists() { workshop.to_string_lossy().into_owned() } else { String::new() }
+        })
+    };
+    for lib in libraries {
+        let manifest = lib.join(format!("steamapps/appmanifest_{}.acf", KENSHI_APP_ID));
+        let workshop = lib.join(format!("steamapps/workshop/content/{}", KENSHI_APP_ID));
+        if manifest.exists() && workshop.exists() {
+            return Some(manifest_result(lib));
         }
     }
     for lib in libraries {
         let manifest = lib.join(format!("steamapps/appmanifest_{}.acf", KENSHI_APP_ID));
-        let workshop = lib.join(format!("steamapps/workshop/content/{}", KENSHI_APP_ID));
         if manifest.exists() {
-            return Some(json!({
-                "gamePath": Value::Null,
-                "steamModsPath": if workshop.exists() { workshop.to_string_lossy().into_owned() } else { String::new() }
-            }));
+            return Some(manifest_result(lib));
         }
     }
     None
@@ -323,6 +347,103 @@ mod tests {
         let found = find_kenshi_in_libraries(&[stale_lib, real_lib]).expect("should find lib2");
         assert_eq!(found["gamePath"].as_str(), Some(real_game.to_string_lossy().as_ref()));
         assert_eq!(found["steamModsPath"].as_str(), Some(real_ws.to_string_lossy().as_ref()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("beep-steam-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    #[test]
+    fn find_kenshi_prefers_real_install_over_leftover_game_folder() {
+        let root = temp_root("leftover");
+        // Library 1: leftover folder with only mods/ after the game moved.
+        let stale_lib = root.join("lib1");
+        fs::create_dir_all(stale_lib.join("steamapps/common/Kenshi/mods")).unwrap();
+        // Library 2: the real install.
+        let real_lib = root.join("lib2");
+        let real_game = real_lib.join("steamapps/common/Kenshi");
+        fs::create_dir_all(real_game.join("data")).unwrap();
+        fs::write(real_game.join("kenshi_x64.exe"), "").unwrap();
+        let real_ws = real_lib.join(format!("steamapps/workshop/content/{}", KENSHI_APP_ID));
+        fs::create_dir_all(&real_ws).unwrap();
+
+        let found = find_kenshi_in_libraries(&[stale_lib, real_lib]).expect("should find lib2");
+        assert_eq!(
+            found["gamePath"].as_str(),
+            Some(real_game.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            found["steamModsPath"].as_str(),
+            Some(real_ws.to_string_lossy().as_ref())
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_kenshi_prefers_manifest_with_workshop_over_stale_manifest() {
+        let root = temp_root("manifest-ws");
+        let stale_lib = root.join("lib1");
+        fs::create_dir_all(stale_lib.join("steamapps")).unwrap();
+        fs::write(
+            stale_lib.join(format!("steamapps/appmanifest_{}.acf", KENSHI_APP_ID)),
+            "stale",
+        )
+        .unwrap();
+        let real_lib = root.join("lib2");
+        fs::create_dir_all(real_lib.join("steamapps")).unwrap();
+        fs::write(
+            real_lib.join(format!("steamapps/appmanifest_{}.acf", KENSHI_APP_ID)),
+            "real",
+        )
+        .unwrap();
+        let real_ws = real_lib.join(format!("steamapps/workshop/content/{}", KENSHI_APP_ID));
+        fs::create_dir_all(&real_ws).unwrap();
+
+        let found = find_kenshi_in_libraries(&[stale_lib, real_lib]).expect("should find lib2");
+        assert!(found["gamePath"].is_null());
+        assert_eq!(
+            found["steamModsPath"].as_str(),
+            Some(real_ws.to_string_lossy().as_ref())
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_kenshi_keeps_weaker_fallbacks_when_nothing_stronger_exists() {
+        let root = temp_root("fallback");
+        // Only a leftover game folder: still reported, as before.
+        let stale_lib = root.join("lib1");
+        let stale_game = stale_lib.join("steamapps/common/Kenshi");
+        fs::create_dir_all(stale_game.join("mods")).unwrap();
+        let found =
+            find_kenshi_in_libraries(std::slice::from_ref(&stale_lib)).expect("fallback folder");
+        assert_eq!(
+            found["gamePath"].as_str(),
+            Some(stale_game.to_string_lossy().as_ref())
+        );
+        assert_eq!(found["steamModsPath"].as_str(), Some(""));
+
+        // Only a manifest without workshop content: still reported.
+        let manifest_lib = root.join("lib2");
+        fs::create_dir_all(manifest_lib.join("steamapps")).unwrap();
+        fs::write(
+            manifest_lib.join(format!("steamapps/appmanifest_{}.acf", KENSHI_APP_ID)),
+            "only",
+        )
+        .unwrap();
+        let found = find_kenshi_in_libraries(&[manifest_lib]).expect("fallback manifest");
+        assert!(found["gamePath"].is_null());
+        assert_eq!(found["steamModsPath"].as_str(), Some(""));
+
+        // Nothing at all.
+        assert!(find_kenshi_in_libraries(&[root.join("lib3")]).is_none());
 
         let _ = fs::remove_dir_all(&root);
     }

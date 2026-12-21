@@ -585,7 +585,15 @@ function buildApiMockScript() {
             dumpFile: 'crashDump1.0.68.dmp',
             dumpModifiedMs: Date.now() - 120000,
             exceptionCode: '0xE06D7363 (C++ Exception)',
+            exceptionModule: 'C:\\\\Users\\\\Alice\\\\Steam\\\\KEO.dll',
             ogreException: '',
+            kenshiLogTail: [
+              'ERROR: Failed loading C:\\\\Users\\\\Alice\\\\Documents\\\\Kenshi\\\\mesh_guard.mesh',
+              'FATAL: Unhandled OGRE exception in render loop',
+            ],
+            reKenshiLogTail: [
+              'Loaded plugin KEO.dll from C:\\\\Users\\\\Alice\\\\Kenshi\\\\plugins\\\\KEO.dll',
+            ],
             findings: [
               {
                 severity: 'fatal',
@@ -1833,8 +1841,170 @@ async function run() {
     await snap('e2e-v17-extensions-modal.png');
     await evalAsync(`(() => { document.getElementById('extensions-close-btn').click(); })()`);
 
+    // 19. v1.8 Move to New Category from mod context menu (multi-select + color swatch + single Ctrl+Z undo)
+    await runCase('v1.8 Move to New Category creates colored category, moves selected mods & undoes atomically', `
+      const initialCatCount = categories.length;
+      const cardA = document.querySelector('.mod-card[data-filename="Dark UI.mod"]');
+      const cardB = document.querySelector('.mod-card[data-filename="256 Squad Limit.mod"]');
+      if (!cardA || !cardB) throw new Error('Expected Dark UI.mod and 256 Squad Limit.mod cards');
+      const prevCatA = mods.find((m) => m.filename === 'Dark UI.mod').category;
+      const prevCatB = mods.find((m) => m.filename === '256 Squad Limit.mod').category;
+
+      clearMultiSelection();
+      cardA.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      cardB.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      if (selectedMods.size !== 2) throw new Error('Expected 2 selected mods, got ' + selectedMods.size);
+
+      cardA.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+      const newCatMenuItem = document.querySelector('#mod-context-categories [data-action="move-to-new-category"]');
+      if (!newCatMenuItem) throw new Error('Missing + New Category... item in #mod-context-categories');
+      newCatMenuItem.click();
+
+      const modal = document.getElementById('create-category-modal');
+      if (!modal) throw new Error('Create category modal did not open');
+      const nameInput = modal.querySelector('input[type="text"]');
+      const swatch = modal.querySelector('.cat-color-swatch[data-color="#a54a7a"]');
+      const okBtn = modal.querySelector('.btn-primary');
+      if (!nameInput || !swatch || !okBtn) throw new Error('Missing inputs/swatch/OK button in create category modal');
+
+      nameInput.value = 'My Custom Favorites';
+      swatch.click();
+      okBtn.click();
+
+      const createdCat = categories.find((c) => c.name === 'My Custom Favorites');
+      if (!createdCat) throw new Error('New category was not created');
+      if (createdCat.color.toLowerCase() !== '#a54a7a') {
+        throw new Error('Expected chosen swatch color #a54a7a, got ' + createdCat.color);
+      }
+      if (mods.find((m) => m.filename === 'Dark UI.mod').category !== createdCat.id
+          || mods.find((m) => m.filename === '256 Squad Limit.mod').category !== createdCat.id) {
+        throw new Error('Both selected mods should have moved into the newly created category');
+      }
+
+      // Single Ctrl+Z must atomically undo BOTH the mod moves AND category creation
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+      if (categories.length !== initialCatCount || categories.some((c) => c.name === 'My Custom Favorites')) {
+        throw new Error('Single Ctrl+Z did not remove the newly created category');
+      }
+      if (mods.find((m) => m.filename === 'Dark UI.mod').category !== prevCatA
+          || mods.find((m) => m.filename === '256 Squad Limit.mod').category !== prevCatB) {
+        throw new Error('Single Ctrl+Z did not restore both mods to their previous categories');
+      }
+    `);
+
+    // 20. v1.8 Crash Doctor Export AI Fix Prompt modal (redaction + metadata + findings + load order + log tails)
+    await runCase('v1.8 Crash Doctor Export AI Fix Prompt builds sanitized diagnosis prompt', `
+      document.getElementById('health-btn').click();
+      await new Promise((r) => setTimeout(r, 80));
+      const crashNav = document.querySelector('#health-body .hc-nav-item[data-tab="crashes"]');
+      if (!crashNav) throw new Error('Missing Crashes tab in Health Center');
+      crashNav.click();
+      await new Promise((r) => setTimeout(r, 80));
+
+      const exportBtn = document.querySelector('#health-body [data-crash-export-ai-btn="true"]');
+      if (!exportBtn) throw new Error('Missing Export AI Fix Prompt button in Crash Doctor');
+      exportBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const modal = document.getElementById('crash-ai-export-modal');
+      if (!modal) throw new Error('#crash-ai-export-modal did not open');
+      const textarea = modal.querySelector('.crash-ai-modal-textarea');
+      if (!textarea) throw new Error('Missing prompt preview textarea in #crash-ai-export-modal');
+      const prompt = textarea.value || '';
+      if (!prompt.includes('# Kenshi Crash Diagnosis Package')) throw new Error('Prompt template must stay neutral English');
+      if (!prompt.includes('## 1. Crash Summary') || !prompt.includes('## 3. Active Load Order')) {
+        throw new Error('Prompt section headings must stay neutral English');
+      }
+      if (!/Write your response in .+/.test(prompt)) {
+        throw new Error('Prompt must include dynamic response language instruction');
+      }
+      if (!prompt.includes('crashDump1.0.68.dmp')) throw new Error('Prompt missing dump filename');
+      if (!prompt.includes('0xE06D7363')) throw new Error('Prompt missing exception code');
+      if (!prompt.includes('KEO.dll')) throw new Error('Prompt missing crash DLL finding');
+      if (!prompt.includes('Dark UI.mod')) throw new Error('Prompt missing active load order / matched mod');
+      if (!prompt.includes('mesh_guard.mesh')) throw new Error('Prompt missing kenshi.log tail');
+      if (!prompt.includes('Loaded plugin KEO.dll')) throw new Error('Prompt missing RE_Kenshi_log.txt tail');
+      if (prompt.includes('C:\\\\Users\\\\Alice') || prompt.includes('Users\\\\Alice')) {
+        throw new Error('Prompt leaked local Windows username instead of redacting to <USER>');
+      }
+      if (!prompt.includes('C:\\\\Users\\\\<USER>')) {
+        throw new Error('Prompt should contain redacted C:\\\\Users\\\\<USER> path');
+      }
+
+      const copyBtn = modal.querySelector('[data-crash-copy-btn="true"]');
+      if (!copyBtn) throw new Error('Missing Copy Prompt button');
+      copyBtn.click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (document.getElementById('crash-ai-export-modal')) {
+        throw new Error('Escape key did not close #crash-ai-export-modal');
+      }
+      document.getElementById('health-close-btn').click();
+    `);
+
+    await runCase('v1.8.1 Link Color Tags pair mods, highlight on hover, filter on click & undo atomically', `
+      const allCards = [...document.querySelectorAll('.mod-card')].filter((c) => !c.classList.contains('mod-shadowed'));
+      if (allCards.length < 2) throw new Error('Need at least 2 mod cards for tag pairing test');
+      const cardA = allCards[0];
+      const cardB = allCards[1];
+      const fnA = cardA.dataset.filename;
+      const fnB = cardB.dataset.filename;
+      const origBorderA = cardA.style.borderLeftColor;
+
+      // Multi-select A and B
+      cardA.click();
+      cardB.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      cardB.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 200, clientY: 200 }));
+
+      const swatch = document.querySelector('#mod-context-tags .context-tag-swatch[data-tag-id="tag-cyan"]');
+      if (!swatch) throw new Error('Missing preset tag-cyan swatch in #mod-context-tags');
+      swatch.click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const afterA = document.querySelector('.mod-card[data-filename="' + fnA.replace(/"/g, '\\\\"') + '"]');
+      const afterB = document.querySelector('.mod-card[data-filename="' + fnB.replace(/"/g, '\\\\"') + '"]');
+      if (!afterA || !afterB) throw new Error('Tagged cards missing after re-render');
+      if (afterA.style.borderLeftColor !== origBorderA) {
+        throw new Error('Link color tag must not overwrite category borderLeftColor');
+      }
+      const chipA = afterA.querySelector('.mod-tag-chip[data-tag-id="tag-cyan"]');
+      const chipB = afterB.querySelector('.mod-tag-chip[data-tag-id="tag-cyan"]');
+      if (!chipA || !chipB) throw new Error('Missing .mod-tag-chip on paired mods');
+
+      // Hover chipA -> both A and B receive .tag-linked-highlight
+      chipA.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+      const highlighted = [...document.querySelectorAll('.mod-card.tag-linked-highlight')].map((el) => el.dataset.filename);
+      if (!highlighted.includes(fnA) || !highlighted.includes(fnB)) {
+        throw new Error('Hovering tag chip did not highlight both paired mods: ' + JSON.stringify(highlighted));
+      }
+      chipA.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+      if (document.querySelectorAll('.mod-card.tag-linked-highlight').length !== 0) {
+        throw new Error('Mouseleave did not clear .tag-linked-highlight');
+      }
+
+      // Click chipA -> filters board to only tagged mods
+      chipA.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const filteredCards = [...document.querySelectorAll('.mod-card')].map((el) => el.dataset.filename);
+      if (filteredCards.length !== 2 || !filteredCards.includes(fnA) || !filteredCards.includes(fnB)) {
+        throw new Error('Clicking tag chip did not filter board to paired mods: ' + JSON.stringify(filteredCards));
+      }
+
+      // Click chip again -> clears filter
+      document.querySelector('.mod-tag-chip[data-tag-id="tag-cyan"]').click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      // Atomic Ctrl+Z undo removes tag from both mods
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 60));
+      if (document.querySelectorAll('.mod-tag-chip[data-tag-id="tag-cyan"]').length !== 0) {
+        throw new Error('Ctrl+Z did not atomically undo link color tag assignment');
+      }
+    `);
+
     assert.strictEqual(pageErrors.length, 0, `Uncaught browser errors: ${pageErrors.join(' | ')}`);
-    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (18/18 scenarios, 0 uncaught errors)');
+    console.log('ALL HEADLESS EDGE E2E TESTS PASSED (21/21 scenarios, 0 uncaught errors)');
   } finally {
     if (cdp) cdp.close();
     if (proc && !proc.killed) {

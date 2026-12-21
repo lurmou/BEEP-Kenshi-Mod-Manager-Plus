@@ -179,6 +179,12 @@ enum PoField {
     Str(usize),
 }
 
+/// Upper bound on accepted `msgstr[n]` plural indices. Real locales top
+/// out at 6 forms (Arabic/Welsh); 32 leaves generous headroom while
+/// keeping a hostile `.pot` (e.g. `msgstr[100000000]`) from forcing the
+/// flush below to allocate a Vec sized by an untrusted index.
+const MAX_PO_PLURAL_FORMS: usize = 32;
+
 pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
     let mut entries = Vec::new();
     let mut msgctxt: Option<String> = None;
@@ -269,11 +275,17 @@ pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
                 active = Some(PoField::Id);
             }
         } else if let Some(rest) = line.strip_prefix("msgstr[") {
+            // An out-of-range or unparseable index is a malformed form:
+            // drop it and detach continuation lines from the previous
+            // form instead of letting them append to it.
+            active = None;
             if let Some(close_idx) = rest.find(']') {
                 if let Ok(idx) = rest[..close_idx].trim().parse::<usize>() {
-                    if let Some(lit) = extract_quoted_po_literal(&rest[close_idx + 1..]) {
-                        msgstr.insert(idx, lit);
-                        active = Some(PoField::Str(idx));
+                    if idx < MAX_PO_PLURAL_FORMS {
+                        if let Some(lit) = extract_quoted_po_literal(&rest[close_idx + 1..]) {
+                            msgstr.insert(idx, lit);
+                            active = Some(PoField::Str(idx));
+                        }
                     }
                 }
             }
@@ -339,7 +351,11 @@ pub fn extract_printf_and_brace_placeholders(text: &str) -> Vec<String> {
                 i = j + 1;
             }
             // Flags
+            let mut has_space_flag = false;
             while i < len && matches!(bytes[i], b'-' | b'+' | b' ' | b'#' | b'0') {
+                if bytes[i] == b' ' {
+                    has_space_flag = true;
+                }
                 i += 1;
             }
             // Width
@@ -390,6 +406,18 @@ pub fn extract_printf_and_brace_placeholders(text: &str) -> Vec<String> {
                         | b'n'
                 )
             {
+                // Prose like "50% chance" / "50% of damage" is not a
+                // placeholder: the space flag plus the first letter of the
+                // following word only looks like "% c" / "% o". A real
+                // space-flag conversion ("% d items", "% d" at end) is not
+                // glued to more letters.
+                if has_space_flag
+                    && i + 1 < len
+                    && bytes[i + 1].is_ascii_alphabetic()
+                {
+                    i = start + 1;
+                    continue;
+                }
                 i += 1;
                 if let Ok(tok) = std::str::from_utf8(&bytes[start..i]) {
                     out.push(tok.to_string());
@@ -1455,6 +1483,44 @@ mod tests {
     }
 
     #[test]
+    fn parse_po_entries_rejects_huge_plural_index() {
+        // A tiny hostile .pot must not size the msgstr Vec: the huge
+        // form is dropped, valid forms and their continuations survive,
+        // and the dropped form's continuation does not leak into them.
+        let entries = parse_po_entries(
+            "msgid \"%d item\"\nmsgid_plural \"%d items\"\n\
+             msgstr[0] \"one\"\nmsgstr[100000000] \"boom\"\n\"leak\"\n\
+             msgstr[1] \"many\"\n\" more\"\n",
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].msgstr, vec!["one".to_string(), "many more".to_string()]);
+
+        // Only a huge form: falls back to the single empty form, no
+        // giant allocation and no max_idx + 1 overflow.
+        let entries = parse_po_entries(
+            "msgid \"x\"\nmsgid_plural \"xs\"\nmsgstr[18446744073709551615] \"boom\"\n",
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].msgstr, vec![String::new()]);
+
+        // Healthy sparse forms within range keep their slots.
+        let entries = parse_po_entries(
+            "msgid \"x\"\nmsgid_plural \"xs\"\nmsgstr[2] \"few\"\nmsgstr[5] \"other\"\n",
+        );
+        assert_eq!(
+            entries[0].msgstr,
+            vec![
+                String::new(),
+                String::new(),
+                "few".to_string(),
+                String::new(),
+                String::new(),
+                "other".to_string()
+            ]
+        );
+    }
+
+    #[test]
     fn scan_extended_assets_upgrades_hashless_deployed_mo() {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1517,6 +1583,26 @@ mod tests {
         assert!(placeholders_match("Found %d items", "找到 %d 项"));
         assert!(!placeholders_match("Found %d items", "找到 %s 项"));
         assert!(!placeholders_match("Hello {0}", "你好"));
+    }
+
+    #[test]
+    fn placeholder_guard_ignores_literal_percent_in_prose() {
+        // Space flag + word-initial conversion letter is prose, not "% c".
+        assert!(placeholders_match("50% chance to hit", "50% 命中率"));
+        assert!(placeholders_match("50% of damage", "50% 的伤害"));
+        assert!(placeholders_match("10% increase", "提高 10%"));
+        assert!(placeholders_match("25% success rate", "25% 成功率"));
+        assert!(placeholders_match("5% experience bonus", "5% 经验加成"));
+        assert!(placeholders_match("50%  damage dealt", "50% 伤害"));
+        // Healthy space-flag conversions stay placeholders.
+        assert!(placeholders_match("Found % d items", "找到 % d 项"));
+        assert!(placeholders_match("Value: % d", "值：% d"));
+        assert!(placeholders_match("% 5d items", "% 5d 项"));
+        assert!(!placeholders_match("Found % d items", "找到项"));
+        // Other forms unchanged.
+        assert!(placeholders_match("%5.1f%% done", "完成 %5.1f%%"));
+        assert!(placeholders_match("%1$s %2$d", "%2$d %1$s"));
+        assert!(placeholders_match("50%!", "50%！"));
     }
 
     #[test]
