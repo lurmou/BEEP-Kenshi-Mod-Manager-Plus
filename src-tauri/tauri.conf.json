@@ -1,9 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "BEEP Kenshi Mod Manager Plus",
-  "version": "1.7.2",
+  "version": "1.8.1",
   "identifier": "com.beepkenshi.modmanagerplus",
   "build": {
+    "beforeDevCommand": "npm run build:ui",
+    "beforeBuildCommand": "npm run build:ui",
     "frontendDist": "../renderer"
   },
   "app": {
@@ -29,6 +31,9 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["icons/icon.ico", "icons/icon.png"]
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
   }
 }
