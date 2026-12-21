@@ -436,8 +436,8 @@ export function installModActionsFeature(deps: ModActionsDeps): ModActionsContro
     const bulkMods =
       selectedMods.size > 1 && selectedMods.has(mod.filename) ? deps.getSelectedPrimaryMods() : [mod];
 
-    const menuState = getModMenuState(bulkMods);
     const ignoredMods = deps.getIgnoredMods();
+    const menuState = getModMenuState(bulkMods, ignoredMods);
     const allIgnored = bulkMods.length > 0 && bulkMods.every((m) => ignoredMods.has(m.filename));
     const enableItem = document.getElementById('mod-context-enable');
     const disableItem = document.getElementById('mod-context-disable');

@@ -116,8 +116,18 @@ export function dedupePrimaryMods<T extends ModItem>(modsList: T[] | null | unde
   return order.map((fn) => byFilename.get(fn)!);
 }
 
-export function decideBulkToggleTarget(selectedPrimaryMods: ModItem[]): boolean | null {
-  const toggleable = dedupePrimaryMods(selectedPrimaryMods).filter((m) => !m.shadowed);
+export function decideBulkToggleTarget(
+  selectedPrimaryMods: ModItem[],
+  ignoredMods?: ReadonlySet<string> | null,
+): boolean | null {
+  // Ignored mods are forced inactive and the bulk executor skips them, so
+  // they must not count as "inactive, therefore toggle on": with an active
+  // mod plus an ignored one selected, counting the ignored mod makes the
+  // toggle decide "turn on", the executor then changes nothing, and the
+  // selection can never be toggled off.
+  const toggleable = dedupePrimaryMods(selectedPrimaryMods).filter(
+    (m) => !m.shadowed && !(ignoredMods && ignoredMods.has(m.filename)),
+  );
   if (toggleable.length === 0) return null;
   return toggleable.some((m) => !m.active);
 }
@@ -179,9 +189,16 @@ export function getColumnMenuVisibility(catId: string, uncategorizedId?: string)
   };
 }
 
-export function getModMenuState(bulkMods: ModItem[]): ModMenuState {
+export function getModMenuState(
+  bulkMods: ModItem[],
+  ignoredMods?: ReadonlySet<string> | null,
+): ModMenuState {
   const list = dedupePrimaryMods(bulkMods);
-  const toggleable = list.filter((m) => !m.shadowed);
+  // Same eligibility as the bulk executor: ignored mods cannot be enabled,
+  // so they neither offer Enable nor inflate its count.
+  const toggleable = list.filter(
+    (m) => !m.shadowed && !(ignoredMods && ignoredMods.has(m.filename)),
+  );
   const inactiveCount = toggleable.filter((m) => !m.active).length;
   const activeCount = toggleable.filter((m) => m.active).length;
   const isBulk = list.length > 1;
