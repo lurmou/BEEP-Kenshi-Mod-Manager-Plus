@@ -179,6 +179,12 @@ enum PoField {
     Str(usize),
 }
 
+/// Upper bound on accepted `msgstr[n]` plural indices. Real locales top
+/// out at 6 forms (Arabic/Welsh); 32 leaves generous headroom while
+/// keeping a hostile `.pot` (e.g. `msgstr[100000000]`) from forcing the
+/// flush below to allocate a Vec sized by an untrusted index.
+const MAX_PO_PLURAL_FORMS: usize = 32;
+
 pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
     let mut entries = Vec::new();
     let mut msgctxt: Option<String> = None;
@@ -269,11 +275,17 @@ pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
                 active = Some(PoField::Id);
             }
         } else if let Some(rest) = line.strip_prefix("msgstr[") {
+            // An out-of-range or unparseable index is a malformed form:
+            // drop it and detach continuation lines from the previous
+            // form instead of letting them append to it.
+            active = None;
             if let Some(close_idx) = rest.find(']') {
                 if let Ok(idx) = rest[..close_idx].trim().parse::<usize>() {
-                    if let Some(lit) = extract_quoted_po_literal(&rest[close_idx + 1..]) {
-                        msgstr.insert(idx, lit);
-                        active = Some(PoField::Str(idx));
+                    if idx < MAX_PO_PLURAL_FORMS {
+                        if let Some(lit) = extract_quoted_po_literal(&rest[close_idx + 1..]) {
+                            msgstr.insert(idx, lit);
+                            active = Some(PoField::Str(idx));
+                        }
                     }
                 }
             }
@@ -1468,6 +1480,44 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("Language: zh_CN\n"));
         assert!(text.contains("MIME-Version: 1.0\n"));
+    }
+
+    #[test]
+    fn parse_po_entries_rejects_huge_plural_index() {
+        // A tiny hostile .pot must not size the msgstr Vec: the huge
+        // form is dropped, valid forms and their continuations survive,
+        // and the dropped form's continuation does not leak into them.
+        let entries = parse_po_entries(
+            "msgid \"%d item\"\nmsgid_plural \"%d items\"\n\
+             msgstr[0] \"one\"\nmsgstr[100000000] \"boom\"\n\"leak\"\n\
+             msgstr[1] \"many\"\n\" more\"\n",
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].msgstr, vec!["one".to_string(), "many more".to_string()]);
+
+        // Only a huge form: falls back to the single empty form, no
+        // giant allocation and no max_idx + 1 overflow.
+        let entries = parse_po_entries(
+            "msgid \"x\"\nmsgid_plural \"xs\"\nmsgstr[18446744073709551615] \"boom\"\n",
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].msgstr, vec![String::new()]);
+
+        // Healthy sparse forms within range keep their slots.
+        let entries = parse_po_entries(
+            "msgid \"x\"\nmsgid_plural \"xs\"\nmsgstr[2] \"few\"\nmsgstr[5] \"other\"\n",
+        );
+        assert_eq!(
+            entries[0].msgstr,
+            vec![
+                String::new(),
+                String::new(),
+                "few".to_string(),
+                String::new(),
+                String::new(),
+                "other".to_string()
+            ]
+        );
     }
 
     #[test]
