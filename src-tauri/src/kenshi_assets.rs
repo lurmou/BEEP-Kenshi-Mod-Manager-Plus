@@ -339,7 +339,11 @@ pub fn extract_printf_and_brace_placeholders(text: &str) -> Vec<String> {
                 i = j + 1;
             }
             // Flags
+            let mut has_space_flag = false;
             while i < len && matches!(bytes[i], b'-' | b'+' | b' ' | b'#' | b'0') {
+                if bytes[i] == b' ' {
+                    has_space_flag = true;
+                }
                 i += 1;
             }
             // Width
@@ -390,6 +394,18 @@ pub fn extract_printf_and_brace_placeholders(text: &str) -> Vec<String> {
                         | b'n'
                 )
             {
+                // Prose like "50% chance" / "50% of damage" is not a
+                // placeholder: the space flag plus the first letter of the
+                // following word only looks like "% c" / "% o". A real
+                // space-flag conversion ("% d items", "% d" at end) is not
+                // glued to more letters.
+                if has_space_flag
+                    && i + 1 < len
+                    && bytes[i + 1].is_ascii_alphabetic()
+                {
+                    i = start + 1;
+                    continue;
+                }
                 i += 1;
                 if let Ok(tok) = std::str::from_utf8(&bytes[start..i]) {
                     out.push(tok.to_string());
@@ -1517,6 +1533,26 @@ mod tests {
         assert!(placeholders_match("Found %d items", "找到 %d 项"));
         assert!(!placeholders_match("Found %d items", "找到 %s 项"));
         assert!(!placeholders_match("Hello {0}", "你好"));
+    }
+
+    #[test]
+    fn placeholder_guard_ignores_literal_percent_in_prose() {
+        // Space flag + word-initial conversion letter is prose, not "% c".
+        assert!(placeholders_match("50% chance to hit", "50% 命中率"));
+        assert!(placeholders_match("50% of damage", "50% 的伤害"));
+        assert!(placeholders_match("10% increase", "提高 10%"));
+        assert!(placeholders_match("25% success rate", "25% 成功率"));
+        assert!(placeholders_match("5% experience bonus", "5% 经验加成"));
+        assert!(placeholders_match("50%  damage dealt", "50% 伤害"));
+        // Healthy space-flag conversions stay placeholders.
+        assert!(placeholders_match("Found % d items", "找到 % d 项"));
+        assert!(placeholders_match("Value: % d", "值：% d"));
+        assert!(placeholders_match("% 5d items", "% 5d 项"));
+        assert!(!placeholders_match("Found % d items", "找到项"));
+        // Other forms unchanged.
+        assert!(placeholders_match("%5.1f%% done", "完成 %5.1f%%"));
+        assert!(placeholders_match("%1$s %2$d", "%2$d %1$s"));
+        assert!(placeholders_match("50%!", "50%！"));
     }
 
     #[test]
