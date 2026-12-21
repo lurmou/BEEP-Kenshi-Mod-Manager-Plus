@@ -204,7 +204,15 @@ fn extract_dmp_from_zip(zip_bytes: &[u8]) -> Option<Vec<u8>> {
     let search_start = zip_bytes.len().saturating_sub(65_557);
     let mut eocd_pos = None;
     for pos in (search_start..=zip_bytes.len() - 22).rev() {
-        if &zip_bytes[pos..pos + 4] == b"PK\x05\x06" {
+        if &zip_bytes[pos..pos + 4] != b"PK\x05\x06" {
+            continue;
+        }
+        // The archive comment may itself contain the EOCD signature bytes;
+        // only a record whose declared comment ends exactly at EOF is real.
+        let Some(comment_len) = read_u16_le(zip_bytes, pos + 20) else {
+            continue;
+        };
+        if pos + 22 + comment_len as usize == zip_bytes.len() {
             eocd_pos = Some(pos);
             break;
         }
@@ -218,6 +226,7 @@ fn extract_dmp_from_zip(zip_bytes: &[u8]) -> Option<Vec<u8>> {
         if zip_bytes.get(cur..cur + 4)? != b"PK\x01\x02" {
             break;
         }
+        let flags = read_u16_le(zip_bytes, cur + 8)?;
         let method = read_u16_le(zip_bytes, cur + 10)?;
         let comp_size = read_u32_le(zip_bytes, cur + 20)? as usize;
         let uncomp_size = read_u32_le(zip_bytes, cur + 24)? as u64;
@@ -234,31 +243,59 @@ fn extract_dmp_from_zip(zip_bytes: &[u8]) -> Option<Vec<u8>> {
             .checked_add(extra_len)?
             .checked_add(comment_len)?;
 
-        if !name.to_ascii_lowercase().ends_with(".dmp") || uncomp_size > MAX_DMP_BYTES {
+        // A bad first `.dmp` entry must not hide a usable later one: every
+        // per-entry failure below skips to the next central-directory entry.
+        // Bit 0 of the general-purpose flags marks an encrypted entry, whose
+        // bytes are not a deflate stream we can read.
+        if !name.to_ascii_lowercase().ends_with(".dmp")
+            || uncomp_size == 0
+            || uncomp_size > MAX_DMP_BYTES
+            || flags & 0x1 != 0
+            || !matches!(method, 0 | 8)
+        {
             continue;
         }
 
-        if zip_bytes.get(local_off..local_off + 4)? != b"PK\x03\x04" {
-            return None;
+        if zip_bytes.get(local_off..local_off + 4) != Some(b"PK\x03\x04") {
+            continue;
         }
-        let l_name_len = read_u16_le(zip_bytes, local_off + 26)? as usize;
-        let l_extra_len = read_u16_le(zip_bytes, local_off + 28)? as usize;
-        let data_start = local_off
-            .checked_add(30)?
-            .checked_add(l_name_len)?
-            .checked_add(l_extra_len)?;
-        let comp_slice = zip_bytes.get(data_start..data_start.checked_add(comp_size)?)?;
-
-        return match method {
-            0 => Some(comp_slice.to_vec()),
-            8 => {
-                let mut decoder = DeflateDecoder::new(comp_slice).take(MAX_DMP_BYTES);
-                let mut out = Vec::with_capacity((uncomp_size as usize).min(4 * 1024 * 1024));
-                decoder.read_to_end(&mut out).ok()?;
-                Some(out)
-            }
-            _ => None,
+        let Some(l_name_len) = read_u16_le(zip_bytes, local_off + 26) else {
+            continue;
         };
+        let Some(l_extra_len) = read_u16_le(zip_bytes, local_off + 28) else {
+            continue;
+        };
+        let Some(data_start) = local_off
+            .checked_add(30)
+            .and_then(|v| v.checked_add(l_name_len as usize))
+            .and_then(|v| v.checked_add(l_extra_len as usize))
+        else {
+            continue;
+        };
+        let Some(comp_slice) = data_start
+            .checked_add(comp_size)
+            .and_then(|end| zip_bytes.get(data_start..end))
+        else {
+            continue;
+        };
+
+        match method {
+            // Stored entries carry the payload verbatim, so the two sizes
+            // must agree; a larger compressed size would append trailing
+            // bytes (and could exceed the dump size cap) to the payload.
+            0 if comp_size as u64 == uncomp_size => return Some(comp_slice.to_vec()),
+            8 => {
+                // Read one byte past the cap so an over-expanding stream is
+                // detected instead of silently truncated, and require the
+                // expanded length to match the declared size.
+                let mut decoder = DeflateDecoder::new(comp_slice).take(MAX_DMP_BYTES + 1);
+                let mut out = Vec::with_capacity((uncomp_size as usize).min(4 * 1024 * 1024));
+                if decoder.read_to_end(&mut out).is_ok() && out.len() as u64 == uncomp_size {
+                    return Some(out);
+                }
+            }
+            _ => {}
+        }
     }
     None
 }
@@ -863,63 +900,119 @@ mod tests {
         buf
     }
 
-    fn build_single_file_zip(filename: &str, payload: &[u8], deflate: bool) -> Vec<u8> {
-        let comp = if deflate {
-            let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
-            enc.write_all(payload).unwrap();
-            enc.finish().unwrap()
-        } else {
-            payload.to_vec()
-        };
-        let method: u16 = if deflate { 8 } else { 0 };
-        let name_b = filename.as_bytes();
-
+    /// Entries are (name, method, compressed bytes, declared uncompressed
+    /// size, general-purpose flags).
+    fn build_zip(entries: &[(&str, u16, &[u8], u32, u16)], comment: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
-        // Local file header
-        out.extend_from_slice(b"PK\x03\x04");
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&method.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes()); // time/date
-        out.extend_from_slice(&0u32.to_le_bytes()); // crc
-        out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name_b);
-        out.extend_from_slice(&comp);
+        let mut central = Vec::new();
+        for (filename, method, comp, uncomp_size, flags) in entries {
+            let name_b = filename.as_bytes();
+            let local_off = out.len() as u32;
+            out.extend_from_slice(b"PK\x03\x04");
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+            out.extend_from_slice(&method.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes()); // time/date
+            out.extend_from_slice(&0u32.to_le_bytes()); // crc
+            out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+            out.extend_from_slice(&uncomp_size.to_le_bytes());
+            out.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name_b);
+            out.extend_from_slice(comp);
 
+            central.extend_from_slice(b"PK\x01\x02");
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&flags.to_le_bytes());
+            central.extend_from_slice(&method.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+            central.extend_from_slice(&uncomp_size.to_le_bytes());
+            central.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&local_off.to_le_bytes());
+            central.extend_from_slice(name_b);
+        }
         let cd_off = out.len() as u32;
-        // Central directory header
-        out.extend_from_slice(b"PK\x01\x02");
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&method.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
-        out.extend_from_slice(name_b);
-        let cd_size = (out.len() as u32) - cd_off;
-
-        // EOCD
+        let cd_size = central.len() as u32;
+        out.extend_from_slice(&central);
         out.extend_from_slice(b"PK\x05\x06");
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
         out.extend_from_slice(&cd_size.to_le_bytes());
         out.extend_from_slice(&cd_off.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(comment.len() as u16).to_le_bytes());
+        out.extend_from_slice(comment);
         out
+    }
+
+    fn deflate(payload: &[u8]) -> Vec<u8> {
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(payload).unwrap();
+        enc.finish().unwrap()
+    }
+
+    fn build_single_file_zip(filename: &str, payload: &[u8], deflate_it: bool) -> Vec<u8> {
+        if deflate_it {
+            let comp = deflate(payload);
+            build_zip(&[(filename, 8, &comp, payload.len() as u32, 0)], b"")
+        } else {
+            build_zip(&[(filename, 0, payload, payload.len() as u32, 0)], b"")
+        }
+    }
+
+    #[test]
+    fn extract_dmp_skips_bad_entries_and_fake_eocd_in_comment() {
+        let payload: &[u8] = b"MDMP-real-dump";
+        let comp = deflate(payload);
+        // Healthy stored / deflated / commented archives are unchanged.
+        assert_eq!(
+            extract_dmp_from_zip(&build_zip(&[("a.dmp", 0, payload, 14, 0)], b"")),
+            Some(payload.to_vec())
+        );
+        assert_eq!(
+            extract_dmp_from_zip(&build_zip(&[("a.dmp", 8, &comp, 14, 0)], b"hello")),
+            Some(payload.to_vec())
+        );
+        // An archive comment containing the EOCD signature must not be
+        // mistaken for the real end-of-central-directory record.
+        let mut comment = b"note PK\x05\x06".to_vec();
+        comment.extend_from_slice(&[0u8; 30]);
+        assert_eq!(
+            extract_dmp_from_zip(&build_zip(&[("a.dmp", 0, payload, 14, 0)], &comment)),
+            Some(payload.to_vec())
+        );
+        // A bad first `.dmp` entry (unsupported method, corrupt deflate,
+        // encrypted flag, empty, size mismatch) must not hide a later one.
+        let trailing: &[u8] = b"MDMP-real-dumpTRAILING";
+        for bad in [
+            ("a.dmp", 99u16, &b"junk"[..], 4u32, 0u16),
+            ("a.dmp", 8, &b"\xff\xff\xff"[..], 10, 0),
+            ("a.dmp", 8, &comp[..], 14, 1),
+            ("a.dmp", 0, &b""[..], 0, 0),
+            ("a.dmp", 0, trailing, 14, 0),
+            ("a.dmp", 8, &comp[..], 4, 0),
+        ] {
+            let zip = build_zip(&[bad, ("b.dmp", 0, payload, 14, 0)], b"");
+            assert_eq!(
+                extract_dmp_from_zip(&zip),
+                Some(payload.to_vec()),
+                "bad first entry {bad:?} hid the valid second entry"
+            );
+        }
+        // With no usable entry at all, extraction still reports none.
+        assert_eq!(
+            extract_dmp_from_zip(&build_zip(&[("a.txt", 0, payload, 14, 0)], b"")),
+            None
+        );
     }
 
     #[test]
