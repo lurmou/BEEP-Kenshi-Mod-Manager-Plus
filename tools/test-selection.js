@@ -31,6 +31,7 @@ const {
 const {
   classifyModsForQuickSort,
 } = require('../renderer/quick-sort.js');
+const { parseImportedModList } = require('../renderer/dist/beep-core.cjs').modListIO;
 const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
 const { t: translate } = require('../renderer/dist/beep-core.cjs').i18n;
 const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
@@ -1068,6 +1069,18 @@ test('planDependencyEnable does not plan ignored or shadowed-only dependencies',
   ], new Set(['B.mod']));
   assert.deepStrictEqual(result.planned, ['E.mod']);
   assert.deepStrictEqual(result.blocked, ['B.mod']);
+});
+
+test('parseImportedModList accepts any-case .mod extension and active token', () => {
+  // Backend scan accepts Foo.MOD and export writes it verbatim; re-import must not drop it.
+  const beep = parseImportedModList('[Cat]\nFoo.MOD|active\nBar.Mod|inactive\nbaz.mod|Active\nqux.modx|active\n');
+  assert.deepStrictEqual(beep.flat, [
+    { filename: 'Foo.MOD', active: true, catName: 'Cat' },
+    { filename: 'Bar.Mod', active: false, catName: 'Cat' },
+    { filename: 'baz.mod', active: true, catName: 'Cat' },
+  ]);
+  const plain = parseImportedModList('Foo.MOD\nBar.Mod\nbaz.mod\nqux.mod.bak\nnote.txt\n');
+  assert.deepStrictEqual(plain.filenames, ['Foo.MOD', 'Bar.Mod', 'baz.mod']);
 });
 
 console.log('ALL SELECTION TESTS PASSED');

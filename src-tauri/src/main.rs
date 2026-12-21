@@ -32,6 +32,10 @@ fn main() {
         std::process::exit(code);
     }
 
+    // Elevated relaunch copy: wait for the predecessor to exit before the
+    // single-instance plugin would reject this process as a second instance.
+    commands_launch::wait_for_predecessor();
+
     tauri::Builder::default()
         // Must be the first plugin: a second launch should focus the existing
         // window instead of starting another manager on the same mods.cfg.

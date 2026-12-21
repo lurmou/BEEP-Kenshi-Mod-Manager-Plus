@@ -320,6 +320,14 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
           name: pending.filename.replace(/\.mod$/i, ''),
         }), 'success');
       } else if (result.needsAdmin) {
+        // Still not elevated (UAC declined, or started normally later):
+        // roll back instead of retrying and erroring on every startup.
+        const key = pending.filename.toLowerCase();
+        const dupPrimary = deps.getDuplicatePrimary();
+        if (pending.previousPrimary === undefined) delete dupPrimary[key];
+        else dupPrimary[key] = pending.previousPrimary;
+        delete cfg.pendingDuplicateSwitch;
+        await deps.persistConfig();
         deps.setStatus(t('status.duplicateNeedsAdmin'), 'error');
       } else {
         const key = pending.filename.toLowerCase();
@@ -1042,6 +1050,50 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
   });
 
   // ===== Steam Symlinks & ReKenshi Junctions =====
+  // Relaunching as administrator exits this process, bypassing the close
+  // guard, so unsaved load-order edits need the same save/discard/cancel
+  // choice first. Returns false when the relaunch must not proceed.
+  async function ensureSavedBeforeRelaunch(): Promise<boolean> {
+    if (!isLoadOrderDirty()) return true;
+    const choice = await deps.showConfirmModal(t('closeGuard.title'), false, {
+      confirmLabel: t('closeGuard.saveAndExit'),
+      extraLabel: t('closeGuard.discardAndExit'),
+      extraDanger: true,
+    });
+    if (choice === true) {
+      const res = await saveCurrentLoadOrder();
+      if (!res.success) {
+        deps.setStatus(t('status.saveError', { error: res.error || '' }), 'error');
+        return false;
+      }
+      return true;
+    }
+    return choice === 'extra';
+  }
+
+  // The UAC prompt was declined or the relaunch helper failed: this process
+  // stays alive, so a pending duplicate switch must be rolled back instead of
+  // being retried on every later start.
+  if (window.api?.onAdminRelaunchFailed) {
+    window.api.onAdminRelaunchFailed(async () => {
+      const cfg = deps.getConfig() as Record<string, unknown>;
+      const pending = cfg.pendingDuplicateSwitch as {
+        filename?: string;
+        previousPrimary?: string;
+      } | undefined;
+      if (pending) {
+        const key = (pending.filename || '').toLowerCase();
+        const dupPrimary = deps.getDuplicatePrimary();
+        if (pending.previousPrimary === undefined) delete dupPrimary[key];
+        else dupPrimary[key] = pending.previousPrimary;
+        delete cfg.pendingDuplicateSwitch;
+        await deps.persistConfig();
+        deps.renderColumns();
+      }
+      deps.setStatus(t('status.adminRelaunchFailed'), 'error');
+    });
+  }
+
   async function applyCreateLinksResult(result: {
     needsAdmin?: boolean;
     created?: string[];
@@ -1051,7 +1103,7 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
     if (result.needsAdmin) {
       deps.setStatus(t('status.linksNeedAdmin'), 'error');
       const restart = await deps.showConfirmModal(t('confirm.adminRelaunch'), false);
-      if (restart) void window.api.relaunchAsAdmin();
+      if (restart && await ensureSavedBeforeRelaunch()) void window.api.relaunchAsAdmin();
       return;
     }
     const created = result.created || [];
@@ -1361,6 +1413,7 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
     isLoadOrderDirty,
     updateSaveStateUI,
     saveCurrentLoadOrder,
+    ensureSavedBeforeRelaunch,
     applyCreateLinksResult,
     removeConflictingReKenshiJunctions,
     linkAllSteamMods,

@@ -464,6 +464,7 @@
   "status.duplicateSwitchError": "Não foi possível trocar a cópia carregada: {error}",
   "status.duplicateLocalCopy": "Existe uma cópia real com este nome em Mods/, portanto a cópia do Workshop não pode ser usada. Remova a pasta local para trocar.",
   "status.duplicateNeedsAdmin": "Criar o link em Mods/ requer privilégios de administrador. Reinicie como administrador e a troca será concluída automaticamente.",
+  "status.adminRelaunchFailed": "A reinicialização como administrador foi cancelada ou falhou. O aplicativo continua em execução sem direitos de administrador.",
   "status.duplicateSwitchCancelled": "Troca de cópia cancelada; a cópia carregada não foi alterada.",
   "duplicate.primary": "Duplicado ×{count}",
   "duplicate.primaryTooltip": "Também instalado em:\n{paths}\nApenas uma cópia pode ser carregada por vez.",

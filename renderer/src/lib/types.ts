@@ -219,6 +219,7 @@ export interface BeepBridgeApi {
   launchGame: (gamePath: string) => Promise<unknown>;
   launchFcs: (gamePath: string) => Promise<unknown>;
   relaunchAsAdmin: () => Promise<unknown>;
+  onAdminRelaunchFailed: (callback: () => void) => UnsubscribeFn;
   openModsFolder: (gamePath: string) => Promise<unknown>;
   openExternal: (url: string) => Promise<unknown>;
   showInFolder: (filePath: string) => Promise<unknown>;
