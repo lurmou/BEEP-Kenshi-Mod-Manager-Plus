@@ -85,11 +85,21 @@ fn sync_kenshi_app_config(exe_path: &Path, game_path: Option<&str>, steam_mods_p
         return;
     };
     let cfg_path = dir.join("kenshiAppConfig.json");
-    let mut obj: Map<String, Value> = fs::read_to_string(&cfg_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    // Read-modify-write must distinguish "no config yet" from "config we
+    // cannot understand". Treating a parse failure (hand-edit typo, BOM,
+    // non-object root, non-UTF-8 bytes) as an empty object would overwrite
+    // every other setting in the file with just the two path keys below, so
+    // an existing but unparseable file is left untouched. An absent or
+    // empty file holds no settings to lose and is created as before.
+    let mut obj: Map<String, Value> = match fs::read_to_string(&cfg_path) {
+        Ok(raw) if raw.trim().is_empty() => Map::new(),
+        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(map)) => map,
+            _ => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
+        Err(_) => return,
+    };
 
     let mut changed = false;
     if let Some(gp) = game_path.map(str::trim).filter(|s| !s.is_empty()) {
@@ -576,5 +586,72 @@ mod tests {
             .ends_with("KenshiFixer.exe"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn sync_case(name: &str, initial: Option<&[u8]>) -> Option<String> {
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("beep-appcfg-{name}-{uniq}"));
+        fs::create_dir_all(&root).unwrap();
+        let cfg = root.join("kenshiAppConfig.json");
+        if let Some(bytes) = initial {
+            fs::write(&cfg, bytes).unwrap();
+        }
+        sync_kenshi_app_config(
+            &root.join("KenshiPatcher.exe"),
+            Some(r"D:\Games\Kenshi"),
+            Some(r"D:\Steam\workshop"),
+        );
+        let result = fs::read_to_string(&cfg).ok();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn sync_app_config_fills_missing_paths_and_keeps_other_settings() {
+        // Healthy: valid object, paths missing, other settings preserved.
+        let out = sync_case(
+            "fill",
+            Some(br#"{"KenshiPath":"","Theme":"dark","AutoUpdate":true}"#),
+        )
+        .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["KenshiPath"], r"D:\Games\Kenshi");
+        assert_eq!(v["SteamPath"], r"D:\Steam\workshop");
+        assert_eq!(v["Theme"], "dark");
+        assert_eq!(v["AutoUpdate"], true);
+
+        // Healthy: paths already set — file left byte-identical.
+        let original = r#"{"KenshiPath":"E:\\K","SteamPath":"E:\\S","Theme":"dark"}"#;
+        assert_eq!(
+            sync_case("present", Some(original.as_bytes())).unwrap(),
+            original
+        );
+
+        // Healthy: absent and empty files are created with the paths.
+        for (name, initial) in [("absent", None), ("empty", Some(&b""[..]))] {
+            let out = sync_case(name, initial).unwrap();
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["KenshiPath"], r"D:\Games\Kenshi", "{name}");
+            assert_eq!(v["SteamPath"], r"D:\Steam\workshop", "{name}");
+        }
+    }
+
+    #[test]
+    fn sync_app_config_never_overwrites_unparseable_config() {
+        // Each of these holds user settings we cannot read back; syncing
+        // paths must not replace the file with just the two path keys.
+        let cases: [(&str, &[u8]); 4] = [
+            ("trailing-comma", br#"{"Theme":"dark","AutoUpdate":true,}"#),
+            ("bom", b"\xef\xbb\xbf{\"Theme\":\"dark\"}"),
+            ("array-root", br#"["dark",true]"#),
+            ("non-utf8", b"{\"Theme\":\"\xff\"}"),
+        ];
+        for (name, initial) in cases {
+            let out = sync_case(name, Some(initial)).unwrap();
+            assert_eq!(out.as_bytes(), initial, "{name} must be untouched");
+        }
     }
 }
