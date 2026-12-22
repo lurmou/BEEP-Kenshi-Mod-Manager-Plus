@@ -1083,4 +1083,32 @@ test('parseImportedModList accepts any-case .mod extension and active token', ()
   assert.deepStrictEqual(plain.filenames, ['Foo.MOD', 'Bar.Mod', 'baz.mod']);
 });
 
+test('parseImportedModList survives prototype-named categories and #-leading filenames', () => {
+  // Category names are user data: on a plain object these resolve to
+  // inherited Object.prototype members and the entry push throws.
+  for (const cat of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+    const parsed = parseImportedModList(`[${cat}]\nFoo.mod|active\n`);
+    assert.deepStrictEqual(parsed.flat, [{ filename: 'Foo.mod', active: true, catName: cat }]);
+    assert.deepStrictEqual(Object.keys(parsed.catMap), [cat]);
+    assert.deepStrictEqual(parsed.catMap[cat], [{ filename: 'Foo.mod', active: true }]);
+  }
+  // A repeated category section still merges into one entry list.
+  const repeated = parseImportedModList('[Cat]\nA.mod|active\n[Cat]\nB.mod|inactive\n');
+  assert.deepStrictEqual(repeated.catMap.Cat, [
+    { filename: 'A.mod', active: true },
+    { filename: 'B.mod', active: false },
+  ]);
+  // '#Foo.mod' is a legal filename export writes verbatim; only the
+  // '# ...' header lines are comments.
+  const beep = parseImportedModList(
+    '# BEEP Kenshi Mod Manager - Mod List Export\n# Format: [Category] then filename|active/inactive\n[Cat]\n#Foo.mod|active\nBar.mod|inactive\n',
+  );
+  assert.deepStrictEqual(beep.flat, [
+    { filename: '#Foo.mod', active: true, catName: 'Cat' },
+    { filename: 'Bar.mod', active: false, catName: 'Cat' },
+  ]);
+  const plain = parseImportedModList('# a comment\n#Foo.mod\nBar.mod\n');
+  assert.deepStrictEqual(plain.filenames, ['#Foo.mod', 'Bar.mod']);
+});
+
 console.log('ALL SELECTION TESTS PASSED');

@@ -85,14 +85,22 @@ export function parseImportedModList(content: string): ParsedModList {
   const lines = String(content || '')
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'));
+    // Export headers are '# ...' comments, but a mod filename may itself
+    // start with '#' ('#Foo.mod' is a legal Windows name and export writes
+    // it verbatim); only '# ' (or a bare '#') is a comment, or re-import
+    // silently drops those mods.
+    .filter((l) => l && l !== '#' && !l.startsWith('# '));
   const hasCategories = lines.some((l) => l.startsWith('['));
   const hasPipes = lines.some((l) => l.includes('|'));
   const isBeepFormat = hasCategories && hasPipes;
 
   if (isBeepFormat) {
     let currentCat: string | null = null;
-    const catMap: Record<string, ParsedBeepEntry[]> = {};
+    // Null-prototype dictionary: category names are user data, and on a
+    // plain object '[__proto__]'/'[constructor]'/'[toString]' resolve to
+    // inherited Object.prototype members instead of a fresh entry array,
+    // so the push below throws and the whole import fails.
+    const catMap: Record<string, ParsedBeepEntry[]> = Object.create(null);
     const flat: ParsedFlatEntry[] = [];
     for (const line of lines) {
       const catMatch = line.match(/^\[(.+)\]$/);
