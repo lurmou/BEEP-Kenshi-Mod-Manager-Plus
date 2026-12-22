@@ -588,7 +588,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    fn sync_case(name: &str, initial: Option<&[u8]>) -> Option<String> {
+    fn sync_case(name: &str, initial: Option<&[u8]>) -> Option<Vec<u8>> {
         let uniq = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -604,7 +604,8 @@ mod tests {
             Some(r"D:\Games\Kenshi"),
             Some(r"D:\Steam\workshop"),
         );
-        let result = fs::read_to_string(&cfg).ok();
+        // Bytes, not String: the non-UTF-8 case must round-trip verbatim.
+        let result = fs::read(&cfg).ok();
         let _ = fs::remove_dir_all(&root);
         result
     }
@@ -617,7 +618,7 @@ mod tests {
             Some(br#"{"KenshiPath":"","Theme":"dark","AutoUpdate":true}"#),
         )
         .unwrap();
-        let v: Value = serde_json::from_str(&out).unwrap();
+        let v: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(v["KenshiPath"], r"D:\Games\Kenshi");
         assert_eq!(v["SteamPath"], r"D:\Steam\workshop");
         assert_eq!(v["Theme"], "dark");
@@ -627,13 +628,13 @@ mod tests {
         let original = r#"{"KenshiPath":"E:\\K","SteamPath":"E:\\S","Theme":"dark"}"#;
         assert_eq!(
             sync_case("present", Some(original.as_bytes())).unwrap(),
-            original
+            original.as_bytes()
         );
 
         // Healthy: absent and empty files are created with the paths.
         for (name, initial) in [("absent", None), ("empty", Some(&b""[..]))] {
             let out = sync_case(name, initial).unwrap();
-            let v: Value = serde_json::from_str(&out).unwrap();
+            let v: Value = serde_json::from_slice(&out).unwrap();
             assert_eq!(v["KenshiPath"], r"D:\Games\Kenshi", "{name}");
             assert_eq!(v["SteamPath"], r"D:\Steam\workshop", "{name}");
         }
@@ -651,7 +652,7 @@ mod tests {
         ];
         for (name, initial) in cases {
             let out = sync_case(name, Some(initial)).unwrap();
-            assert_eq!(out.as_bytes(), initial, "{name} must be untouched");
+            assert_eq!(out, initial, "{name} must be untouched");
         }
     }
 }
