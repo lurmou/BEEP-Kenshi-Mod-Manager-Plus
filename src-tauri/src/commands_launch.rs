@@ -48,6 +48,33 @@ fn spawn_detached(exe: &Path, cwd: &Path, args: &[&Path]) -> Result<(), String> 
         .map_err(|e| format!("Failed to launch {}: {}", exe.display(), e))
 }
 
+/// Launch a located executable: on Linux try Steam (Proton) first and fall
+/// back to `wine <exe>`; elsewhere spawn the exe directly. Shared by
+/// launch_game and launch_fcs so the two paths cannot drift apart (the Wine
+/// argument was originally dropped in both copies).
+fn launch_found_exe(exe: &Path, dir: &Path, _steam_app_id: u32) -> Value {
+    #[cfg(target_os = "linux")]
+    {
+        if Command::new("xdg-open")
+            .arg(format!("steam://rungameid/{_steam_app_id}"))
+            .status()
+            .map(|s| !s.success())
+            .unwrap_or(true)
+        {
+            if let Err(e) = spawn_detached(Path::new("wine"), dir, &[exe]) {
+                return json!({ "success": false, "error": e });
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Err(e) = spawn_detached(exe, dir, &[]) {
+            return json!({ "success": false, "error": e });
+        }
+    }
+    json!({ "success": true })
+}
+
 #[command]
 pub fn launch_game(game_path: String) -> Value {
     let dir = Path::new(&game_path);
@@ -64,27 +91,7 @@ pub fn launch_game(game_path: String) -> Value {
         }
     };
 
-    #[cfg(target_os = "linux")]
-    {
-        // Mirrors main.js: try Steam (Proton) first, fall back to wine.
-        if Command::new("xdg-open")
-            .arg("steam://rungameid/233860")
-            .status()
-            .map(|s| !s.success())
-            .unwrap_or(true)
-        {
-            if let Err(e) = spawn_detached(Path::new("wine"), dir, &[&exe]) {
-                return json!({ "success": false, "error": e });
-            }
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        if let Err(e) = spawn_detached(&exe, dir, &[]) {
-            return json!({ "success": false, "error": e });
-        }
-    }
-    json!({ "success": true })
+    launch_found_exe(&exe, dir, 233860)
 }
 
 #[command]
@@ -103,26 +110,7 @@ pub fn launch_fcs(game_path: String) -> Value {
         }
     };
 
-    #[cfg(target_os = "linux")]
-    {
-        if Command::new("xdg-open")
-            .arg("steam://rungameid/285220")
-            .status()
-            .map(|s| !s.success())
-            .unwrap_or(true)
-        {
-            if let Err(e) = spawn_detached(Path::new("wine"), dir, &[&exe]) {
-                return json!({ "success": false, "error": e });
-            }
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        if let Err(e) = spawn_detached(&exe, dir, &[]) {
-            return json!({ "success": false, "error": e });
-        }
-    }
-    json!({ "success": true })
+    launch_found_exe(&exe, dir, 285220)
 }
 
 /// The executable path reaches PowerShell through the environment, never
