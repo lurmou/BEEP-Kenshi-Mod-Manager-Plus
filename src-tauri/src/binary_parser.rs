@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 
 /// One property an item touches. `kind` and `name` repeat for every property of
@@ -239,13 +240,31 @@ fn cache_file(cache_dir: &Path, path: &Path, len: u64, mtime: u64) -> PathBuf {
 }
 
 fn load_cached_touches(cache_dir: &Path, path: &Path) -> Option<Vec<Touch>> {
+    load_cached_touches_limited(cache_dir, path, CACHE_MAX_BYTES, MAX_TOUCHES)
+}
+
+fn load_cached_touches_limited(
+    cache_dir: &Path,
+    path: &Path,
+    max_bytes: u64,
+    max_touches: usize,
+) -> Option<Vec<Touch>> {
     let (len, mtime, path_str) = file_signature(path)?;
-    let data = fs::read(cache_file(cache_dir, path, len, mtime)).ok()?;
+    let file = cache_file(cache_dir, path, len, mtime);
+    // The store side caps entries at CACHE_MAX_BYTES / MAX_TOUCHES; enforce
+    // the same bounds on load so a corrupted or foreign cache file is
+    // rejected before it is read and deserialized whole.
+    if fs::metadata(&file).ok()?.len() > max_bytes {
+        log::warn!("ignore oversized touch cache {}", file.display());
+        return None;
+    }
+    let data = fs::read(&file).ok()?;
     let cache: TouchCacheFile = bincode::deserialize(&data).ok()?;
     if cache.version != PARSER_CACHE_VERSION
         || cache.path != path_str
         || cache.len != len
         || cache.mtime_millis != mtime
+        || cache.touches.len() > max_touches
     {
         return None;
     }
@@ -275,10 +294,20 @@ fn load_cached_touches(cache_dir: &Path, path: &Path) -> Option<Vec<Touch>> {
     Some(touches)
 }
 
-fn store_cached_touches(cache_dir: &Path, path: &Path, touches: &[Touch]) {
-    let Some((len, mtime, path_str)) = file_signature(path) else {
+fn store_cached_touches(
+    cache_dir: &Path,
+    path: &Path,
+    touches: &[Touch],
+    expected: &(u64, u64, String),
+) {
+    // `expected` is the signature captured before the file was read. If the
+    // file changed while it was being parsed (e.g. a Steam Workshop update),
+    // the touches describe the old contents; keying them to the new
+    // signature would serve stale conflicts until the file changes again.
+    if file_signature(path).as_ref() != Some(expected) {
         return;
-    };
+    }
+    let (len, mtime, path_str) = expected.clone();
     let payload = TouchCacheFile {
         version: PARSER_CACHE_VERSION,
         path: path_str,
@@ -304,7 +333,14 @@ fn store_cached_touches(cache_dir: &Path, path: &Path, touches: &[Touch]) {
         return;
     }
     let file = cache_file(cache_dir, path, len, mtime);
-    let tmp = file.with_extension("bin.tmp");
+    // Unique tmp name: parallel scans of the same file must not interleave
+    // writes to one shared tmp path.
+    static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+    let tmp = file.with_extension(format!(
+        "bin.tmp-{}-{}",
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::SeqCst)
+    ));
     if fs::write(&tmp, bytes).is_err() {
         return;
     }
@@ -610,6 +646,7 @@ pub fn parse_mod_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Touch
         }
     }
     let started = Instant::now();
+    let signature = cache_dir.and_then(|_| file_signature(path));
     let buf = read_mod_bytes(path)?;
     if buf.len() < 12 {
         return None;
@@ -667,7 +704,9 @@ pub fn parse_mod_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Touch
     }
     if let Some(dir) = cache_dir {
         if started.elapsed().as_millis() >= CACHE_MIN_PARSE_MS {
-            store_cached_touches(dir, path, &touches);
+            if let Some(signature) = &signature {
+                store_cached_touches(dir, path, &touches, signature);
+            }
         }
     }
     Some(touches)
@@ -682,6 +721,7 @@ pub fn parse_level_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Tou
         }
     }
     let started = Instant::now();
+    let signature = cache_dir.and_then(|_| file_signature(path));
     let buf = read_mod_bytes(path)?;
     if buf.len() < 12 {
         return None;
@@ -733,7 +773,9 @@ pub fn parse_level_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Tou
     }
     if let Some(dir) = cache_dir {
         if started.elapsed().as_millis() >= CACHE_MIN_PARSE_MS {
-            store_cached_touches(dir, path, &touches);
+            if let Some(signature) = &signature {
+                store_cached_touches(dir, path, &touches, signature);
+            }
         }
     }
     Some(touches)
@@ -919,6 +961,65 @@ mod tests {
         let result = parse_level_data(&path, None);
         let _ = fs::remove_file(&path);
         assert!(result.is_none());
+    }
+
+    fn temp_cache_dir() -> PathBuf {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "beep-touch-cache-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn one_touch() -> Vec<Touch> {
+        vec![Touch {
+            kind: Arc::from("WEAPON"),
+            name: Arc::from("Item"),
+            key: "k".to_string(),
+            value: "v".to_string(),
+            zones: None,
+        }]
+    }
+
+    #[test]
+    fn cache_round_trips_and_stale_signature_is_not_stored() {
+        let dir = temp_cache_dir();
+        let path = write_temp(&mod_header(0));
+        let signature = file_signature(&path).unwrap();
+        store_cached_touches(&dir, &path, &one_touch(), &signature);
+        let loaded = load_cached_touches(&dir, &path).expect("healthy cache must load");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].key, "k");
+
+        // Signature captured before a rewrite must not store afterwards:
+        // the touches would describe the old contents under the new key.
+        let dir2 = temp_cache_dir();
+        let stale = (signature.0 + 1, signature.1, signature.2.clone());
+        store_cached_touches(&dir2, &path, &one_touch(), &stale);
+        assert!(load_cached_touches(&dir2, &path).is_none());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir2);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn oversized_or_overfull_cache_is_rejected_on_load() {
+        let dir = temp_cache_dir();
+        let path = write_temp(&mod_header(0));
+        let signature = file_signature(&path).unwrap();
+        store_cached_touches(&dir, &path, &one_touch(), &signature);
+        // Healthy limits load; a byte cap below the entry size and a touch
+        // cap below the stored count both reject instead of serving.
+        assert!(
+            load_cached_touches_limited(&dir, &path, CACHE_MAX_BYTES, MAX_TOUCHES).is_some()
+        );
+        assert!(load_cached_touches_limited(&dir, &path, 1, MAX_TOUCHES).is_none());
+        assert!(load_cached_touches_limited(&dir, &path, CACHE_MAX_BYTES, 0).is_none());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
