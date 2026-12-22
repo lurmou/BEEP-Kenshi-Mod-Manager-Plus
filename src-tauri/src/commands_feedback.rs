@@ -76,35 +76,53 @@ fn detect_install_channel() -> &'static str {
         .unwrap_or("github")
 }
 
-/// Redact the profile name in `<drive>:\Users\<name>\...` paths.
+/// Redact the profile name in `[\\/]Users[\\/]<name>` path segments.
 ///
-/// Windows paths are case-insensitive and logs freely mix `\` and `/`, so
-/// the match is too: any drive letter, either separator on both sides of
-/// `Users`, any casing. The name runs to the next separator or quote, which
-/// also covers profile names containing spaces (`Alice Smith`).
+/// Requiring a drive letter missed every other root a profile path can
+/// hang off: UNC shares (`\\NAS\Users\<name>\...`), rooted paths
+/// (`\Users\<name>\...`) and macOS-style `/Users/<name>/...` — all leaked
+/// whenever the profile name differed from the current `USERNAME`
+/// (renamed profile, domain account, another user's log). Matching the
+/// `Users` segment itself covers all roots; the cost is over-redacting a
+/// plain folder literally named `Users` in feedback text, which is the
+/// safe direction for a scrubber. Windows paths are case-insensitive and
+/// logs freely mix `\` and `/`, so the match is too. The name runs to the
+/// next separator or quote, which also covers profile names containing
+/// spaces (`Alice Smith`); an apostrophe only ends the name when it is
+/// not followed by a letter, so `O'Brien` is redacted whole while a
+/// single-quoted path (`'C:\Users\alice' failed`) keeps its prose.
 fn redact_users_profile_names(input: &str) -> String {
     let lower = input.to_ascii_lowercase();
     let bytes = lower.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut copied = 0usize;
     let mut i = 0usize;
-    // Shortest profile prefix: `C:\Users\` is 9 bytes.
-    while i + 9 <= bytes.len() {
-        let is_profile = bytes[i].is_ascii_alphabetic()
-            && bytes[i + 1] == b':'
-            && matches!(bytes[i + 2], b'\\' | b'/')
-            && &bytes[i + 3..i + 8] == b"users"
-            && matches!(bytes[i + 8], b'\\' | b'/');
+    // Shortest profile prefix: `\Users\` is 7 bytes.
+    while i + 7 <= bytes.len() {
+        let is_profile = matches!(bytes[i], b'\\' | b'/')
+            && &bytes[i + 1..i + 6] == b"users"
+            && matches!(bytes[i + 6], b'\\' | b'/');
         if !is_profile {
             i += 1;
             continue;
         }
-        let name_start = i + 9;
+        let name_start = i + 7;
         let mut name_end = name_start;
-        while name_end < bytes.len()
-            && !matches!(bytes[name_end], b'\\' | b'/' | b'"' | b'\'' | b'\r' | b'\n')
-        {
-            name_end += 1;
+        while name_end < bytes.len() {
+            match bytes[name_end] {
+                b'\\' | b'/' | b'"' | b'\r' | b'\n' => break,
+                b'\'' => {
+                    let next_is_letter = bytes
+                        .get(name_end + 1)
+                        .is_some_and(|b| b.is_ascii_alphabetic() || *b >= 0x80);
+                    if next_is_letter {
+                        name_end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                _ => name_end += 1,
+            }
         }
         // Trailing spaces belong to the surrounding prose, not the name.
         let mut span_end = name_end;
@@ -122,8 +140,20 @@ fn redact_users_profile_names(input: &str) -> String {
     out
 }
 
-/// Redact `\<username>\` / `/<username>/` path segments, case-insensitively
-/// (a lowercased log path must not slip past a mixed-case `USERNAME`).
+/// Redact `<username>` path segments, case-insensitively (a lowercased
+/// log path must not slip past a mixed-case `USERNAME`).
+///
+/// A segment at the tail of a path is followed by prose punctuation, not
+/// another separator: `D:\games\alice today`, `(D:\games\alice)`,
+/// `D:\games\alice;` and sentence-final `D:\games\alice.` all leaked when
+/// only separators/quotes counted as terminators. Account names cannot
+/// contain `,;:[]` etc. or end in a period, so those bytes after the exact
+/// username are terminators, never part of a longer name; a period only
+/// counts when what follows is not alphanumeric, so a file named
+/// `alice.mod` stays intact. Symmetrically the segment may open a
+/// relative path (`alice\kenshi.log`, `"alice\kenshi.log"`), but a weak
+/// opener (start/quote/paren) only redacts with a strong terminator, so
+/// prose (`alice in wonderland`) is left alone.
 fn redact_username_segments(input: &str, username: &str) -> String {
     let lower = input.to_ascii_lowercase();
     let needle = username.to_ascii_lowercase();
@@ -134,10 +164,22 @@ fn redact_username_segments(input: &str, username: &str) -> String {
     while let Some(rel) = lower[search_from..].find(&needle) {
         let start = search_from + rel;
         let end = start + needle.len();
-        let before_ok = start > 0 && matches!(bytes[start - 1], b'\\' | b'/');
-        let after_ok = end == bytes.len()
-            || matches!(bytes[end], b'\\' | b'/' | b'"' | b'\'' | b'\r' | b'\n');
-        if before_ok && after_ok {
+        let before_strong = start > 0 && matches!(bytes[start - 1], b'\\' | b'/');
+        let before_weak =
+            start == 0 || matches!(bytes[start - 1], b'"' | b'\'' | b'(' | b'=');
+        let (after_strong, after_weak) = if end == bytes.len() {
+            (true, false)
+        } else {
+            let c = bytes[end];
+            let strong = matches!(c, b'\\' | b'/' | b'"' | b'\'' | b'\r' | b'\n');
+            let weak = matches!(c, b' ' | b'\t' | b')' | b']' | b'}' | b';' | b',' | b':')
+                || (c == b'.'
+                    && bytes
+                        .get(end + 1)
+                        .is_none_or(|n| matches!(n, b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n')));
+            (strong, weak)
+        };
+        if (before_strong && (after_strong || after_weak)) || (before_weak && after_strong) {
             out.push_str(&input[copied..start]);
             out.push_str("%USER%");
             copied = end;
@@ -282,13 +324,15 @@ pub async fn submit_feedback(app: tauri::AppHandle, payload: FeedbackSubmitReque
 
     let relay_payload = RelaySubmitPayload {
         app: FEEDBACK_APP_ID.to_string(),
-        category: payload.category.trim().to_ascii_lowercase(),
+        // Every caller-supplied text field is scrubbed, not just the prose
+        // ones: category/locale are free strings at this command boundary.
+        category: scrub_local_text(payload.category.trim()).to_ascii_lowercase(),
         title,
         description,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         channel: detect_install_channel().to_string(),
         os: format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
-        locale: payload.locale.trim().to_string(),
+        locale: scrub_local_text(payload.locale.trim()),
         diagnostics,
         screenshots_b64,
         force_create: payload.force_create,
@@ -423,6 +467,64 @@ mod tests {
             redact_username_segments("alice in wonderland", "Alice"),
             "alice in wonderland"
         );
+    }
+
+    #[test]
+    fn redact_users_profile_names_covers_every_path_root() {
+        // Each root leaked when the profile name differed from USERNAME,
+        // because the old match required a drive letter. Direct calls keep
+        // this independent of the test machine's USERNAME.
+        for raw in [
+            r"mods at \\NAS\Users\alice\Kenshi\mods",
+            "//NAS/Users/alice/Kenshi/mods",
+            "log /Users/alice/Library/kenshi.log",
+            r"path \Users\alice\AppData\beep",
+            r"C:\Users\alice\AppData\beep",
+        ] {
+            let scrubbed = redact_users_profile_names(raw);
+            assert!(!scrubbed.contains("alice"), "username leaked: {scrubbed}");
+            assert!(scrubbed.contains("%USER%"), "not redacted: {scrubbed}");
+        }
+        // An apostrophe inside the name must not leave the tail behind,
+        // while a single-quoted path keeps the prose after it.
+        assert_eq!(
+            redact_users_profile_names(r"C:\Users\O'Brien\AppData\beep"),
+            r"C:\Users\%USER%\AppData\beep"
+        );
+        assert_eq!(
+            redact_users_profile_names(r"error 'C:\Users\alice' failed"),
+            r"error 'C:\Users\%USER%' failed"
+        );
+        // Healthy text stays untouched.
+        for raw in [
+            "the Users folder is missing",
+            r"D:\SteamLibrary\steamapps\common\Kenshi\kenshi.log",
+            r"D:\mods\users.txt",
+            r"C:\Users\%USER%\AppData",
+        ] {
+            assert_eq!(redact_users_profile_names(raw), raw);
+        }
+    }
+
+    #[test]
+    fn redact_username_segments_covers_path_tail_terminators() {
+        // A username segment at a path tail is followed by prose
+        // punctuation; every shape below leaked before.
+        for (raw, expected) in [
+            (r"failed at D:\games\alice today", r"failed at D:\games\%USER% today"),
+            (r"(D:\games\alice)", r"(D:\games\%USER%)"),
+            (r"D:\games\alice; retry", r"D:\games\%USER%; retry"),
+            (r"saved under D:\games\alice.", r"saved under D:\games\%USER%."),
+            (r"alice\kenshi.log missing", r"%USER%\kenshi.log missing"),
+            (r#"open "alice\kenshi.log""#, r#"open "%USER%\kenshi.log""#),
+        ] {
+            assert_eq!(redact_username_segments(raw, "alice"), expected);
+        }
+        // Healthy text stays untouched: prose, and a file named after the
+        // user (period followed by an extension is not a terminator).
+        for raw in ["alice in wonderland", r"D:\mods\alice.mod", "alice.mod is broken"] {
+            assert_eq!(redact_username_segments(raw, "alice"), raw);
+        }
     }
 
     #[test]
