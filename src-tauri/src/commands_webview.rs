@@ -29,6 +29,25 @@ fn logical_rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
+/// The panel only ever shows web pages (Steam guide / Workshop / mod page).
+/// `Url::parse` alone also accepts `file:`, `data:`, `javascript:` and other
+/// schemes, which would render local files or attacker-shaped HTML inside
+/// the app chrome; embedded credentials are rejected for the same reason
+/// `open_external` rejects them. Returns the normalized URL to load.
+fn validate_panel_url(url: &str) -> Result<tauri::Url, String> {
+    let parsed = tauri::Url::parse(url).map_err(|e| e.to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("unsupported panel url scheme: {}", parsed.scheme()));
+    }
+    if parsed.host_str().is_none_or(|h| h.is_empty()) {
+        return Err("panel url has no host".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("panel url must not embed credentials".to_string());
+    }
+    Ok(parsed)
+}
+
 fn panel(app: &AppHandle) -> Option<tauri::Webview> {
     app.get_webview(PANEL_LABEL)
 }
@@ -45,9 +64,9 @@ pub async fn open_embedded_panel(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    let target = tauri::Url::parse(&url).map_err(|e| {
-        log::warn!("embedded panel: invalid url {url}: {e}");
-        e.to_string()
+    let target = validate_panel_url(&url).map_err(|e| {
+        log::warn!("embedded panel: rejected url {url}: {e}");
+        e
     })?;
     let bounds = logical_rect(x, y, width, height);
 
@@ -139,4 +158,49 @@ pub fn close_embedded_panel(app: AppHandle) -> Result<(), String> {
         view.close().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_panel_url;
+
+    #[test]
+    fn accepts_healthy_web_pages() {
+        for url in [
+            "https://steamcommunity.com/sharedfiles/filedetails/?id=1850250979",
+            "https://steamcommunity.com/app/233860/workshop/",
+            "https://www.nexusmods.com/kenshi/search/?gsearch=Foo",
+            "http://example.com/page",
+        ] {
+            assert!(validate_panel_url(url).is_ok(), "{url}");
+        }
+    }
+
+    #[test]
+    fn rejects_non_web_schemes() {
+        for url in [
+            "file:///C:/Users/x/secret.txt",
+            "data:text/html,<h1>fake login</h1>",
+            "javascript:alert(1)",
+            "blob:https://example.com/id",
+            "steam://openurl/https://example.com",
+            "about:blank",
+            "chrome://settings",
+        ] {
+            assert!(validate_panel_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn rejects_embedded_credentials_and_unparseable() {
+        assert!(validate_panel_url("https://user:pass@steamcommunity.com/").is_err());
+        assert!(validate_panel_url("https://user@steamcommunity.com/").is_err());
+        assert!(validate_panel_url("not a url").is_err());
+    }
+
+    #[test]
+    fn returns_normalized_url() {
+        let parsed = validate_panel_url("HTTPS://SteamCommunity.COM/app/233860").unwrap();
+        assert_eq!(parsed.as_str(), "https://steamcommunity.com/app/233860");
+    }
 }
