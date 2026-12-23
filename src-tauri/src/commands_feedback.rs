@@ -76,7 +76,7 @@ fn detect_install_channel() -> &'static str {
         .unwrap_or("github")
 }
 
-/// Redact the profile name in `[\\/]Users[\\/]<name>` path segments.
+/// Redact the profile name in `Users`/`home` path segments.
 ///
 /// Requiring a drive letter missed every other root a profile path can
 /// hang off: UNC shares (`\\NAS\Users\<name>\...`), rooted paths
@@ -97,16 +97,40 @@ fn redact_users_profile_names(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut copied = 0usize;
     let mut i = 0usize;
-    // Shortest profile prefix: `\Users\` is 7 bytes.
-    while i + 7 <= bytes.len() {
-        let is_profile = matches!(bytes[i], b'\\' | b'/')
-            && &bytes[i + 1..i + 6] == b"users"
-            && matches!(bytes[i + 6], b'\\' | b'/');
-        if !is_profile {
+    while i < bytes.len() {
+        // The profile segment itself, at any root: `Users` (Windows/macOS)
+        // or `home` (Linux), including relative paths (`Users\\<name>`,
+        // `home/<name>`) where no separator precedes the segment. The
+        // preceding byte must be a boundary so `myhome/<name>` and
+        // `homebrew/<name>` stay untouched, matching the renderer
+        // scrubber (scrubFeedbackText) shape for shape.
+        let seg_len = if bytes[i..].starts_with(b"users") {
+            5
+        } else if bytes[i..].starts_with(b"home") {
+            4
+        } else {
+            0
+        };
+        let before_ok = i == 0
+            || matches!(
+                bytes[i - 1],
+                b'\\' | b'/' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b'(' | b')' | b'=' | b':'
+            );
+        let sep_ok = bytes
+            .get(i + seg_len)
+            .is_some_and(|b| matches!(b, b'\\' | b'/'));
+        if seg_len == 0 || !before_ok || !sep_ok {
             i += 1;
             continue;
         }
-        let name_start = i + 7;
+        // Repeated separators (`Users//<name>`) are still one profile path.
+        let mut name_start = i + seg_len + 1;
+        while bytes
+            .get(name_start)
+            .is_some_and(|b| matches!(b, b'\\' | b'/'))
+        {
+            name_start += 1;
+        }
         let mut name_end = name_start;
         while name_end < bytes.len() {
             match bytes[name_end] {
@@ -129,7 +153,7 @@ fn redact_users_profile_names(input: &str) -> String {
         while span_end > name_start && bytes[span_end - 1] == b' ' {
             span_end -= 1;
         }
-        if span_end > name_start && &input[name_start..span_end] != "%USER%" {
+        if span_end > name_start && !matches!(&input[name_start..span_end], "%USER%" | "~") {
             out.push_str(&input[copied..name_start]);
             out.push_str("%USER%");
             copied = span_end;
@@ -480,6 +504,10 @@ mod tests {
             "log /Users/alice/Library/kenshi.log",
             r"path \Users\alice\AppData\beep",
             r"C:\Users\alice\AppData\beep",
+            r"relative Users\alice\kenshi.log",
+            "home /home/alice/kenshi.log",
+            "relative home/alice/kenshi.log",
+            "double C:/Users//alice/kenshi.log",
         ] {
             let scrubbed = redact_users_profile_names(raw);
             assert!(!scrubbed.contains("alice"), "username leaked: {scrubbed}");
@@ -501,6 +529,7 @@ mod tests {
             r"D:\SteamLibrary\steamapps\common\Kenshi\kenshi.log",
             r"D:\mods\users.txt",
             r"C:\Users\%USER%\AppData",
+            "home page / myhome/alice / homebrew/x",
         ] {
             assert_eq!(redact_users_profile_names(raw), raw);
         }

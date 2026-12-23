@@ -2,6 +2,7 @@
 // Extracted from renderer/app.js (Batch 3E)
 
 import { t, getCurrentLocale } from '../lib/i18n';
+import { scrubFeedbackText } from './feedback';
 import type { AppConfig, CategoryItem, ModItem } from '../lib/types';
 
 export interface TranslateProvider {
@@ -375,6 +376,14 @@ export interface ExtensionsController {
 }
 
 type AnyApi = Record<string, (...args: unknown[]) => unknown>;
+
+// Crash findings and log tails leave the device in the AI export, so they
+// get the same scrubber as feedback text. The old local regex only
+// redacted drive-letter Users paths: UNC, rooted, relative, home-directory
+// and end-of-line profile paths leaked the username into the export.
+export function sanitizeCrashPath(input: string): string {
+  return scrubFeedbackText(String(input || ''));
+}
 
 export function installExtensionsFeature(deps: ExtensionsFeatureDeps): ExtensionsController {
   const api = () => (window as unknown as { api?: AnyApi }).api;
@@ -1589,10 +1598,6 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
       case 'non_fatal_noise': return t('crashDoctor.adviceNoise');
       default: return '';
     }
-  }
-
-  function sanitizeCrashPath(input: string): string {
-    return String(input || '').replace(/([A-Za-z]:[\\/]+Users[\\/]+)([^\\/]+)/gi, '$1<USER>');
   }
 
   function resolveCrashReplyLanguage(): string {

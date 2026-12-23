@@ -98,7 +98,9 @@ export function scrubFeedbackText(text: string): string {
       i += 1;
       continue;
     }
-    const nameStart = i + segLen + 1;
+    // Repeated separators (`Users//<name>`) are still one profile path.
+    let nameStart = i + segLen + 1;
+    while (input[nameStart] === '\\' || input[nameStart] === '/') nameStart += 1;
     let nameEnd = nameStart;
     while (nameEnd < input.length) {
       const c = input[nameEnd];
