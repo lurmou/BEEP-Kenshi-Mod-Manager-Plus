@@ -1176,6 +1176,17 @@ fn unescape_po_quoted(line: &str) -> Option<String> {
     Some(out)
 }
 
+/// A `#, fuzzy` flag comment marks the following entry's `msgstr` as an
+/// unvalidated guess (GNU gettext: only non-fuzzy entries are compiled by
+/// `msgfmt` and become usable). Such entries must not seed the authoritative
+/// glossary/TM extracted from Kenshi's official PO files.
+fn po_flag_line_is_fuzzy(line: &str) -> bool {
+    let Some(flags) = line.strip_prefix("#,") else {
+        return false;
+    };
+    flags.split(',').any(|flag| flag.trim() == "fuzzy")
+}
+
 fn is_official_glossary_record_type(record_type: &str) -> bool {
     matches!(
         record_type,
@@ -1247,17 +1258,19 @@ pub fn parse_official_kenshi_po_terms_for_lang(
     let mut msgctxt = String::new();
     let mut msgid = String::new();
     let mut msgstr = String::new();
+    let mut fuzzy = false;
 
     let flush = |msgctxt: &mut String,
                  msgid: &mut String,
                  msgstr: &mut String,
+                 fuzzy: &mut bool,
                  seen: &mut HashSet<String>,
                  out: &mut Vec<(String, String, String)>| {
         let ctx = msgctxt.trim();
         let src = msgid.trim();
         let tgt = msgstr.trim();
         // Official Kenshi name entries use `msgctxt "<TYPE>,<NAME>,"` (trailing comma, no field name).
-        if ctx.ends_with(',') {
+        if !*fuzzy && ctx.ends_with(',') {
             if let Some(rec_type) = ctx.split(',').next() {
                 let src_len = src.chars().count();
                 let script_ok = if non_latin {
@@ -1292,28 +1305,79 @@ pub fn parse_official_kenshi_po_terms_for_lang(
         msgctxt.clear();
         msgid.clear();
         msgstr.clear();
+        *fuzzy = false;
     };
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
-            flush(&mut msgctxt, &mut msgid, &mut msgstr, &mut seen, &mut out);
+            flush(
+                &mut msgctxt,
+                &mut msgid,
+                &mut msgstr,
+                &mut fuzzy,
+                &mut seen,
+                &mut out,
+            );
             cur_field = Field::None;
             continue;
         }
         if line.starts_with('#') {
+            if po_flag_line_is_fuzzy(line) {
+                // A flag comment after a complete entry belongs to the next
+                // entry even without a blank-line separator.
+                if !msgstr.is_empty() {
+                    flush(
+                        &mut msgctxt,
+                        &mut msgid,
+                        &mut msgstr,
+                        &mut fuzzy,
+                        &mut seen,
+                        &mut out,
+                    );
+                    cur_field = Field::None;
+                }
+                fuzzy = true;
+            } else if line.starts_with("#~") && msgctxt.is_empty() && msgid.is_empty() {
+                // The pending flag belonged to this obsolete entry.
+                fuzzy = false;
+            }
             continue;
         }
         if let Some(rest) = line.strip_prefix("msgctxt ") {
+            if !msgctxt.is_empty() || !msgid.is_empty() {
+                flush(
+                    &mut msgctxt,
+                    &mut msgid,
+                    &mut msgstr,
+                    &mut fuzzy,
+                    &mut seen,
+                    &mut out,
+                );
+            }
             if let Some(s) = unescape_po_quoted(rest) {
                 msgctxt.push_str(&s);
                 cur_field = Field::Ctx;
             }
         } else if let Some(rest) = line.strip_prefix("msgid ") {
+            if !msgid.is_empty() || !msgstr.is_empty() {
+                flush(
+                    &mut msgctxt,
+                    &mut msgid,
+                    &mut msgstr,
+                    &mut fuzzy,
+                    &mut seen,
+                    &mut out,
+                );
+            }
             if let Some(s) = unescape_po_quoted(rest) {
                 msgid.push_str(&s);
                 cur_field = Field::Id;
             }
+        } else if line.starts_with("msgid_plural ") || line.starts_with("msgstr[") {
+            // Plural forms are not glossary names; detach their continuation
+            // lines instead of appending them to `msgid`.
+            cur_field = Field::None;
         } else if let Some(rest) = line.strip_prefix("msgstr ") {
             if let Some(s) = unescape_po_quoted(rest) {
                 msgstr.push_str(&s);
@@ -1330,7 +1394,14 @@ pub fn parse_official_kenshi_po_terms_for_lang(
             }
         }
     }
-    flush(&mut msgctxt, &mut msgid, &mut msgstr, &mut seen, &mut out);
+    flush(
+        &mut msgctxt,
+        &mut msgid,
+        &mut msgstr,
+        &mut fuzzy,
+        &mut seen,
+        &mut out,
+    );
     out
 }
 
@@ -1634,9 +1705,11 @@ pub fn parse_official_kenshi_po_tm_for_lang(
     let mut cur_field = Field::None;
     let mut msgid = String::new();
     let mut msgstr = String::new();
+    let mut fuzzy = false;
 
     let flush = |msgid: &mut String,
                  msgstr: &mut String,
+                 fuzzy: &mut bool,
                  seen: &mut HashSet<String>,
                  out: &mut Vec<(String, String)>| {
         let src = msgid.trim();
@@ -1651,7 +1724,8 @@ pub fn parse_official_kenshi_po_tm_for_lang(
         } else {
             !tgt.eq_ignore_ascii_case(src)
         };
-        if (3..=600).contains(&src_len)
+        if !*fuzzy
+            && (3..=600).contains(&src_len)
             && !tgt.is_empty()
             && src != tgt
             && script_ok
@@ -1668,19 +1742,32 @@ pub fn parse_official_kenshi_po_tm_for_lang(
         }
         msgid.clear();
         msgstr.clear();
+        *fuzzy = false;
     };
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
-            flush(&mut msgid, &mut msgstr, &mut seen, &mut out);
+            flush(&mut msgid, &mut msgstr, &mut fuzzy, &mut seen, &mut out);
             cur_field = Field::None;
             continue;
         }
         if line.starts_with('#') {
+            if po_flag_line_is_fuzzy(line) {
+                if !msgstr.is_empty() {
+                    flush(&mut msgid, &mut msgstr, &mut fuzzy, &mut seen, &mut out);
+                    cur_field = Field::None;
+                }
+                fuzzy = true;
+            } else if line.starts_with("#~") && msgid.is_empty() {
+                fuzzy = false;
+            }
             continue;
         }
         if let Some(rest) = line.strip_prefix("msgid ") {
+            if !msgid.is_empty() || !msgstr.is_empty() {
+                flush(&mut msgid, &mut msgstr, &mut fuzzy, &mut seen, &mut out);
+            }
             if let Some(s) = unescape_po_quoted(rest) {
                 msgid.push_str(&s);
                 cur_field = Field::Id;
@@ -1694,6 +1781,9 @@ pub fn parse_official_kenshi_po_tm_for_lang(
             || line.starts_with("msgid_plural ")
             || line.starts_with("msgstr[")
         {
+            if line.starts_with("msgctxt ") && (!msgid.is_empty() || !msgstr.is_empty()) {
+                flush(&mut msgid, &mut msgstr, &mut fuzzy, &mut seen, &mut out);
+            }
             cur_field = Field::None;
         } else if line.starts_with('"') {
             if let Some(s) = unescape_po_quoted(line) {
@@ -1705,7 +1795,7 @@ pub fn parse_official_kenshi_po_tm_for_lang(
             }
         }
     }
-    flush(&mut msgid, &mut msgstr, &mut seen, &mut out);
+    flush(&mut msgid, &mut msgstr, &mut fuzzy, &mut seen, &mut out);
     out
 }
 
@@ -2301,6 +2391,131 @@ msgstr ""
         assert_eq!(
             pairs[1],
             ("Skeleton Repair Bed".into(), "骨人修理床".into())
+        );
+    }
+
+    #[test]
+    fn official_po_terms_skip_fuzzy_entries() {
+        // `#, fuzzy` marks an unvalidated guess: it must not seed the
+        // authoritative glossary. Other flags and plain entries stay, the
+        // flag must not leak into the next entry (including through an
+        // obsolete `#~` entry), plural forms stay out, and adjacent entries
+        // without a blank-line separator must not merge into one term.
+        let po = r#"
+#, fuzzy
+msgctxt "FACTION,The Holy Nation,"
+msgid "The Holy Nation"
+msgstr "圣国"
+
+#, c-format, fuzzy
+msgctxt "WEAPON,Falling Sun,"
+msgid "Falling Sun"
+msgstr "落日"
+
+#, c-format
+msgctxt "WEAPON,Desert Katana,"
+msgid "Desert Katana"
+msgstr "沙漠刀"
+
+msgctxt "RACE,Skeleton,"
+msgid "Skeleton"
+msgstr "骨人"
+
+#, fuzzy
+#~ msgctxt "TOWN,Blister Hill,"
+#~ msgid "Blister Hill"
+#~ msgstr "水泡山"
+
+msgctxt "TOWN,Blister Hill,"
+msgid "Blister Hill"
+msgstr "水泡山"
+
+msgctxt "ITEM,Repair Kit,"
+msgid "Repair Kit"
+msgid_plural "Repair Kits"
+msgstr[0] "修理包"
+msgstr[1] "修理包们"
+
+msgctxt "ARMOUR,Samurai Armour,"
+msgid "Samurai Armour"
+msgstr "武士铠"
+msgctxt "BUILDING,Ancient Citadel,"
+msgid "Ancient Citadel"
+msgstr "远古城堡"
+"#;
+        let terms = parse_official_kenshi_po_terms(po);
+        assert_eq!(
+            terms,
+            vec![
+                (
+                    "Desert Katana".to_string(),
+                    "沙漠刀".to_string(),
+                    "official:WEAPON".to_string()
+                ),
+                (
+                    "Skeleton".to_string(),
+                    "骨人".to_string(),
+                    "official:RACE".to_string()
+                ),
+                (
+                    "Blister Hill".to_string(),
+                    "水泡山".to_string(),
+                    "official:TOWN".to_string()
+                ),
+                (
+                    "Samurai Armour".to_string(),
+                    "武士铠".to_string(),
+                    "official:ARMOUR".to_string()
+                ),
+                (
+                    "Ancient Citadel".to_string(),
+                    "远古城堡".to_string(),
+                    "official:BUILDING".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn official_po_tm_skips_fuzzy_entries() {
+        let po = r#"
+#, fuzzy
+msgid "Skeleton Repair Bed"
+msgstr "骨人修理床"
+
+#, fuzzy, c-format
+msgid "The Holy Nation"
+msgstr "圣国"
+
+#, c-format
+msgid "Desert Katana"
+msgstr "沙漠刀"
+
+msgid "Falling Sun"
+msgstr "落日"
+
+#, fuzzy
+#~ msgid "Blister Hill"
+#~ msgstr "水泡山"
+
+msgid "Blister Hill"
+msgstr "水泡山"
+
+msgid "Samurai Armour"
+msgstr "武士铠"
+msgid "Ancient Citadel"
+msgstr "远古城堡"
+"#;
+        let pairs = parse_official_kenshi_po_tm_for_lang(po, "zh-CN");
+        assert_eq!(
+            pairs,
+            vec![
+                ("Desert Katana".to_string(), "沙漠刀".to_string()),
+                ("Falling Sun".to_string(), "落日".to_string()),
+                ("Blister Hill".to_string(), "水泡山".to_string()),
+                ("Samurai Armour".to_string(), "武士铠".to_string()),
+                ("Ancient Citadel".to_string(), "远古城堡".to_string()),
+            ]
         );
     }
 }
