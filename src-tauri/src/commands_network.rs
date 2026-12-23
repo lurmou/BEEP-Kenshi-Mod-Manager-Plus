@@ -681,7 +681,9 @@ fn score_match(dep_stem: &str, candidate_title: &str) -> u32 {
     if norm_dep == norm_title {
         return 100;
     }
-    if norm_title.contains(&norm_dep) || norm_dep.contains(&norm_title) {
+    if contains_at_token_boundaries(&norm_dep, candidate_title)
+        || contains_at_token_boundaries(&norm_title, dep_stem)
+    {
         return 85;
     }
     let dep_tokens: HashSet<String> = normalize_tokens(dep_stem).into_iter().collect();
@@ -696,6 +698,39 @@ fn score_match(dep_stem: &str, candidate_title: &str) -> u32 {
     let recall = (overlap as f64) / (dep_tokens.len() as f64);
     let precision = (overlap as f64) / (title_tokens.len() as f64);
     ((recall * 0.7 + precision * 0.3) * 80.0).round() as u32
+}
+
+/// Whether `short_norm` (already lowercased, alphanumeric-only) occurs in
+/// `long_text` aligned to whole tokens. A raw substring check scores "UI"
+/// inside "Guide" or "Dark" inside "Darkness" as a strong match; requiring
+/// the occurrence to start and end on token boundaries keeps "UI" in
+/// "UI Overhaul" and "Dark UI" in "Dark UI - Updated" strong without those
+/// false positives. CJK text has no spaces to tokenize on, so a multi-char
+/// CJK needle keeps plain substring semantics; a single CJK character is
+/// too broad and must still align to a token.
+fn contains_at_token_boundaries(short_norm: &str, long_text: &str) -> bool {
+    let long_norm: String = long_text
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    let has_cjk = short_norm.chars().any(|c| {
+        matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
+    });
+    if has_cjk && short_norm.chars().count() >= 2 {
+        return long_norm.contains(short_norm);
+    }
+    let mut starts = HashSet::new();
+    let mut ends = HashSet::new();
+    let mut offset = 0;
+    for token in normalize_tokens(long_text) {
+        starts.insert(offset);
+        offset += token.len();
+        ends.insert(offset);
+    }
+    long_norm
+        .match_indices(short_norm)
+        .any(|(start, _)| starts.contains(&start) && ends.contains(&(start + short_norm.len())))
 }
 
 fn make_candidate(hit: &WorkshopHit, source: &'static str, confidence: &'static str) -> DepCandidate {
@@ -1053,6 +1088,25 @@ mod tests {
         assert!(score_match(&dep_stem("256_Squad_Limit.mod"), "256 Squad Limit") >= 95);
         assert!(score_match(&dep_stem("Dark UI.mod"), "Dark UI - Updated") >= 80);
         assert_eq!(score_match(&dep_stem("Reactive World.mod"), "Cute Cat Ears"), 0);
+    }
+
+    #[test]
+    fn score_match_substring_must_align_to_token_boundaries() {
+        // Substrings inside a longer token are not a strong match: "UI"
+        // inside "Guide" previously scored 85 (high confidence) and, as the
+        // best RequiredItems score, suppressed the Workshop search fallback.
+        assert_eq!(score_match("UI", "Guide to Kenshi"), 0);
+        assert_eq!(score_match("Dark", "Darkness Falls"), 0);
+        assert_eq!(score_match("Guide", "UI"), 0);
+        assert_eq!(score_match("256", "12560 Squad Limit"), 0);
+        assert_eq!(score_match("战", "战斗增强包"), 0);
+        // Healthy forms keep their scores: whole-token containment, the
+        // space-insensitive equality, and multi-char CJK substring.
+        assert_eq!(score_match("UI", "UI Overhaul"), 85);
+        assert_eq!(score_match("Dark UI", "Dark UI - Updated"), 85);
+        assert_eq!(score_match("ReactiveWorld", "Reactive World"), 100);
+        assert_eq!(score_match("战斗", "战斗增强包"), 85);
+        assert_eq!(score_match("Reactive World", "Cute Cat Ears"), 0);
     }
 
     #[test]
