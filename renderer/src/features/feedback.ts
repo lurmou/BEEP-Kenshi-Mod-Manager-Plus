@@ -72,11 +72,63 @@ function ensureErrorListeners(): void {
   });
 }
 
+// Mirror the backend scrubber (commands_feedback.rs scrub_local_text): the
+// Tauri path re-scrubs server-side, but the renderer fetch fallback and the
+// copy-to-GitHub markdown leave the device with only this pass, so it must
+// cover the same shapes. Requiring a drive letter missed UNC shares
+// (\\\\NAS\\Users\\<name>), rooted paths (\\Users\\<name>) and relative
+// Users\\<name>; excluding apostrophes truncated O'Brien to O and leaked
+// the rest. The profile name runs to the next separator or quote (spaces
+// included), an apostrophe only ends it when not followed by a letter, and
+// trailing spaces belong to the surrounding prose.
 export function scrubFeedbackText(text: string): string {
-  return String(text || '')
-    .replace(/([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\r\n"']+/gi, '$1%USER%')
-    .replace(/(\/Users\/|\/home\/)[^/\r\n"']+/g, '$1~')
-    .replace(/\b(gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED_TOKEN]');
+  const input = String(text || '');
+  const lower = input.toLowerCase();
+  let out = '';
+  let copied = 0;
+  let i = 0;
+  while (i < input.length) {
+    let segLen = 0;
+    if (lower.startsWith('users', i)) segLen = 5;
+    else if (lower.startsWith('home', i)) segLen = 4;
+    const beforeOk =
+      i === 0 || '\\/ \t\r\n\"\'()=:'.includes(input[i - 1]);
+    const sep = input[i + segLen];
+    if (!segLen || !beforeOk || (sep !== '\\' && sep !== '/')) {
+      i += 1;
+      continue;
+    }
+    const nameStart = i + segLen + 1;
+    let nameEnd = nameStart;
+    while (nameEnd < input.length) {
+      const c = input[nameEnd];
+      if (c === '\\' || c === '/' || c === '"' || c === '\r' || c === '\n') break;
+      if (c === "'") {
+        const next = input[nameEnd + 1] || '';
+        if (/[A-Za-z\u0080-\uffff]/.test(next)) {
+          nameEnd += 1;
+          continue;
+        }
+        break;
+      }
+      nameEnd += 1;
+    }
+    let spanEnd = nameEnd;
+    while (spanEnd > nameStart && input[spanEnd - 1] === ' ') spanEnd -= 1;
+    const name = input.slice(nameStart, spanEnd);
+    if (name && name !== '%USER%' && name !== '~') {
+      out += input.slice(copied, nameStart) + '%USER%';
+      copied = spanEnd;
+    }
+    i = Math.max(nameEnd, nameStart);
+  }
+  out += input.slice(copied);
+  // Same token threshold as the backend (>8 chars after the prefix), so a
+  // short look-alike (ghp_example) stays but a real token is caught.
+  return out.replace(
+    /\b(gh[pousr]_[A-Za-z0-9_]{9,}|github_pat_[A-Za-z0-9_]{9,})\b/g,
+    '[REDACTED_TOKEN]',
+  );
 }
 
 function getApi(): BeepBridgeApi | undefined {
@@ -308,7 +360,7 @@ export function installFeedbackModal(deps: FeedbackModalDeps): FeedbackModalCont
     const title = (feedbackTitleInput?.value || '').trim();
     const desc = (feedbackDescInput?.value || '').trim();
     const diag = feedbackIncludeDiag?.checked ? collectDiagnostics() : '';
-    const parts = [`### [${feedbackCategory}] ${title}`, '', desc || '(No description)'];
+    const parts = [`### [${feedbackCategory}] ${scrubFeedbackText(title)}`, '', scrubFeedbackText(desc) || '(No description)'];
     if (diag) {
       parts.push('', '```text', diag, '```');
     }
@@ -390,8 +442,8 @@ export function installFeedbackModal(deps: FeedbackModalDeps): FeedbackModalCont
     const locale = (config && config.language) || document.documentElement.lang || 'en';
     const payload: FeedbackSubmitPayload = {
       category: feedbackCategory,
-      title,
-      description: (feedbackDescInput?.value || '').trim(),
+      title: scrubFeedbackText(title),
+      description: scrubFeedbackText((feedbackDescInput?.value || '').trim()),
       locale,
       diagnostics: feedbackIncludeDiag?.checked ? collectDiagnostics() : '',
       screenshotsB64: feedbackScreenshots.slice(0, FEEDBACK_MAX_SHOTS),

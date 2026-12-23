@@ -37,6 +37,7 @@ const { t: translate } = require('../renderer/dist/beep-core.cjs').i18n;
 const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
+const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback;
 
 function test(name, fn) {
   try {
@@ -1112,3 +1113,25 @@ test('parseImportedModList survives prototype-named categories and #-leading fil
 });
 
 console.log('ALL SELECTION TESTS PASSED');
+
+test('scrubFeedbackText covers every profile-path root and token shape', () => {
+  const cases = [
+    [String.raw`UNC \\NAS\Users\alice\kenshi.log`, String.raw`UNC \\NAS\Users\%USER%\kenshi.log`],
+    [String.raw`rooted \Users\alice\kenshi.log`, String.raw`rooted \Users\%USER%\kenshi.log`],
+    [String.raw`drive C:\Users\O'Brien\AppData`, String.raw`drive C:\Users\%USER%\AppData`],
+    [String.raw`relative Users\alice\kenshi.log`, String.raw`relative Users\%USER%\kenshi.log`],
+    ['/home/alice/kenshi.log', '/home/%USER%/kenshi.log'],
+    ['/Users/alice/kenshi.log', '/Users/%USER%/kenshi.log'],
+    [String.raw`mixed C:/Users/Alice Smith\AppData`, String.raw`mixed C:/Users/%USER%\AppData`],
+    [String.raw`quoted 'C:\Users\alice' failed`, String.raw`quoted 'C:\Users\%USER%' failed`],
+    ['token ghp_1234567890abc end', 'token [REDACTED_TOKEN] end'],
+    // Healthy text stays untouched.
+    ['the Users folder and ghp_example stay', 'the Users folder and ghp_example stay'],
+    [String.raw`already C:\Users\%USER%\AppData`, String.raw`already C:\Users\%USER%\AppData`],
+    ['home page / myhome/alice / homebrew/x', 'home page / myhome/alice / homebrew/x'],
+    ['normal title no paths', 'normal title no paths'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.strictEqual(scrubFeedbackText(input), expected, input);
+  }
+});
