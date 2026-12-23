@@ -26,16 +26,53 @@ fn find_first(dir: &Path, candidates: &[&str]) -> Option<PathBuf> {
         .find(|p| p.exists())
 }
 
-fn spawn_detached(exe: &Path, cwd: &Path) -> Result<(), String> {
+/// Build the detached launch command. `args` is explicit because the Linux
+/// Wine fallback launches `wine <game exe>`: dropping the argument (as the
+/// Tauri port initially did, unlike main.js `spawn('wine', [exePath])`)
+/// starts Wine with nothing to run while still reporting success.
+fn detached_command(exe: &Path, cwd: &Path, args: &[&Path]) -> Command {
     let mut cmd = Command::new(exe);
+    cmd.args(args);
     cmd.current_dir(cwd);
     #[cfg(windows)]
     {
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    cmd.spawn()
+    cmd
+}
+
+fn spawn_detached(exe: &Path, cwd: &Path, args: &[&Path]) -> Result<(), String> {
+    detached_command(exe, cwd, args)
+        .spawn()
         .map(|_| ())
         .map_err(|e| format!("Failed to launch {}: {}", exe.display(), e))
+}
+
+/// Launch a located executable: on Linux try Steam (Proton) first and fall
+/// back to `wine <exe>`; elsewhere spawn the exe directly. Shared by
+/// launch_game and launch_fcs so the two paths cannot drift apart (the Wine
+/// argument was originally dropped in both copies).
+fn launch_found_exe(exe: &Path, dir: &Path, _steam_app_id: u32) -> Value {
+    #[cfg(target_os = "linux")]
+    {
+        if Command::new("xdg-open")
+            .arg(format!("steam://rungameid/{_steam_app_id}"))
+            .status()
+            .map(|s| !s.success())
+            .unwrap_or(true)
+        {
+            if let Err(e) = spawn_detached(Path::new("wine"), dir, &[exe]) {
+                return json!({ "success": false, "error": e });
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Err(e) = spawn_detached(exe, dir, &[]) {
+            return json!({ "success": false, "error": e });
+        }
+    }
+    json!({ "success": true })
 }
 
 #[command]
@@ -54,27 +91,7 @@ pub fn launch_game(game_path: String) -> Value {
         }
     };
 
-    #[cfg(target_os = "linux")]
-    {
-        // Mirrors main.js: try Steam (Proton) first, fall back to wine.
-        if Command::new("xdg-open")
-            .arg("steam://rungameid/233860")
-            .status()
-            .map(|s| !s.success())
-            .unwrap_or(true)
-        {
-            if let Err(e) = spawn_detached(Path::new("wine"), dir) {
-                return json!({ "success": false, "error": e });
-            }
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        if let Err(e) = spawn_detached(&exe, dir) {
-            return json!({ "success": false, "error": e });
-        }
-    }
-    json!({ "success": true })
+    launch_found_exe(&exe, dir, 233860)
 }
 
 #[command]
@@ -93,26 +110,7 @@ pub fn launch_fcs(game_path: String) -> Value {
         }
     };
 
-    #[cfg(target_os = "linux")]
-    {
-        if Command::new("xdg-open")
-            .arg("steam://rungameid/285220")
-            .status()
-            .map(|s| !s.success())
-            .unwrap_or(true)
-        {
-            if let Err(e) = spawn_detached(Path::new("wine"), dir) {
-                return json!({ "success": false, "error": e });
-            }
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        if let Err(e) = spawn_detached(&exe, dir) {
-            return json!({ "success": false, "error": e });
-        }
-    }
-    json!({ "success": true })
+    launch_found_exe(&exe, dir, 285220)
 }
 
 /// The executable path reaches PowerShell through the environment, never
@@ -241,7 +239,12 @@ pub fn relaunch_as_admin(app: tauri::AppHandle) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_wait_pid, relaunch_outcome, RelaunchOutcome, ADMIN_RELAUNCH_SCRIPT};
+    use super::{
+        detached_command, parse_wait_pid, relaunch_outcome, RelaunchOutcome,
+        ADMIN_RELAUNCH_SCRIPT,
+    };
+    use std::ffi::OsStr;
+    use std::path::Path;
 
     #[test]
     fn admin_relaunch_passes_exe_via_environment_not_interpolation() {
@@ -263,6 +266,21 @@ mod tests {
     fn relaunch_exits_only_when_elevated_copy_started() {
         assert_eq!(relaunch_outcome(true), RelaunchOutcome::ExitForElevatedCopy);
         assert_eq!(relaunch_outcome(false), RelaunchOutcome::StayAlive);
+    }
+
+    #[test]
+    fn detached_command_carries_wine_target_argument() {
+        // Wine fallback shape: wine must receive the game/FCS exe as its
+        // argument, matching main.js spawn('wine', [exePath]).
+        let exe = Path::new("/games/Kenshi/kenshi_x64.exe");
+        let cmd = detached_command(Path::new("wine"), Path::new("/games/Kenshi"), &[exe]);
+        assert_eq!(cmd.get_program(), OsStr::new("wine"));
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), vec![exe.as_os_str()]);
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("/games/Kenshi")));
+        // Healthy direct-launch shape: no extra arguments.
+        let cmd = detached_command(exe, Path::new("/games/Kenshi"), &[]);
+        assert_eq!(cmd.get_program(), exe.as_os_str());
+        assert_eq!(cmd.get_args().count(), 0);
     }
 
     #[test]
