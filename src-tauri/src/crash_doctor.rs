@@ -768,20 +768,12 @@ pub fn run_diagnosis(game_dir: &Path, mods: &[ModLookupInput]) -> CrashDiagnosis
 }
 
 fn sanitize_log_line(line: &str) -> String {
-    let trimmed = line.trim();
-    // Redact Windows user directory segments like C:\Users\Alice\... -> C:\Users\<USER>\...
-    let lower = trimmed.to_ascii_lowercase();
-    if let Some(idx) = lower.find(":\\users\\") {
-        let after = idx + ":\\users\\".len();
-        if let Some(next_sep) = trimmed[after..].find(['\\', '/']) {
-            let mut out = String::with_capacity(trimmed.len());
-            out.push_str(&trimmed[..after]);
-            out.push_str("<USER>");
-            out.push_str(&trimmed[after + next_sep..]);
-            return out;
-        }
-    }
-    trimmed.to_string()
+    // Log tails leave the device in the crash AI export, so they get the
+    // same scrubber as feedback text. The old local rule only redacted
+    // the first drive-letter Users occurrence: forward-slash, UNC, rooted
+    // and relative profile paths, a profile path at end of line, every
+    // later occurrence, home-directory paths and pasted tokens all leaked.
+    crate::commands_feedback::scrub_local_text(line.trim())
 }
 
 fn extract_clean_log_tail(path: &Path, max_lines: usize, skip_noise: bool) -> Vec<String> {
@@ -1087,5 +1079,33 @@ mod tests {
         }));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_log_line_covers_every_profile_path_shape() {
+        for raw in [
+            r"loaded C:\Users\alice\Kenshi\kenshi.log",
+            "loaded C:/Users/alice/Kenshi/kenshi.log",
+            r"loaded \\NAS\Users\alice\kenshi.log",
+            r"loaded \Users\alice\kenshi.log",
+            r"loaded Users\alice\kenshi.log",
+            r"profile at C:\Users\alice",
+            "loaded /home/alice/kenshi.log",
+            r"C:\Users\alice\a.log and C:\Users\bob\b.log",
+            "double C:/Users//alice/kenshi.log",
+        ] {
+            let scrubbed = sanitize_log_line(raw);
+            assert!(!scrubbed.contains("alice"), "username leaked: {scrubbed}");
+            assert!(!scrubbed.contains("bob"), "username leaked: {scrubbed}");
+            assert!(scrubbed.contains("%USER%"), "not redacted: {scrubbed}");
+        }
+        // Healthy text stays untouched.
+        for raw in [
+            "the Users folder is missing",
+            r"D:\SteamLibrary\steamapps\common\Kenshi\kenshi.log",
+            "home page / myhome/alice / homebrew/x",
+        ] {
+            assert_eq!(sanitize_log_line(raw), raw);
+        }
     }
 }

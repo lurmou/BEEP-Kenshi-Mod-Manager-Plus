@@ -38,6 +38,7 @@ const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zon
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
 const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback;
+const { sanitizeCrashPath } = require('../renderer/dist/beep-core.cjs').extensions;
 
 function test(name, fn) {
   try {
@@ -1122,6 +1123,7 @@ test('scrubFeedbackText covers every profile-path root and token shape', () => {
     [String.raw`relative Users\alice\kenshi.log`, String.raw`relative Users\%USER%\kenshi.log`],
     ['/home/alice/kenshi.log', '/home/%USER%/kenshi.log'],
     ['/Users/alice/kenshi.log', '/Users/%USER%/kenshi.log'],
+    ['double C:/Users//alice/kenshi.log', 'double C:/Users//%USER%/kenshi.log'],
     [String.raw`mixed C:/Users/Alice Smith\AppData`, String.raw`mixed C:/Users/%USER%\AppData`],
     [String.raw`quoted 'C:\Users\alice' failed`, String.raw`quoted 'C:\Users\%USER%' failed`],
     ['token ghp_1234567890abc end', 'token [REDACTED_TOKEN] end'],
@@ -1133,5 +1135,20 @@ test('scrubFeedbackText covers every profile-path root and token shape', () => {
   ];
   for (const [input, expected] of cases) {
     assert.strictEqual(scrubFeedbackText(input), expected, input);
+  }
+});
+
+test('sanitizeCrashPath uses the feedback scrubber for every profile shape', () => {
+  const cases = [
+    [String.raw`dll \\NAS\Users\alice\plugin.dll`, String.raw`dll \\NAS\Users\%USER%\plugin.dll`],
+    [String.raw`rooted \Users\alice\plugin.dll`, String.raw`rooted \Users\%USER%\plugin.dll`],
+    [String.raw`relative Users\alice\kenshi.log`, String.raw`relative Users\%USER%\kenshi.log`],
+    ['/home/alice/kenshi.log', '/home/%USER%/kenshi.log'],
+    [String.raw`profile at C:\Users\alice`, String.raw`profile at C:\Users\%USER%`],
+    ['normal finding no paths', 'normal finding no paths'],
+    ['home page / myhome/alice / homebrew/x', 'home page / myhome/alice / homebrew/x'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.strictEqual(sanitizeCrashPath(input), expected, input);
   }
 });
