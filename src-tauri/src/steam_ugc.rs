@@ -140,6 +140,30 @@ fn parse_workshop_ids(raw: &[String]) -> Vec<u64> {
     ids
 }
 
+/// Strictly parse the worker arguments after the flag:
+/// `<action> <app_id> <steam_api_path> <ids_csv>`.
+///
+/// Every field is required and must be well-formed. In particular an
+/// unrecognised action must never fall back to a default: the actions
+/// mutate the user's Workshop subscriptions, and defaulting a mistyped
+/// `unsubscribe` to `subscribe` would perform the opposite mutation.
+/// IDs go through the same deduplication / positive-only rule as the
+/// Tauri commands (`parse_workshop_ids`).
+fn parse_worker_args(args: &[String]) -> Option<(UgcAction, u32, PathBuf, Vec<u64>)> {
+    let action = UgcAction::parse(args.get(2)?)?;
+    let app_id = args.get(3)?.parse::<u32>().ok().filter(|id| *id > 0)?;
+    let lib_path = PathBuf::from(args.get(4)?);
+    if lib_path.as_os_str().is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = args.get(5)?.split(',').map(str::to_string).collect();
+    let ids = parse_workshop_ids(&parts);
+    if ids.is_empty() {
+        return None;
+    }
+    Some((action, app_id, lib_path, ids))
+}
+
 /// Entrypoint hook called at line 1 of `main()` (before `tauri_plugin_single_instance`).
 /// If invoked with `--beep-steam-ugc <action> <app_id> <steam_api_path> <ids_csv>`,
 /// runs the Steamworks UGC batch call, prints JSON to stdout, and returns `Some(exit_code)`.
@@ -149,23 +173,25 @@ pub fn maybe_run_cli_worker() -> Option<i32> {
         return None;
     }
 
-    let action = args
-        .get(2)
-        .and_then(|s| UgcAction::parse(s))
-        .unwrap_or(UgcAction::Subscribe);
-    let app_id = args
-        .get(3)
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(KENSHI_APP_ID);
-    let lib_path = args.get(4).map(PathBuf::from).unwrap_or_default();
-    let ids: Vec<u64> = args
-        .get(5)
-        .map(|csv| {
-            csv.split(',')
-                .filter_map(|part| part.trim().parse::<u64>().ok())
-                .collect()
-        })
-        .unwrap_or_default();
+    let Some((action, app_id, lib_path, ids)) = parse_worker_args(&args) else {
+        // Fail closed: report the malformed invocation and perform no
+        // subscription mutation at all.
+        let result = UgcBatchResult {
+            ok: false,
+            action: args.get(2).cloned().unwrap_or_default(),
+            app_id: KENSHI_APP_ID,
+            steam_api_path: None,
+            submitted_ids: vec![],
+            failed_ids: vec![],
+            elapsed_ms: 0,
+            message: "Invalid Steam UGC worker arguments; no action taken.".into(),
+            error_code: Some("invalid_worker_args".into()),
+        };
+        if let Ok(json) = serde_json::to_string(&result) {
+            println!("{json}");
+        }
+        return Some(1);
+    };
 
     let result = run_steam_ugc_in_process(app_id, &lib_path, &ids, action);
     if let Ok(json) = serde_json::to_string(&result) {
@@ -693,6 +719,49 @@ mod tests {
             "0".into(),
         ];
         assert_eq!(parse_workshop_ids(&raw), vec![2983145281, 1613829988]);
+    }
+
+    #[test]
+    fn worker_args_reject_malformed_invocations() {
+        let argv = |rest: &[&str]| -> Vec<String> {
+            std::iter::once("beep".to_string())
+                .chain(std::iter::once(WORKER_FLAG.to_string()))
+                .chain(rest.iter().map(|s| s.to_string()))
+                .collect()
+        };
+        // Healthy forms keep working, IDs deduplicated like the commands.
+        let (action, app_id, lib, ids) =
+            parse_worker_args(&argv(&["unsubscribe", "233860", "steam_api64.dll", "123,456,123"]))
+                .expect("healthy worker args");
+        assert_eq!(action, UgcAction::Unsubscribe);
+        assert_eq!(app_id, KENSHI_APP_ID);
+        assert_eq!(lib, PathBuf::from("steam_api64.dll"));
+        assert_eq!(ids, vec![123, 456]);
+        assert!(
+            parse_worker_args(&argv(&["subscribe", "233860", "steam_api64.dll", "123"])).is_some()
+        );
+        assert!(
+            parse_worker_args(&argv(&["download", "233860", "steam_api64.dll", "123"])).is_some()
+        );
+
+        // A mistyped or missing action must not default to subscribe.
+        assert!(
+            parse_worker_args(&argv(&["unsubscrib", "233860", "steam_api64.dll", "123"])).is_none()
+        );
+        assert!(parse_worker_args(&argv(&[])).is_none());
+        // Bad app id / empty library path / no usable IDs are rejected,
+        // not silently replaced with defaults.
+        assert!(
+            parse_worker_args(&argv(&["unsubscribe", "abc", "steam_api64.dll", "123"])).is_none()
+        );
+        assert!(
+            parse_worker_args(&argv(&["unsubscribe", "0", "steam_api64.dll", "123"])).is_none()
+        );
+        assert!(parse_worker_args(&argv(&["unsubscribe", "233860", "", "123"])).is_none());
+        assert!(
+            parse_worker_args(&argv(&["unsubscribe", "233860", "steam_api64.dll", "0,bad"])).is_none()
+        );
+        assert!(parse_worker_args(&argv(&["unsubscribe", "233860", "steam_api64.dll"])).is_none());
     }
 
     #[test]
