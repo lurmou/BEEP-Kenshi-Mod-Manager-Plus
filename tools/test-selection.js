@@ -1133,6 +1133,17 @@ test('parseImportedModList survives prototype-named categories and #-leading fil
   ]);
   const plain = parseImportedModList('# a comment\n#Foo.mod\nBar.mod\n');
   assert.deepStrictEqual(plain.filenames, ['#Foo.mod', 'Bar.mod']);
+  // '# Foo.mod' ('#' + space) is also a legal filename; the '# ' prefix
+  // alone must not turn the entry into a comment in either format.
+  const beepSpaced = parseImportedModList(
+    '# BEEP Kenshi Mod Manager - Mod List Export\n# Format: [Category] then filename|active/inactive\n[Cat]\n# Foo.mod|active\n# Bar.MOD|Inactive\n',
+  );
+  assert.deepStrictEqual(beepSpaced.flat, [
+    { filename: '# Foo.mod', active: true, catName: 'Cat' },
+    { filename: '# Bar.MOD', active: false, catName: 'Cat' },
+  ]);
+  const plainSpaced = parseImportedModList('# a comment\n# Foo.mod\nBar.mod\n');
+  assert.deepStrictEqual(plainSpaced.filenames, ['# Foo.mod', 'Bar.mod']);
 });
 
 console.log('ALL SELECTION TESTS PASSED');
