@@ -488,7 +488,7 @@ fn is_translatable_name_type(item_type: i32) -> bool {
         | 51 // WEAPON_MANUFACTURER
         | 52 // SQUAD_TEMPLATE
         | 64 // NEW_GAME_STARTOFF
-        | 71 // FACTION_CAMPAIGN
+        | 71 // SINGLE_DIPLOMATIC_ASSAULT
         | 76 // ANIMAL_CHARACTER
         | 77 // UNIQUE_SQUAD_TEMPLATE
         | 78 // FACTION_TEMPLATE
@@ -503,6 +503,19 @@ fn is_translatable_name_type(item_type: i32) -> bool {
         | 107 // CROSSBOW
         | 111 // LIMB_REPLACEMENT
     )
+}
+
+/// Human-readable semantic label for a Kenshi FCS `item_type` ID.
+#[cfg(test)]
+pub(crate) fn item_type_label(item_type: i32) -> Option<&'static str> {
+    Some(match item_type {
+        18 => "dialogue",
+        19 => "dialogue_line",
+        62 => "building_functionality",
+        71 => "single_diplomatic_assault",
+        93 => "faction_campaign",
+        _ => return None,
+    })
 }
 
 fn is_translatable_prop_key(item_type: i32, key: &str) -> bool {
@@ -2373,6 +2386,16 @@ msgstr "落日"
         let ko = curated_kenshi_terms_for_lang("ko");
         assert!(ko.iter().any(|t| t.source == "Cat" && t.case_sensitive));
         assert!(ko.iter().any(|t| t.source == "Holy Nation"));
+    }
+
+    #[test]
+    fn item_type_labels_and_word_swaps_guard() {
+        assert_eq!(item_type_label(18), Some("dialogue"));
+        assert_eq!(item_type_label(19), Some("dialogue_line"));
+        assert_eq!(item_type_label(62), Some("building_functionality"));
+        assert_eq!(item_type_label(71), Some("single_diplomatic_assault"));
+        assert_eq!(item_type_label(93), Some("faction_campaign"));
+        assert!(!is_translatable_name_type(84));
     }
 
     #[test]
