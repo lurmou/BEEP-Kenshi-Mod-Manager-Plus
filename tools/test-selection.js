@@ -19,6 +19,7 @@ const {
   computeSendToInsertion,
   computeImportedDiffActiveRemovals,
   modMatchesQuery,
+  normalizeSearchText,
   modMatchesFacet,
   dependencyPool,
   resolveDependencyMod,
@@ -520,6 +521,27 @@ test('modMatchesQuery searches displayName, filename, author, and modNotes case-
   assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'author'), false);
   assert.strictEqual(modMatchesQuery(mod, 'reshade', notes, 'note'), true);
   assert.strictEqual(modMatchesQuery(mod, 'sleek', notes, 'note'), false);
+});
+
+test('modMatchesQuery matches canonically equivalent and compatibility spellings (NFKC both sides)', () => {
+  const nfd = 'Cafe\u0301 UI'; // decomposed accent, as some Steam titles/authors store it
+  const nfc = 'Caf\u00e9 UI'; // composed accent, as typed on most keyboards
+  const mod = { filename: 'cafe_ui.mod', displayName: nfd, author: 'Jose\u0301', source: 'local', active: true };
+  const notes = { 'cafe_ui.mod': 'companion to the \uFB01nal pack' };
+  // Composed query against decomposed text, and the reverse.
+  assert.strictEqual(modMatchesQuery(mod, nfc, notes), true);
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: nfc }, nfd, notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'jos\u00e9', notes, 'author'), true);
+  assert.strictEqual(modMatchesQuery(mod, nfc, notes, 'name'), true);
+  // Compatibility forms: full-width Latin on either side, ﬁ ligature in notes.
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: '\uFF24\uFF41\uFF52\uFF4B UI' }, 'dark', notes), true);
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: 'Dark UI' }, '\uFF24\uFF21\uFF32\uFF2B', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'final', notes, 'note'), true);
+  assert.strictEqual(normalizeSearchText('\uFF24\uFF41\uFF52\uFF4B'), 'dark');
+  // Healthy paths unchanged: plain ASCII match / non-match, empty query.
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: 'Sleek Dark UI' }, 'sleek', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'nonexistent', notes), false);
+  assert.strictEqual(modMatchesQuery(mod, '  ', notes), true);
 });
 
 test('modMatchesFacet evaluates all board filter facets including has-note cleanly', () => {
