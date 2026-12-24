@@ -1340,6 +1340,7 @@ pub struct CuratedKenshiTerm {
     pub target: &'static str,
     pub note: &'static str,
     pub forbidden: &'static [&'static str],
+    pub case_sensitive: bool,
 }
 
 const fn curated_term(
@@ -1353,37 +1354,123 @@ const fn curated_term(
         target,
         note,
         forbidden,
+        case_sensitive: false,
     }
 }
 
-/// Curated high-risk Kenshi false-friend terms with explicit `forbidden`
-/// literal translations so Unilang's `termbase::check` can catch and retry
-/// classic LLM slips (e.g. `2000 'cats` -> `2000 猫咪`, `Skeleton` -> `骷髅`).
+const fn curated_term_cs(
+    source: &'static str,
+    target: &'static str,
+    note: &'static str,
+    forbidden: &'static [&'static str],
+) -> CuratedKenshiTerm {
+    CuratedKenshiTerm {
+        source,
+        target,
+        note,
+        forbidden,
+        case_sensitive: true,
+    }
+}
+
+/// Curated Kenshi core proper nouns and high-risk false-friend terms with
+/// explicit `forbidden` literal translations so Unilang's `termbase::check`
+/// can catch and retry classic MT/LLM slips while keeping Unilang core game-agnostic.
 pub fn curated_kenshi_terms_for_lang(target_lang: &str) -> Vec<CuratedKenshiTerm> {
     const CUR: &str = "curated:kenshi-currency";
     const RACE: &str = "curated:kenshi-race";
     const CREATURE: &str = "curated:kenshi-creature";
+    const CORE: &str = "curated:kenshi-core";
 
     match canonical_target_lang(target_lang).as_str() {
         "zh-CN" => vec![
             curated_term("cats", "凯特币", CUR, &["猫", "猫咪", "小猫"]),
+            curated_term_cs("Cat", "凯特币", CUR, &["猫", "猫咪", "小猫"]),
             curated_term("catans", "凯特币", CUR, &["猫", "猫咪"]),
             curated_term("Skeleton", "骨人", RACE, &["骷髅", "骨架", "骸骨"]),
-            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窝"]),
-            curated_term("Beak Thing", "喙嘴兽", CREATURE, &["鸟嘴怪", "长喙怪"]),
+            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窝", "蜂巢人"]),
+            curated_term("Beak Thing", "喙嘴兽", CREATURE, &["鸟嘴怪", "长喙怪", "长着鸟嘴的家伙"]),
+            curated_term("Shek", "沙克", RACE, &["谢克"]),
+            curated_term("Mongrel", "蒙格勒", CORE, &["杂种镇", "孟格尔"]),
+            curated_term("Meitou", "铭刀", CORE, &["梅图"]),
+            curated_term("Holy Nation", "圣国", CORE, &["神圣国"]),
+            curated_term("High Paladin", "高阶圣骑士", CORE, &["大帕拉丁"]),
+            curated_term("Paladin", "圣骑士", CORE, &["帕拉丁"]),
+            curated_term("Tengu's Vault", "天狗的地牢", CORE, &["天狗宝库"]),
+            curated_term("Tengu Vault", "天狗的地牢", CORE, &["天狗宝库"]),
+            curated_term("Beep", "哔噗", CORE, &["哔"]),
+            curated_term("Foodcube", "食物块", CORE, &["食物方块"]),
+            curated_term("Okran", "奥克兰", CORE, &["奥克朗"]),
+            curated_term("Narko", "纳尔科", CORE, &["纳科"]),
+            curated_term("Tech Hunter", "科技猎人", CORE, &[]),
+            curated_term("Fog Islands", "雾岛", CORE, &[]),
+            curated_term("Black Desert", "黑沙漠", CORE, &[]),
+            curated_term("Lord Phoenix", "凤凰领主", CORE, &[]),
+            curated_term("Bonedog", "骨犬", CREATURE, &["骨狗"]),
+            curated_term("Crab Raider", "螃蟹掠夺者", CORE, &[]),
+            curated_term("Starving Bandit", "饥饿强盗", CORE, &[]),
+            curated_term("Dust Bandit", "沙尘强盗", CORE, &[]),
+            curated_term("The Hub", "枢纽城", CORE, &[]),
         ],
         "zh-TW" => vec![
             curated_term("cats", "凱特幣", CUR, &["貓", "貓咪", "小貓"]),
+            curated_term_cs("Cat", "凱特幣", CUR, &["貓", "貓咪", "小貓"]),
             curated_term("catans", "凱特幣", CUR, &["貓", "貓咪"]),
             curated_term("Skeleton", "骨人", RACE, &["骷髏", "骨架", "骸骨"]),
-            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窩"]),
+            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窩", "蜂巢人"]),
             curated_term("Beak Thing", "喙嘴獸", CREATURE, &["鳥嘴怪", "長喙怪"]),
+            curated_term("Shek", "沙克", RACE, &["謝克"]),
+            curated_term("Mongrel", "蒙格勒", CORE, &["雜種鎮", "孟格爾"]),
+            curated_term("Meitou", "銘刀", CORE, &["梅圖"]),
+            curated_term("Holy Nation", "聖國", CORE, &["神聖國"]),
+            curated_term("High Paladin", "高階聖騎士", CORE, &["大帕拉丁"]),
+            curated_term("Paladin", "聖騎士", CORE, &["帕拉丁"]),
+            curated_term("United Cities", "聯合城", CORE, &[]),
+            curated_term("Tengu's Vault", "天狗的地牢", CORE, &["天狗寶庫"]),
+            curated_term("Tengu Vault", "天狗的地牢", CORE, &["天狗寶庫"]),
+            curated_term("Beep", "嗶噗", CORE, &["嗶"]),
+            curated_term("Foodcube", "食物塊", CORE, &["食物方塊"]),
+            curated_term("Okran", "奧克蘭", CORE, &[]),
+            curated_term("The Hub", "樞紐城", CORE, &[]),
+            curated_term("Fog Islands", "霧島", CORE, &[]),
+            curated_term("Black Desert", "黑沙漠", CORE, &[]),
+            curated_term("Dust Bandit", "沙塵強盜", CORE, &[]),
         ],
         "ja" => vec![
             curated_term("cats", "キャット", CUR, &["猫", "ネコ", "ねこ"]),
+            curated_term_cs("Cat", "キャット", CUR, &["猫", "ネコ", "ねこ"]),
             curated_term("Skeleton", "スケルトン", RACE, &["骸骨", "ガイコツ"]),
+            curated_term("Beak Thing", "ビークシング", CREATURE, &["くちばし"]),
+            curated_term("Shek", "シェク", RACE, &[]),
+            curated_term("Hiver", "ハイブ", RACE, &["巣箱"]),
+            curated_term("Mongrel", "モングレル", CORE, &["雑種"]),
+            curated_term("Meitou", "メイトウ", CORE, &["銘刀"]),
+            curated_term("Holy Nation", "ホーリーネーション", CORE, &[]),
+            curated_term("High Paladin", "ハイパラディン", CORE, &[]),
+            curated_term("United Cities", "都市連合", CORE, &[]),
+            curated_term("Tengu's Vault", "テングの金庫", CORE, &[]),
+            curated_term("Beep", "ビープ", CORE, &["ビープ音"]),
+            curated_term("The Hub", "ハブ", CORE, &[]),
+            curated_term("Fog Islands", "フォグアイランド", CORE, &[]),
+            curated_term("Black Desert", "ブラックデザート", CORE, &[]),
+            curated_term("Dust Bandit", "ダスト盗賊", CORE, &[]),
         ],
-        "ko" => vec![curated_term("cats", "캣", CUR, &["고양이"])],
+        "ko" => vec![
+            curated_term("cats", "캣", CUR, &["고양이"]),
+            curated_term_cs("Cat", "캣", CUR, &["고양이"]),
+            curated_term("Skeleton", "스켈레톤", RACE, &["해골"]),
+            curated_term("Beak Thing", "비크 씽", CREATURE, &["부리"]),
+            curated_term("Shek", "셰크", RACE, &["쉑"]),
+            curated_term("Hiver", "하이브", RACE, &["벌집"]),
+            curated_term("Mongrel", "몽그렐", CORE, &["잡종"]),
+            curated_term("Meitou", "메이토", CORE, &[]),
+            curated_term("Holy Nation", "홀리 네이션", CORE, &[]),
+            curated_term("United Cities", "연합 도시", CORE, &[]),
+            curated_term("Beep", "비프", CORE, &["삐"]),
+            curated_term("The Hub", "허브", CORE, &[]),
+            curated_term("Fog Islands", "안개 섬", CORE, &[]),
+            curated_term("Black Desert", "검은 사막", CORE, &[]),
+        ],
         _ => Vec::new(),
     }
 }
@@ -2268,11 +2355,24 @@ msgstr "落日"
         assert_eq!(cats.target, "凯特币");
         assert!(cats.forbidden.contains(&"猫咪"));
         assert!(cats.forbidden.contains(&"猫"));
+        assert!(zh.iter().any(|t| t.source == "Cat" && t.case_sensitive));
+        assert!(zh.iter().any(|t| t.source == "Holy Nation" && t.target == "圣国"));
+        assert!(zh.iter().any(|t| t.source == "The Hub" && t.target == "枢纽城"));
+
+        let zh_tw = curated_kenshi_terms_for_lang("zh-TW");
+        assert!(zh_tw.iter().any(|t| t.source == "Cat" && t.case_sensitive));
+        assert!(zh_tw.iter().any(|t| t.source == "United Cities"));
 
         let ja = curated_kenshi_terms_for_lang("ja");
         assert!(ja
             .iter()
             .any(|t| t.source == "cats" && t.forbidden.contains(&"猫")));
+        assert!(ja.iter().any(|t| t.source == "Cat" && t.case_sensitive));
+        assert!(ja.iter().any(|t| t.source == "Holy Nation"));
+
+        let ko = curated_kenshi_terms_for_lang("ko");
+        assert!(ko.iter().any(|t| t.source == "Cat" && t.case_sensitive));
+        assert!(ko.iter().any(|t| t.source == "Holy Nation"));
     }
 
     #[test]
