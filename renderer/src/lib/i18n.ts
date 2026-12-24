@@ -17,6 +17,12 @@ export const SUPPORTED_LOCALES: Record<string, string> = {
 let currentLocale = 'en';
 let strings: Record<string, string> = {};
 let fallbackStrings: Record<string, string> = {};
+let fallbackPromise: Promise<Record<string, string>> | null = null;
+// Latest-request-wins: locale files load asynchronously, so two rapid
+// switches can resolve out of order. Without a sequence guard the slower
+// (older) load overwrites the newer choice, leaving currentLocale naming
+// one language while every string renders in another.
+let localeRequestSeq = 0;
 
 async function loadLocale(locale: string): Promise<Record<string, string>> {
   try {
@@ -28,31 +34,37 @@ async function loadLocale(locale: string): Promise<Record<string, string>> {
   }
 }
 
-export async function initI18n(locale?: string): Promise<void> {
-  currentLocale = locale || 'en';
-  fallbackStrings = await loadLocale('en');
-  if (currentLocale !== 'en') {
-    strings = await loadLocale(currentLocale);
-  } else {
-    strings = fallbackStrings;
+function loadFallback(): Promise<Record<string, string>> {
+  if (!fallbackPromise) {
+    fallbackPromise = loadLocale('en').then((loaded) => {
+      fallbackStrings = loaded;
+      return loaded;
+    });
   }
+  return fallbackPromise;
+}
+
+async function applyLocale(locale: string): Promise<void> {
+  const seq = ++localeRequestSeq;
+  currentLocale = locale;
+  const [fallback, loaded] = await Promise.all([
+    loadFallback(),
+    locale === 'en' ? Promise.resolve(null) : loadLocale(locale),
+  ]);
+  if (seq !== localeRequestSeq) return; // a newer switch superseded this one
+  strings = loaded ?? fallback;
   if (typeof document !== 'undefined') {
     document.documentElement.lang = currentLocale;
     updateDOM();
   }
 }
 
+export async function initI18n(locale?: string): Promise<void> {
+  await applyLocale(locale || 'en');
+}
+
 export async function setLocale(locale: string): Promise<void> {
-  currentLocale = locale;
-  if (locale !== 'en') {
-    strings = await loadLocale(locale);
-  } else {
-    strings = fallbackStrings;
-  }
-  if (typeof document !== 'undefined') {
-    document.documentElement.lang = currentLocale;
-    updateDOM();
-  }
+  await applyLocale(locale);
 }
 
 export function t(key: string | null | undefined, params?: Record<string, string | number>): string {

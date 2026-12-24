@@ -33,7 +33,7 @@ const {
 } = require('../renderer/quick-sort.js');
 const { parseImportedModList } = require('../renderer/dist/beep-core.cjs').modListIO;
 const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
-const { t: translate } = require('../renderer/dist/beep-core.cjs').i18n;
+const { t: translate, setLocale, getCurrentLocale } = require('../renderer/dist/beep-core.cjs').i18n;
 const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
@@ -1151,4 +1151,53 @@ test('sanitizeCrashPath uses the feedback scrubber for every profile shape', () 
   for (const [input, expected] of cases) {
     assert.strictEqual(sanitizeCrashPath(input), expected, input);
   }
+});
+
+
+// Async: rapid language switches must be latest-request-wins. The older
+// locale file resolving last must not overwrite the newer choice (which
+// left getCurrentLocale() naming one language while t() rendered another).
+(async () => {
+  const resolvers = {};
+  const payloads = {
+    en: { hello: 'Hello' },
+    zh: { hello: '你好' },
+    de: { hello: 'Hallo' },
+  };
+  const realFetch = global.fetch;
+  global.fetch = (url) => {
+    const locale = String(url).match(/locales\/([^.]+)\.json/)[1];
+    return new Promise((resolve) => {
+      resolvers[locale] = () => resolve({ json: async () => payloads[locale] });
+    });
+  };
+  try {
+    const zhSwitch = setLocale('zh'); // picked first, resolves last
+    const deSwitch = setLocale('de');
+    resolvers.en(); // shared fallback load
+    resolvers.de();
+    await deSwitch;
+    assert.strictEqual(getCurrentLocale(), 'de');
+    assert.strictEqual(translate('hello'), 'Hallo');
+    resolvers.zh(); // stale load lands after the newer switch applied
+    await zhSwitch;
+    assert.strictEqual(getCurrentLocale(), 'de', 'stale switch must not change locale');
+    assert.strictEqual(translate('hello'), 'Hallo', 'stale strings must not overwrite newer');
+    // Healthy path: a single switch still applies, including back to en.
+    const zhAgain = setLocale('zh');
+    resolvers.zh();
+    await zhAgain;
+    assert.strictEqual(getCurrentLocale(), 'zh');
+    assert.strictEqual(translate('hello'), '你好');
+    await setLocale('en');
+    assert.strictEqual(getCurrentLocale(), 'en');
+    assert.strictEqual(translate('hello'), 'Hello');
+    console.log('ok - setLocale is latest-request-wins under out-of-order loads');
+  } finally {
+    global.fetch = realFetch;
+  }
+})().catch((err) => {
+  console.error('not ok - setLocale latest-request-wins');
+  console.error(err);
+  process.exit(1);
 });

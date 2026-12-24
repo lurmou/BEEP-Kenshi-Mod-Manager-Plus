@@ -1272,8 +1272,15 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
     }
   }
 
+  let languageChangeSeq = 0;
+
   async function changeLanguage(locale: string): Promise<void> {
+    const seq = ++languageChangeSeq;
     await setLocale(locale);
+    // A newer switch started while this locale file loaded: it owns the
+    // selects, the re-render, and the persisted language. Continuing here
+    // would sync the selects back and save the superseded language.
+    if (seq !== languageChangeSeq) return;
     syncLangSelects(locale);
     if (pinUncatBtn) {
       pinUncatBtn.textContent = deps.getUncategorizedPinned() ? t('toolbar.unpinUncat') : t('toolbar.pinUncat');
