@@ -22,6 +22,32 @@ fn skippable(s: &str) -> bool {
     )
 }
 
+/// Split a header dependency/reference list into normalized filenames.
+///
+/// Entries are authored by hand in the FCS, so "A.mod, B.mod" (space after
+/// the comma), padded vanilla entries (" gamedata.base ") and duplicates
+/// all occur. Normalizing here, at the single producer, keeps every
+/// consumer on the same footing: without the trim the vanilla filter
+/// misses padded entries and they surface as phantom missing
+/// dependencies, whitespace-only entries resolve to nothing, and
+/// duplicate entries inflate problem counts and detail lists. Only the
+/// ends are trimmed, so filenames with internal spaces survive; the
+/// first occurrence's spelling and order are preserved.
+fn split_dep_list(raw: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for entry in raw.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() || skippable(entry) {
+            continue;
+        }
+        if seen.insert(entry.to_lowercase()) {
+            out.push(entry.to_string());
+        }
+    }
+    out
+}
+
 struct HeaderReader<R> {
     inner: R,
 }
@@ -73,19 +99,12 @@ fn parse_mod_file(path: &Path) -> Option<Value> {
     let deps_raw = r.string()?;
     let refs_raw = r.string()?;
 
-    let split_filtered = |raw: &str| -> Vec<String> {
-        raw.split(',')
-            .filter(|s| !s.is_empty() && !skippable(s))
-            .map(|s| s.to_string())
-            .collect()
-    };
-
     Some(json!({
         "version": version,
         "author": author,
         "description": description,
-        "dependencies": split_filtered(&deps_raw),
-        "references": split_filtered(&refs_raw),
+        "dependencies": split_dep_list(&deps_raw),
+        "references": split_dep_list(&refs_raw),
     }))
 }
 
@@ -590,6 +609,39 @@ mod tests {
         assert_eq!(meta["references"], json!(["RefMod.mod"]));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dep_lists_are_normalized_at_parse_time() {
+        // Healthy shape stays byte-identical (also covered above).
+        assert_eq!(
+            split_dep_list("gamedata.base,Rebirth.mod,BaseLib.mod"),
+            vec!["BaseLib.mod".to_string()]
+        );
+        // Space after the comma and padded entries trim to the filename.
+        assert_eq!(
+            split_dep_list("gamedata.base, BaseLib.mod"),
+            vec!["BaseLib.mod".to_string()]
+        );
+        assert_eq!(
+            split_dep_list("\tBaseLib.mod\t, My Mod.mod "),
+            vec!["BaseLib.mod".to_string(), "My Mod.mod".to_string()]
+        );
+        // Padded vanilla entries are still vanilla, not phantom deps.
+        assert!(split_dep_list(" gamedata.base , Dialogue.mod ").is_empty());
+        assert!(split_dep_list(" Newwworld.mod ").is_empty());
+        // Whitespace-only and empty entries drop out.
+        assert_eq!(
+            split_dep_list("BaseLib.mod, ,RefMod.mod,,"),
+            vec!["BaseLib.mod".to_string(), "RefMod.mod".to_string()]
+        );
+        assert!(split_dep_list("").is_empty());
+        // Duplicates (exact, case-variant, padded) collapse to the first
+        // occurrence, preserving order.
+        assert_eq!(
+            split_dep_list("BaseLib.mod,baselib.mod, BaseLib.mod ,Other.mod"),
+            vec!["BaseLib.mod".to_string(), "Other.mod".to_string()]
+        );
     }
 
     #[test]
