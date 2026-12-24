@@ -184,6 +184,32 @@ fn is_tool_placeholder_mod(
     )
 }
 
+/// Pick the .mod file that represents a mod folder.
+///
+/// A folder can hold more than one .mod file (an optional variant or a
+/// translation patch next to the main file). `read_dir` order is
+/// unspecified, so taking the first match made the discovered mod depend
+/// on filesystem enumeration order. Kenshi/FCS identify a local mod by the
+/// folder name matching the .mod stem, so that file wins; otherwise (Steam
+/// Workshop folders are numeric ids) the choice falls back to a stable
+/// case-insensitive name order.
+fn pick_mod_file(dir_name: &str, candidates: &[String]) -> Option<String> {
+    let mut sorted: Vec<&String> = candidates.iter().collect();
+    sorted.sort_by(|a, b| {
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    sorted
+        .iter()
+        .find(|name| {
+            name.get(..name.len().saturating_sub(4))
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(dir_name))
+        })
+        .or_else(|| sorted.first())
+        .map(|name| (*name).clone())
+}
+
 fn scan_folder(
     folder: &Path,
     active_index: &HashMap<String, usize>,
@@ -203,14 +229,17 @@ fn scan_folder(
                 return None;
             }
             let dir = entry.path();
-            let mod_file = fs::read_dir(&dir).ok()?.flatten().find_map(|f| {
-                let name = f.file_name().to_string_lossy().into_owned();
-                if name.to_ascii_lowercase().ends_with(".mod") {
-                    Some(name)
-                } else {
-                    None
-                }
-            })?;
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            // Only regular files count: a subdirectory named "*.mod" is not
+            // a mod file and must not shadow the real one.
+            let candidates: Vec<String> = fs::read_dir(&dir)
+                .ok()?
+                .flatten()
+                .filter(|f| f.metadata().map(|m| m.is_file()).unwrap_or(false))
+                .map(|f| f.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.to_ascii_lowercase().ends_with(".mod"))
+                .collect();
+            let mod_file = pick_mod_file(&dir_name, &candidates)?;
 
             let mod_path = dir.join(&mod_file);
             let metadata = parse_mod_file(&mod_path);
@@ -230,7 +259,6 @@ fn scan_folder(
                 None
             };
 
-            let dir_name = entry.file_name().to_string_lossy().into_owned();
             let url = if source == "steam" {
                 format!(
                     "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
@@ -652,6 +680,64 @@ mod tests {
             "local",
             Some(&self_key)
         ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pick_mod_file_prefers_folder_match_and_is_order_independent() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Folder-matching main file wins over an optional variant in either
+        // enumeration order, case-insensitively on stem and extension.
+        for candidates in [
+            names(&["AAA_Optional.mod", "MyMod.mod"]),
+            names(&["MyMod.mod", "AAA_Optional.mod"]),
+            names(&["aaa_optional.mod", "mymod.MOD"]),
+        ] {
+            let picked = pick_mod_file("MyMod", &candidates).unwrap();
+            assert!(picked.eq_ignore_ascii_case("mymod.mod"), "picked {picked}");
+        }
+        // No folder match (numeric Steam Workshop folder): stable
+        // case-insensitive name order, independent of enumeration order.
+        for candidates in [
+            names(&["B_Patch.mod", "a_Main.mod"]),
+            names(&["a_Main.mod", "B_Patch.mod"]),
+        ] {
+            assert_eq!(
+                pick_mod_file("3851327721", &candidates).as_deref(),
+                Some("a_Main.mod")
+            );
+        }
+        // Healthy single file and empty folder are unchanged.
+        assert_eq!(
+            pick_mod_file("MyMod", &names(&["Other.mod"])).as_deref(),
+            Some("Other.mod")
+        );
+        assert_eq!(pick_mod_file("MyMod", &[]), None);
+    }
+
+    #[test]
+    fn scan_folder_ignores_mod_named_directory_and_picks_folder_match() {
+        let dir = temp_dir("multi-mod");
+        let mod_dir = dir.join("MyMod");
+        fs::create_dir_all(mod_dir.join("ZZZ.mod")).unwrap();
+        fs::write(
+            mod_dir.join("AAA_Optional.mod"),
+            encode_mod_header(16, 1, "Optional", "Variant", "", ""),
+        )
+        .unwrap();
+        fs::write(
+            mod_dir.join("MyMod.mod"),
+            encode_mod_header(16, 2, "Main", "Main mod", "", ""),
+        )
+        .unwrap();
+
+        let active_index = build_active_index(&["mymod.mod".to_string()]);
+        let found = scan_folder(&dir, &active_index, "local", None);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["filename"], "MyMod.mod");
+        assert_eq!(found[0]["author"], "Main");
+        assert_eq!(found[0]["active"], true);
 
         let _ = fs::remove_dir_all(&dir);
     }
