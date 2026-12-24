@@ -655,6 +655,21 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Returns true when a `DIALOGUE_LINE` (type 19) record is a pure, unmodified
+/// or removed reference to base-game `Dialogue.mod` rather than a mod-added or
+/// modified dialogue line.
+fn is_pure_dialogue_mod_ref(item_type: i32, string_id: &str, flags: u32) -> bool {
+    if item_type != 19 {
+        return false;
+    }
+    if !string_id.to_ascii_lowercase().ends_with("-dialogue.mod") {
+        return false;
+    }
+    let is_removed = (flags & 0x0000_0004) != 0 || flags == i32::MAX as u32;
+    let is_untouched_ref = (flags & 0x8000_0000) != 0 && (flags & 0x0000_0003) == 0;
+    is_removed || is_untouched_ref
+}
+
 pub fn parse_kenshi_mod_strings(
     path: &Path,
     mod_id: &str,
@@ -708,13 +723,15 @@ fn parse_kenshi_mod_strings_inner(
         let item_name = cur.read_string()?;
         let string_id = cur.read_string()?;
         let flags = cur.read_i32()? as u32;
+        let skip_dialogue_ref = !patch_mode && is_pure_dialogue_mod_ref(item_type, &string_id, flags);
         // In patch_mode (reading our own Unilang_*_Patch.mod), only treat `item_name`
         // as an actual override when the Kenshi RENAMED bit (0x02) is set. Records that
         // only translated Description/text0 carry flags = 0x80000001 (bit 0x02 clear),
         // so their placeholder English `item_name` must NOT mark Name as translated.
         let name_is_override = !patch_mode || (flags & 0x0000_0002) != 0;
 
-        if name_is_override
+        if !skip_dialogue_ref
+            && name_is_override
             && !string_id.is_empty()
             && is_translatable_name_type(item_type)
             && looks_like_translatable_text(&item_name)
@@ -760,7 +777,8 @@ fn parse_kenshi_mod_strings_inner(
         for _ in 0..str_count {
             let key = cur.read_string()?;
             let value = cur.read_string()?;
-            if !string_id.is_empty()
+            if !skip_dialogue_ref
+                && !string_id.is_empty()
                 && is_translatable_prop_key(item_type, &key)
                 && looks_like_translatable_text(&value)
             {
@@ -2425,5 +2443,81 @@ msgstr ""
             pairs[1],
             ("Skeleton Repair Bed".into(), "骨人修理床".into())
         );
+    }
+
+    #[test]
+    fn pure_dialogue_mod_ref_guard_filters_only_untouched_or_removed_refs() {
+        // Pure reference to Dialogue.mod (external bit set, modified/renamed clear) -> skip
+        assert!(is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0000));
+        assert!(is_pure_dialogue_mod_ref(19, "99-dialogue.mod", 0x8000_0000));
+        // Removed Dialogue.mod line -> skip
+        assert!(is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0004));
+        assert!(is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", i32::MAX as u32));
+        // Modified / renamed Dialogue.mod line -> keep
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0001));
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0002));
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0003));
+        // Added line (external bit clear) or non-Dialogue.mod line -> keep
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x0000_0000));
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-MyMod.mod", 0x8000_0000));
+        // Non-DIALOGUE_LINE record referencing Dialogue.mod -> keep
+        assert!(!is_pure_dialogue_mod_ref(18, "12345-Dialogue.mod", 0x8000_0000));
+    }
+
+    #[test]
+    fn parse_mod_strings_skips_pure_dialogue_mod_ref_and_keeps_modified_and_added() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "beep-dialogue-ref-test-{}-{unique}.mod",
+            std::process::id()
+        ));
+
+        let mut buf = Vec::new();
+        write_i32(&mut buf, 16); // file_version
+        write_i32(&mut buf, 1); // mod version
+        write_string(&mut buf, "Author");
+        write_string(&mut buf, "Desc");
+        write_string(&mut buf, "");
+        write_string(&mut buf, "");
+        write_i32(&mut buf, 0); // lastID
+        write_i32(&mut buf, 3); // item_count
+
+        let items = [
+            // 1. Pure Dialogue.mod ref -> skipped
+            ("1-Dialogue.mod", 0x8000_0000u32 as i32, "Vanilla untouched line"),
+            // 2. Modified Dialogue.mod ref -> kept
+            ("2-Dialogue.mod", 0x8000_0001u32 as i32, "Vanilla modified line"),
+            // 3. Mod-added line -> kept
+            ("3-CustomMod.mod", 0x0000_0000u32 as i32, "Brand new mod line"),
+        ];
+        for (sid, flags, text) in items {
+            write_i32(&mut buf, 0); // legacy_id
+            write_i32(&mut buf, 19); // DIALOGUE_LINE
+            write_i32(&mut buf, 1); // id_number
+            write_string(&mut buf, ""); // item_name
+            write_string(&mut buf, sid);
+            write_i32(&mut buf, flags);
+            write_i32(&mut buf, 0); // bools
+            write_i32(&mut buf, 0); // floats
+            write_i32(&mut buf, 0); // ints
+            write_i32(&mut buf, 0); // vec3s
+            write_i32(&mut buf, 0); // quats
+            write_i32(&mut buf, 1); // strings
+            write_string(&mut buf, "text0");
+            write_string(&mut buf, text);
+            write_i32(&mut buf, 0); // files
+            write_i32(&mut buf, 0); // sections
+            write_i32(&mut buf, 0); // instances
+        }
+        fs::write(&path, &buf).unwrap();
+
+        let entries = parse_kenshi_mod_strings(&path, "custom.mod", "Custom").unwrap();
+        let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, vec!["Vanilla modified line", "Brand new mod line"]);
+
+        let _ = fs::remove_file(&path);
     }
 }

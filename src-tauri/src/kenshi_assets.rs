@@ -1011,7 +1011,7 @@ fn find_locale_pot_files(locale_dir: &Path, target_locale: &str) -> Vec<PathBuf>
     let Ok(rd) = fs::read_dir(locale_dir) else {
         return found;
     };
-    let mut candidates: Vec<(i32, PathBuf)> = Vec::new();
+    let mut candidates: Vec<(i32, i32, PathBuf)> = Vec::new();
     for ent in rd.flatten() {
         let p = ent.path();
         if !p.is_dir() {
@@ -1028,23 +1028,30 @@ fn find_locale_pot_files(locale_dir: &Path, target_locale: &str) -> Vec<PathBuf>
         } else {
             2
         };
-        let lc_dir = p.join("LC_MESSAGES");
-        if lc_dir.is_dir() {
-            if let Ok(files) = fs::read_dir(&lc_dir) {
+        // Prefer LC_MESSAGES/ over direct locale/<lang>/*.{po,pot} when both define the same domain.
+        let search_dirs = [(p.join("LC_MESSAGES"), 0i32), (p.clone(), 1i32)];
+        for (dir, layout_prio) in search_dirs {
+            if !dir.is_dir() {
+                continue;
+            }
+            if let Ok(files) = fs::read_dir(&dir) {
                 for f in files.flatten() {
                     let fp = f.path();
+                    if !fp.is_file() {
+                        continue;
+                    }
                     if let Some(ext) = fp.extension().and_then(|e| e.to_str()) {
                         if ext.eq_ignore_ascii_case("pot") || ext.eq_ignore_ascii_case("po") {
-                            candidates.push((prio, fp));
+                            candidates.push((prio, layout_prio, fp));
                         }
                     }
                 }
             }
         }
     }
-    candidates.sort_by_key(|(prio, _)| *prio);
+    candidates.sort_by_key(|(prio, layout_prio, _)| (*prio, *layout_prio));
     let mut seen_domains: HashSet<String> = HashSet::new();
-    for (_, fp) in candidates {
+    for (_, _, fp) in candidates {
         let domain = fp
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1630,5 +1637,41 @@ mod tests {
         let out_str = String::from_utf8(out).unwrap();
         assert!(out_str.contains("保存 &amp; 退出"));
         assert!(out_str.contains("#FF0000Warning: #{Cancel}"));
+    }
+
+    #[test]
+    fn find_locale_pot_files_supports_direct_lang_dir_and_prefers_lc_messages() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let locale_dir = std::env::temp_dir().join(format!(
+            "beep-locale-direct-po-{}-{unique}",
+            std::process::id()
+        ));
+        let en_dir = locale_dir.join("en_GB");
+        let lc_dir = en_dir.join("LC_MESSAGES");
+        let target_dir = locale_dir.join("zh_CN");
+        fs::create_dir_all(&lc_dir).unwrap();
+        fs::create_dir_all(&target_dir).unwrap();
+
+        let direct_only = en_dir.join("gamedata.po");
+        let direct_shadowed = en_dir.join("shared.po");
+        let lc_preferred = lc_dir.join("shared.pot");
+        let target_po = target_dir.join("ignored.po");
+
+        fs::write(&direct_only, b"msgid \"a\"\nmsgstr \"\"\n").unwrap();
+        fs::write(&direct_shadowed, b"msgid \"direct\"\nmsgstr \"\"\n").unwrap();
+        fs::write(&lc_preferred, b"msgid \"lc\"\nmsgstr \"\"\n").unwrap();
+        fs::write(&target_po, b"msgid \"target\"\nmsgstr \"\"\n").unwrap();
+
+        let found = find_locale_pot_files(&locale_dir, "zh_CN");
+        assert_eq!(found.len(), 2);
+        assert!(found.contains(&direct_only));
+        assert!(found.contains(&lc_preferred));
+        assert!(!found.contains(&direct_shadowed));
+        assert!(!found.contains(&target_po));
+
+        let _ = fs::remove_dir_all(&locale_dir);
     }
 }
