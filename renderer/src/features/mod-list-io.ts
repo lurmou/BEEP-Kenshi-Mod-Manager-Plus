@@ -86,10 +86,15 @@ export function parseImportedModList(content: string): ParsedModList {
     .split('\n')
     .map((l) => l.trim())
     // Export headers are '# ...' comments, but a mod filename may itself
-    // start with '#' ('#Foo.mod' is a legal Windows name and export writes
-    // it verbatim); only '# ' (or a bare '#') is a comment, or re-import
-    // silently drops those mods.
-    .filter((l) => l && l !== '#' && !l.startsWith('# '));
+    // start with '#' ('#Foo.mod' and '# Foo.mod' are legal Windows names
+    // and export writes them verbatim). A '# ' line that is shaped like
+    // an entry ('...mod' or '...mod|active/inactive') is a filename,
+    // not a comment, or re-import silently drops those mods; the export
+    // headers match neither shape and stay comments.
+    .filter(
+      (l) =>
+        l && l !== '#' && !(l.startsWith('# ') && !/\.mod(\|(active|inactive))?$/i.test(l)),
+    );
   const hasCategories = lines.some((l) => l.startsWith('['));
   const hasPipes = lines.some((l) => l.includes('|'));
   const isBeepFormat = hasCategories && hasPipes;
