@@ -107,11 +107,125 @@ function stripListMarker(line: string): string {
   return line
     .replace(/^[-*•+]\s+/, '')
     .replace(/^\d+[.)]\s*/, '')
+    .replace(/^\[[ xX]\]\s+/, '')
     .replace(/^[`"']+/, '')
     .replace(/^\*\*/, '')
     .replace(/[`"']+$/, '')
     .replace(/\*\*$/, '')
     .trim();
+}
+
+/**
+ * Parse an AI sort reply ("[Category]" headers + "filename.mod" lines).
+ * Pure and exported for tests; the feature closure supplies live state.
+ *
+ * Header forms accepted beyond the canonical "[Name]": markdown heading /
+ * bullet / bold wrappers, a trailing colon (ASCII or fullwidth), and
+ * fullwidth brackets 【Name】 — all common when a model drifts from the
+ * requested format. A missed header is worse than a missed mod line: every
+ * following mod would silently land in the previous category.
+ *
+ * Filename candidates are every prefix ending in ".mod", preferring one
+ * that names an installed mod, so a filename that itself contains ".mod"
+ * ("Patch for Foo.mod Bar.mod") is not truncated at the first occurrence.
+ * When nothing matches, the first candidate is reported as missing, as
+ * before.
+ */
+export function parseAiResponseText(
+  text: string,
+  categories: readonly CategoryItem[],
+  defaultCategories: readonly DefaultCategoryDef[],
+  mods: readonly ModItem[],
+  uncategorizedId: string,
+): ParsedAiResponse {
+  const lookup = new Map<string, string>();
+  for (const cat of categories) lookup.set(normalizeKey(cat.name), cat.id);
+  for (const def of defaultCategories) {
+    const key = normalizeKey(def.name);
+    if (!lookup.has(key)) lookup.set(key, `${AI_DEFAULT_CAT_PREFIX}${def.name}`);
+  }
+  lookup.set('uncategorized', uncategorizedId);
+  lookup.set('unsorted', uncategorizedId);
+
+  const resolveCategoryId = (rawName: string): string | null => {
+    const key = normalizeKey(rawName);
+    if (!key) return null;
+    if (lookup.has(key)) return lookup.get(key) ?? null;
+    if (key.length < 2) return null;
+
+    let bestId: string | null = null;
+    let bestLen = 0;
+    for (const [catKey, id] of lookup) {
+      if (catKey === key) continue;
+      if (!catKey.startsWith(key) && !key.startsWith(catKey)) continue;
+      const len = Math.min(catKey.length, key.length);
+      if (len > bestLen) {
+        bestLen = len;
+        bestId = id;
+      }
+    }
+    return bestId;
+  };
+
+  const modByName = new Map<string, ModItem>();
+  for (const mod of mods) {
+    modByName.set(mod.filename, mod);
+    modByName.set(mod.filename.toLowerCase(), mod);
+  }
+
+  const groups = new Map<string, string[]>();
+  const unknownCategories: string[] = [];
+  const missing: string[] = [];
+
+  let currentCatId: string | null = null;
+  let currentCatRaw: string | null = null;
+  let parsed = 0;
+
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('```')) continue;
+
+    const catMatch = line.match(
+      /^(?:#{1,6}\s+)?(?:[-*•+]\s+)?(?:\*\*)?[\[【]([^\]】]+)[\]】](?:\*\*)?\s*[:：]?\s*$/,
+    );
+    if (catMatch) {
+      currentCatRaw = catMatch[1].trim();
+      currentCatId = resolveCategoryId(currentCatRaw);
+      if (!currentCatId && !unknownCategories.includes(currentCatRaw)) {
+        unknownCategories.push(currentCatRaw);
+      }
+      continue;
+    }
+
+    if (!AI_MOD_LINE.test(line)) continue;
+
+    const candidates: string[] = [];
+    for (const m of line.matchAll(/\.mod/gi)) {
+      candidates.push(stripListMarker(line.slice(0, (m.index ?? 0) + 4)).trim());
+    }
+    const candidate =
+      candidates.find((c) => modByName.has(c) || modByName.has(c.toLowerCase())) ||
+      candidates[0] ||
+      '';
+    if (!candidate) continue;
+
+    parsed += 1;
+    if (!currentCatRaw) continue;
+
+    const mod = modByName.get(candidate) || modByName.get(candidate.toLowerCase());
+    if (!mod) {
+      if (!missing.includes(candidate)) missing.push(candidate);
+      continue;
+    }
+    if (!currentCatId) continue;
+
+    if (!groups.has(currentCatId)) groups.set(currentCatId, []);
+    const list = groups.get(currentCatId)!;
+    if (!list.includes(mod.filename)) list.push(mod.filename);
+  }
+
+  return { parsed, groups, unknownCategories, missing };
 }
 
 function toonCell(val: unknown): string {
@@ -645,93 +759,14 @@ export function installAiSortFeature(deps: AiSortDeps): AiSortController {
     if (overlay) overlay.classList.add('hidden');
   }
 
-  function buildCategoryLookup(): Map<string, string> {
-    const lookup = new Map<string, string>();
-    for (const cat of deps.getCategories()) lookup.set(normalizeKey(cat.name), cat.id);
-    for (const def of deps.getDefaultCategories()) {
-      const key = normalizeKey(def.name);
-      if (!lookup.has(key)) lookup.set(key, `${AI_DEFAULT_CAT_PREFIX}${def.name}`);
-    }
-    const UNCATEGORIZED = deps.getUncategorizedId();
-    lookup.set('uncategorized', UNCATEGORIZED);
-    lookup.set('unsorted', UNCATEGORIZED);
-    return lookup;
-  }
-
-  function resolveCategoryId(rawName: string, lookup: Map<string, string>): string | null {
-    const key = normalizeKey(rawName);
-    if (!key) return null;
-    if (lookup.has(key)) return lookup.get(key) ?? null;
-    if (key.length < 2) return null;
-
-    let bestId: string | null = null;
-    let bestLen = 0;
-    for (const [catKey, id] of lookup) {
-      if (catKey === key) continue;
-      if (!catKey.startsWith(key) && !key.startsWith(catKey)) continue;
-      const len = Math.min(catKey.length, key.length);
-      if (len > bestLen) {
-        bestLen = len;
-        bestId = id;
-      }
-    }
-    return bestId;
-  }
-
   function parseAiResponse(text: string): ParsedAiResponse {
-    const lookup = buildCategoryLookup();
-    const modByName = new Map<string, ModItem>();
-    for (const mod of deps.getMods()) {
-      modByName.set(mod.filename, mod);
-      modByName.set(mod.filename.toLowerCase(), mod);
-    }
-
-    const groups = new Map<string, string[]>();
-    const unknownCategories: string[] = [];
-    const missing: string[] = [];
-
-    let currentCatId: string | null = null;
-    let currentCatRaw: string | null = null;
-    let parsed = 0;
-
-    for (const rawLine of String(text || '').split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      if (line.startsWith('```')) continue;
-
-      const catMatch = line.match(/^(?:#{1,6}\s+)?(?:\*\*)?\[([^\]]+)\](?:\*\*)?\s*$/);
-      if (catMatch) {
-        currentCatRaw = catMatch[1].trim();
-        currentCatId = resolveCategoryId(currentCatRaw, lookup);
-        if (!currentCatId && !unknownCategories.includes(currentCatRaw)) {
-          unknownCategories.push(currentCatRaw);
-        }
-        continue;
-      }
-
-      if (!AI_MOD_LINE.test(line)) continue;
-
-      const nameMatch = line.match(/^(.*?\.mod)/i);
-      if (!nameMatch) continue;
-      const candidate = stripListMarker(nameMatch[1]).trim();
-      if (!candidate) continue;
-
-      parsed += 1;
-      if (!currentCatRaw) continue;
-
-      const mod = modByName.get(candidate) || modByName.get(candidate.toLowerCase());
-      if (!mod) {
-        if (!missing.includes(candidate)) missing.push(candidate);
-        continue;
-      }
-      if (!currentCatId) continue;
-
-      if (!groups.has(currentCatId)) groups.set(currentCatId, []);
-      const list = groups.get(currentCatId)!;
-      if (!list.includes(mod.filename)) list.push(mod.filename);
-    }
-
-    return { parsed, groups, unknownCategories, missing };
+    return parseAiResponseText(
+      text,
+      deps.getCategories(),
+      deps.getDefaultCategories(),
+      deps.getMods(),
+      deps.getUncategorizedId(),
+    );
   }
 
   function applyAiAssignments(parsed: ParsedAiResponse): AppliedAiAssignments {

@@ -33,7 +33,7 @@ const {
   classifyModsForQuickSort,
 } = require('../renderer/quick-sort.js');
 const { parseImportedModList } = require('../renderer/dist/beep-core.cjs').modListIO;
-const { getWorkshopId } = require('../renderer/dist/beep-core.cjs').aiSort;
+const { getWorkshopId, parseAiResponseText } = require('../renderer/dist/beep-core.cjs').aiSort;
 const { t: translate, setLocale, getCurrentLocale } = require('../renderer/dist/beep-core.cjs').i18n;
 const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
@@ -342,6 +342,58 @@ test('getWorkshopId parses the Steam workshop structure, not the first content s
   for (const [mod, want] of cases) {
     assert.strictEqual(getWorkshopId(mod), want, JSON.stringify(mod));
   }
+});
+
+test('parseAiResponseText accepts drifted category headers and filename forms', () => {
+  const cats = [
+    { id: 'ui', name: 'UI, Graphics, Performance' },
+    { id: 'patch', name: 'Patches' },
+    { id: 'armor', name: 'Armor & Weapons' },
+  ];
+  const mods = [
+    { filename: 'Dark UI.mod' },
+    { filename: 'Patch for Foo.mod Bar.mod' },
+    { filename: 'Katana.mod' },
+    { filename: 'Fix.mod' },
+  ];
+  const parse = (text) => parseAiResponseText(text, cats, [], mods, 'uncat');
+
+  // Healthy canonical form (unchanged).
+  let r = parse('[Patches]\nFix.mod\n');
+  assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+  assert.deepStrictEqual(r.missing, []);
+
+  // Trailing colon / bold+colon / fullwidth brackets+colon headers used to
+  // be missed entirely, silently filing following mods under the previous
+  // category (or dropping them when the missed header came first).
+  r = parse('[UI, Graphics, Performance]:\nDark UI.mod\n**[Armor & Weapons]**:\nKatana.mod\n【Patches】：\nFix.mod\n');
+  assert.deepStrictEqual(r.groups.get('ui'), ['Dark UI.mod']);
+  assert.deepStrictEqual(r.groups.get('armor'), ['Katana.mod']);
+  assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+  assert.deepStrictEqual(r.unknownCategories, []);
+
+  // Bullet and heading wrappers around the header.
+  r = parse('- [Patches]\nFix.mod\n## [Armor & Weapons]\nKatana.mod\n');
+  assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+  assert.deepStrictEqual(r.groups.get('armor'), ['Katana.mod']);
+
+  // Markdown checkbox lines are mod lines, not missing filenames.
+  r = parse('[UI, Graphics, Performance]\n- [ ] Dark UI.mod\n- [x] Katana.mod\n');
+  assert.deepStrictEqual(r.groups.get('ui'), ['Dark UI.mod', 'Katana.mod']);
+  assert.deepStrictEqual(r.missing, []);
+
+  // A filename containing ".mod" is matched whole, not truncated at the
+  // first occurrence; trailing commentary after a plain filename is ignored.
+  r = parse('[Patches]\nPatch for Foo.mod Bar.mod\nFix.mod - load last\n');
+  assert.deepStrictEqual(r.groups.get('patch'), ['Patch for Foo.mod Bar.mod', 'Fix.mod']);
+  assert.deepStrictEqual(r.missing, []);
+
+  // Unknown mods still report the first candidate; unknown categories are
+  // still surfaced and their mods are not filed anywhere.
+  r = parse('[Nope]\nFix.mod\n[Patches]\nGhost.mod\n');
+  assert.deepStrictEqual(r.unknownCategories, ['Nope']);
+  assert.deepStrictEqual(r.missing, ['Ghost.mod']);
+  assert.strictEqual(r.groups.has('patch'), false);
 });
 
 test('getModMenuState computes single, shadowed, and mixed multi-select menu states', () => {
