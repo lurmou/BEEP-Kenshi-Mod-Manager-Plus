@@ -6,6 +6,7 @@ import {
   computeShiftRange,
   modMatchesFacet,
   modMatchesQuery,
+  normalizeSearchText,
   modMatchesTag,
   orderFilenamesByGlobalOrder,
   resolveAllModTagDefs,
@@ -999,7 +1000,9 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
               || mods.find((m) => m.filename === card.dataset.filename);
             const matched = mod
               ? modMatchesQuery(mod, query, modNotes, 'all')
-              : (card.querySelector('.card-name')?.textContent || '').toLowerCase().includes(query);
+              : normalizeSearchText(card.querySelector('.card-name')?.textContent).includes(
+                  normalizeSearchText(query).trim(),
+                );
             card.style.display = matched ? '' : 'none';
           });
         });

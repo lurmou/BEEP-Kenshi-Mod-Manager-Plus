@@ -1,6 +1,7 @@
 // Steam Workshop Collection Import feature module (v1.8 TS migration, Batch 3B).
 
 import { t } from '../lib/i18n';
+import { normalizeSearchText } from '../lib/selection';
 import type { AppConfig, BeepBridgeApi, CategoryItem, ModItem } from '../lib/types';
 import type { LoadProfile } from './profiles';
 
@@ -505,14 +506,14 @@ export function installWorkshopImportFeature(deps: WorkshopImportDeps): Workshop
 
     function renderFilteredRows(): void {
       listWrap.innerHTML = '';
-      const q = collectionSearchQuery.trim().toLowerCase();
+      const q = normalizeSearchText(collectionSearchQuery).trim();
       const filtered = enriched.filter(({ item, localMod }) => {
         if (collectionFilter === 'missing' && localMod) return false;
         if (collectionFilter === 'installed' && !localMod) return false;
         if (!q) return true;
-        const hay = [item.title, item.workshopId, localMod?.filename || '', ...(item.tags || [])]
-          .join(' ')
-          .toLowerCase();
+        const hay = normalizeSearchText(
+          [item.title, item.workshopId, localMod?.filename || '', ...(item.tags || [])].join(' '),
+        );
         return hay.includes(q);
       });
 

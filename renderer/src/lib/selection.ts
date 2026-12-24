@@ -310,30 +310,45 @@ export function computeImportedDiffActiveRemovals(
     .map((m) => m.filename);
 }
 
+/**
+ * Canonical form for search comparison: NFKC + lowercase, applied to both
+ * the query and the searched text. Canonically equivalent spellings
+ * (composed vs decomposed accents, e.g. a Steam title stored as
+ * "Cafe\u0301" vs a typed "Caf\u00e9") and compatibility forms
+ * (full-width Latin, the ﬁ ligature) are the same text to the user, but
+ * a raw `toLowerCase().includes()` treats them as different strings and
+ * the mod silently disappears from search results.
+ */
+export function normalizeSearchText(value: string | null | undefined): string {
+  return String(value || '').normalize('NFKC').toLowerCase();
+}
+
 export function modMatchesQuery(
   mod: ModItem | null | undefined,
   rawQuery: string | null | undefined,
   modNotesMap?: Record<string, string> | null,
   scope: ModSearchScope = 'all',
 ): boolean {
-  const query = String(rawQuery || '').trim().toLowerCase();
+  const query = normalizeSearchText(rawQuery).trim();
   if (!query) return true;
   if (!mod) return false;
   const note = modNotesMap && mod.filename ? modNotesMap[mod.filename] || '' : '';
   const mode = scope || 'all';
   if (mode === 'name') {
-    return String(mod.displayName || '').toLowerCase().includes(query);
+    return normalizeSearchText(mod.displayName).includes(query);
   }
   if (mode === 'filename') {
-    return String(mod.filename || '').toLowerCase().includes(query);
+    return normalizeSearchText(mod.filename).includes(query);
   }
   if (mode === 'author') {
-    return String(mod.author || '').toLowerCase().includes(query);
+    return normalizeSearchText(mod.author).includes(query);
   }
   if (mode === 'note') {
-    return String(note).toLowerCase().includes(query);
+    return normalizeSearchText(note).includes(query);
   }
-  const haystack = `${mod.displayName || ''} ${mod.filename || ''} ${mod.author || ''} ${note}`.toLowerCase();
+  const haystack = normalizeSearchText(
+    `${mod.displayName || ''} ${mod.filename || ''} ${mod.author || ''} ${note}`,
+  );
   return haystack.includes(query);
 }
 

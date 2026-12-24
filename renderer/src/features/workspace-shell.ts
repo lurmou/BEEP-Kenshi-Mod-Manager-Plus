@@ -3,7 +3,14 @@
 // Extracted from renderer/app.js (Batch 3G)
 
 import { initI18n, setLocale, t } from '../lib/i18n';
-import { arraysEqual, dedupePrimaryMods, modMatchesFacet, modMatchesQuery, resolveAllModTagDefs } from '../lib/selection';
+import {
+  arraysEqual,
+  dedupePrimaryMods,
+  modMatchesFacet,
+  modMatchesQuery,
+  normalizeSearchText,
+  resolveAllModTagDefs,
+} from '../lib/selection';
 import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope, ModTagDef } from '../lib/types';
 import { withBusyButton, type ConfirmModalOptions } from './modals-ui';
 
@@ -825,7 +832,9 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
       const mod = card.dataset.filename ? modByFilename.get(card.dataset.filename) : undefined;
       const matched = mod
         ? modMatchesQuery(mod, query, notes, scope)
-        : (card.querySelector('.card-name')?.textContent || '').toLowerCase().includes(query);
+        : normalizeSearchText(card.querySelector('.card-name')?.textContent).includes(
+            normalizeSearchText(query).trim(),
+          );
       card.style.display = matched ? '' : 'none';
     });
 
