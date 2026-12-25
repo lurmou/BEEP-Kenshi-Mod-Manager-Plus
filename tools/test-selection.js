@@ -1273,6 +1273,26 @@ test('scrubFeedbackText covers every profile-path root and token shape', () => {
     [String.raw`already C:\Users\%USER%\AppData`, String.raw`already C:\Users\%USER%\AppData`],
     ['home page / myhome/alice / homebrew/x', 'home page / myhome/alice / homebrew/x'],
     ['normal title no paths', 'normal title no paths'],
+    // Wrapper boundaries around a relative path (markdown/prose/CJK):
+    // every shape below leaked the name under the wrapper allowlist.
+    [String.raw`code \`Users\alice\kenshi.log\``, String.raw`code \`Users\%USER%\kenshi.log\``],
+    [String.raw`bracket [Users\alice]`, String.raw`bracket [Users\%USER%]`],
+    [String.raw`brace {Users\alice}`, String.raw`brace {Users\%USER%}`],
+    [String.raw`angle <Users\alice>`, String.raw`angle <Users\%USER%>`],
+    [String.raw`list a,Users\alice\x`, String.raw`list a,Users\%USER%\x`],
+    [String.raw`semi;Users\alice\x`, String.raw`semi;Users\%USER%\x`],
+    [String.raw`pipe |Users\alice\x`, String.raw`pipe |Users\%USER%\x`],
+    [String.raw`bold *Users\alice*`, String.raw`bold *Users\%USER%*`],
+    [String.raw`fullwidth （Users\alice）`, String.raw`fullwidth （Users\%USER%）`],
+    [String.raw`cjk 【Users\alice】`, String.raw`cjk 【Users\%USER%】`],
+    [String.raw`日志在Users\alice\kenshi.log`, String.raw`日志在Users\%USER%\kenshi.log`],
+    ['code `home/alice/kenshi.log`', 'code `home/%USER%/kenshi.log`'],
+    // A list separator must not swallow the next segment head.
+    [String.raw`Users\alice,Users\bob`, String.raw`Users\%USER%,Users\%USER%`],
+    [String.raw`Users\alice；Users\bob`, String.raw`Users\%USER%；Users\%USER%`],
+    // Letter/digit-prefixed longer segment names stay untouched.
+    [String.raw`xUsers\alice\kenshi.log`, String.raw`xUsers\alice\kenshi.log`],
+    [String.raw`1Users\alice\kenshi.log`, String.raw`1Users\alice\kenshi.log`],
   ];
   for (const [input, expected] of cases) {
     assert.strictEqual(scrubFeedbackText(input), expected, input);
