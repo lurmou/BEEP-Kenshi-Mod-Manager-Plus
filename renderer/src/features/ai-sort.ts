@@ -186,8 +186,13 @@ export function parseAiResponseText(
     if (!line) continue;
     if (line.startsWith('```')) continue;
 
+    // Greedy inner capture: a category name may itself contain a closing
+    // bracket ('[UI] 界面', 'Foo]Bar' — rename accepts any text), so the
+    // header ends at the LAST closing bracket on the line, matching
+    // parseImportedModList. A [^\]】]+ capture misses such headers whole
+    // and files every following mod under the previous category.
     const catMatch = line.match(
-      /^(?:#{1,6}\s+)?(?:[-*•+]\s+)?(?:\*\*)?[\[【]([^\]】]+)[\]】](?:\*\*)?\s*[:：]?\s*$/,
+      /^(?:#{1,6}\s+)?(?:[-*•+]\s+)?(?:\*\*)?[\[【](.+)[\]】](?:\*\*)?\s*[:：]?\s*$/,
     );
     if (catMatch) {
       currentCatRaw = catMatch[1].trim();
