@@ -111,11 +111,14 @@ fn redact_users_profile_names(input: &str) -> String {
         } else {
             0
         };
-        let before_ok = i == 0
-            || matches!(
-                bytes[i - 1],
-                b'\\' | b'/' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b'(' | b')' | b'=' | b':'
-            );
+        // Boundary = previous byte is not an ASCII letter/digit (multibyte
+        // bytes are >= 0x80, so fullwidth/CJK wrappers count as boundary).
+        // An allowlist of wrappers missed backtick/bracket/brace/angle/
+        // comma/semicolon/pipe/bold around a relative path, leaking the
+        // name; a letter/digit before the segment means a longer segment
+        // name (`myhome`, `xUsers`) and stays untouched. Mirrors the
+        // renderer scrubber (scrubFeedbackText).
+        let before_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         let sep_ok = bytes
             .get(i + seg_len)
             .is_some_and(|b| matches!(b, b'\\' | b'/'));
@@ -133,8 +136,20 @@ fn redact_users_profile_names(input: &str) -> String {
         }
         let mut name_end = name_start;
         while name_end < bytes.len() {
+            // Closing wrappers and list separators end the name too:
+            // `[Users\alice]` must keep its bracket, and in
+            // `Users\alice,Users\bob` the second segment head must not be
+            // swallowed or bob is never scanned.
+            if input.is_char_boundary(name_end)
+                && input[name_end..].starts_with([
+                    '。', '，', '；', '：', '）', '】', '」', '』', '〉', '》', '、',
+                ])
+            {
+                break;
+            }
             match bytes[name_end] {
-                b'\\' | b'/' | b'"' | b'\r' | b'\n' => break,
+                b'\\' | b'/' | b'"' | b'\r' | b'\n' | b'\t' | b'`' | b')' | b']' | b'}'
+                | b'>' | b',' | b';' | b'|' | b'*' | b':' => break,
                 b'\'' => {
                     let next_is_letter = bytes
                         .get(name_end + 1)
@@ -530,8 +545,37 @@ mod tests {
             r"D:\mods\users.txt",
             r"C:\Users\%USER%\AppData",
             "home page / myhome/alice / homebrew/x",
+            r"xUsers\alice\kenshi.log",
+            r"1Users\alice\kenshi.log",
         ] {
             assert_eq!(redact_users_profile_names(raw), raw);
+        }
+    }
+
+    #[test]
+    fn redact_users_profile_names_covers_wrapper_boundaries() {
+        // A relative profile path wrapped in markdown/prose punctuation
+        // leaked the name when the boundary was a wrapper allowlist.
+        for (raw, expected) in [
+            (r"code `Users\alice\kenshi.log`", r"code `Users\%USER%\kenshi.log`"),
+            (r"bracket [Users\alice]", r"bracket [Users\%USER%]"),
+            (r"brace {Users\alice}", r"brace {Users\%USER%}"),
+            (r"angle <Users\alice>", r"angle <Users\%USER%>"),
+            (r"list a,Users\alice\x", r"list a,Users\%USER%\x"),
+            (r"semi;Users\alice\x", r"semi;Users\%USER%\x"),
+            (r"pipe |Users\alice\x", r"pipe |Users\%USER%\x"),
+            (r"bold *Users\alice*", r"bold *Users\%USER%*"),
+            ("fullwidth （Users\\alice）", "fullwidth （Users\\%USER%）"),
+            ("cjk 【Users\\alice】", "cjk 【Users\\%USER%】"),
+            ("日志在Users\\alice\\kenshi.log", "日志在Users\\%USER%\\kenshi.log"),
+            ("code `home/alice/kenshi.log`", "code `home/%USER%/kenshi.log`"),
+            // A list separator must not swallow the next segment head.
+            (r"Users\alice,Users\bob", r"Users\%USER%,Users\%USER%"),
+            (r"Users\alice；Users\bob", r"Users\%USER%；Users\%USER%"),
+            // CJK username bytes must not panic the terminator check.
+            (r"Users\小明\kenshi.log", r"Users\%USER%\kenshi.log"),
+        ] {
+            assert_eq!(redact_users_profile_names(raw), expected, "{raw}");
         }
     }
 

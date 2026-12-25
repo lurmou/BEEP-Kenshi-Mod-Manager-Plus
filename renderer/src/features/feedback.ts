@@ -91,8 +91,14 @@ export function scrubFeedbackText(text: string): string {
     let segLen = 0;
     if (lower.startsWith('users', i)) segLen = 5;
     else if (lower.startsWith('home', i)) segLen = 4;
-    const beforeOk =
-      i === 0 || '\\/ \t\r\n\"\'()=:'.includes(input[i - 1]);
+    // Boundary = previous char is not an ASCII letter/digit. An allowlist
+    // of wrappers missed backtick/bracket/brace/angle/comma/semicolon/
+    // pipe/bold and fullwidth CJK wrappers around a relative path
+    // (`Users\<name>` in markdown or Chinese prose), leaking the name;
+    // a letter/digit before the segment means it is a longer segment
+    // name (`myhome`, `xUsers`) and stays untouched. Over-redacting a
+    // punctuation-prefixed look-alike in feedback text is the safe side.
+    const beforeOk = i === 0 || !/[A-Za-z0-9]/.test(input[i - 1]);
     const sep = input[i + segLen];
     if (!segLen || !beforeOk || (sep !== '\\' && sep !== '/')) {
       i += 1;
@@ -104,7 +110,10 @@ export function scrubFeedbackText(text: string): string {
     let nameEnd = nameStart;
     while (nameEnd < input.length) {
       const c = input[nameEnd];
-      if (c === '\\' || c === '/' || c === '"' || c === '\r' || c === '\n') break;
+      // Closing wrappers and list separators end the name too: without
+      // them `[Users\alice]` eats the bracket, and `Users\alice,Users\bob`
+      // swallows the second segment head so bob is never scanned.
+      if ('\\/"\r\n\t`)]}>,;|*:，。；：）】」』〉》、'.includes(c)) break;
       if (c === "'") {
         const next = input[nameEnd + 1] || '';
         if (/[A-Za-z\u0080-\uffff]/.test(next)) {
