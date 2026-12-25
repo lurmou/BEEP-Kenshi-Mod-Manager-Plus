@@ -6,6 +6,7 @@ import * as i18n from './lib/i18n';
 import * as selection from './lib/selection';
 import * as quickSort from './lib/quick-sort';
 import * as bridge from './lib/bridge';
+import * as embeddedPanel from './lib/embedded-panel';
 import * as feedback from './features/feedback';
 import * as zoneMap from './features/zone-map';
 import * as profiles from './features/profiles';
@@ -30,6 +31,7 @@ export {
   selection,
   quickSort,
   bridge,
+  embeddedPanel,
   feedback,
   zoneMap,
   profiles,
