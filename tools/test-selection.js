@@ -389,6 +389,32 @@ test('parseAiResponseText accepts drifted category headers and filename forms', 
   assert.deepStrictEqual(r.groups.get('patch'), ['Patch for Foo.mod Bar.mod', 'Fix.mod']);
   assert.deepStrictEqual(r.missing, []);
 
+  // A category name may itself contain a closing bracket (rename accepts
+  // any text, e.g. a '[UI] 界面' tag prefix): the header ends at the last
+  // closing bracket, or it is missed whole and following mods silently
+  // land in the previous category.
+  const bracketCats = [
+    { id: 'tagged', name: '[UI] 界面' },
+    { id: 'brace', name: 'Foo]Bar' },
+    { id: 'full', name: '【补丁】合集' },
+    { id: 'patch', name: 'Patches' },
+  ];
+  const parseBracket = (text) => parseAiResponseText(text, bracketCats, [], mods, 'uncat');
+  r = parseBracket('[Patches]\nFix.mod\n[[UI] 界面]\nDark UI.mod\n[Foo]Bar]\nKatana.mod\n');
+  assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+  assert.deepStrictEqual(r.groups.get('tagged'), ['Dark UI.mod']);
+  assert.deepStrictEqual(r.groups.get('brace'), ['Katana.mod']);
+  assert.deepStrictEqual(r.unknownCategories, []);
+  // Same names under the drift wrappers, plus an unknown bracketed
+  // category surfaced whole instead of leaking its mods backwards.
+  r = parseBracket('**[Foo]Bar]**:\nKatana.mod\n- [[UI] 界面]\nDark UI.mod\n【【补丁】合集】：\nFix.mod\n');
+  assert.deepStrictEqual(r.groups.get('brace'), ['Katana.mod']);
+  assert.deepStrictEqual(r.groups.get('tagged'), ['Dark UI.mod']);
+  assert.deepStrictEqual(r.groups.get('full'), ['Fix.mod']);
+  r = parseBracket('[Patches]\nFix.mod\n[Nope]X]\nKatana.mod\n');
+  assert.deepStrictEqual(r.unknownCategories, ['Nope]X']);
+  assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+
   // Unknown mods still report the first candidate; unknown categories are
   // still surfaced and their mods are not filed anywhere.
   r = parse('[Nope]\nFix.mod\n[Patches]\nGhost.mod\n');
