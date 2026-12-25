@@ -1276,6 +1276,8 @@ test('stripInlineMd keeps code spans, spaced asterisks and snake_case literal', 
     ['use `**force**` flag', 'use **force** flag'],
     ['see `[x](y)` syntax', 'see [x](y) syntax'],
     ['run ``a ` b`` now', 'run a ` b now'],
+    // An unmatched backtick run is literal text, not a shorter code span.
+    ['``unclosed ` single', '``unclosed ` single'],
     // A spaced * is multiplication, not italic; _/__ do not open intraword.
     ['grid 2 * 3 * 4 cells', 'grid 2 * 3 * 4 cells'],
     ['call foo__bar__baz()', 'call foo__bar__baz()'],
