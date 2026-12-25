@@ -58,13 +58,72 @@ export interface SettingsUpdateController {
 }
 
 // Strip simple inline markdown so release notes render safely as plain text.
+// Code spans and backslash escapes are literal in CommonMark, so they are
+// stashed before any emphasis/link stripping and restored afterwards;
+// emphasis delimiters must hug non-space content (a spaced `*` is a
+// multiplication sign, not italic) and `_`/`__` do not open or close
+// inside a word (snake_case identifiers stay intact).
 export function stripInlineMd(s: string): string {
-  return s
-    .replace(/\*\*(.*?)\*\*/g, '$1')
-    .replace(/__(.*?)__/g, '$1')
-    .replace(/\*(.*?)\*/g, '$1')
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  const stash: string[] = [];
+  const keep = (text: string): string => {
+    stash.push(text);
+    return `\u0000${stash.length - 1}\u0000`;
+  };
+  let out = s.replace(/\u0000/g, '');
+  out = out.replace(/(`+)([\s\S]*?)\1(?!`)/g, (_m, _ticks: string, body: string) => {
+    let text = body.replace(/\r?\n/g, ' ');
+    if (text.length > 1 && text.startsWith(' ') && text.endsWith(' ') && text.trim()) {
+      text = text.slice(1, -1);
+    }
+    return keep(text);
+  });
+  out = out.replace(/\\([!-/:-@[-`{-~])/g, (_m, ch: string) => keep(ch));
+  // Images keep their alt text, links their label; destinations may hold
+  // one level of balanced parentheses or a quoted title.
+  out = out.replace(
+    /!?\[([^\]]*)\]\(\s*(?:<[^>]*>|(?:[^()\s]|\([^()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g,
+    '$1',
+  );
+  out = out.replace(/<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^<>\s]*)>/g, '$1');
+  out = out.replace(/<([^<>\s@]+@[^<>\s@]+)>/g, '$1');
+  out = out.replace(/~~(\S(?:[\s\S]*?\S)?)~~/g, '$1');
+  out = out.replace(/\*\*(\S(?:[\s\S]*?\S)?)\*\*/g, '$1');
+  out = out.replace(
+    /(^|[^A-Za-z0-9_])__(\S(?:[\s\S]*?\S)?)__(?![A-Za-z0-9_])/g,
+    '$1$2',
+  );
+  out = out.replace(/\*(\S(?:[\s\S]*?\S)?)\*/g, '$1');
+  out = out.replace(
+    /(^|[^A-Za-z0-9_])_(\S(?:[\s\S]*?\S)?)_(?![A-Za-z0-9_])/g,
+    '$1$2',
+  );
+  out = out.replace(
+    /&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g,
+    (_m, body: string) => {
+      if (body.startsWith('#')) {
+        const code = body[1] === 'x' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : _m;
+      }
+      const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+      return named[body] || _m;
+    },
+  );
+  return out.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => stash[Number(i)] ?? '');
+}
+
+export interface ReleaseNoteLine {
+  kind: 'bullet' | 'head' | 'text';
+  text: string;
+}
+
+// Classify one trimmed release-notes line: GitHub notes use -, * and +
+// bullets, ordered items and task-list checkboxes, not only -/*.
+export function parseReleaseNoteLine(line: string): ReleaseNoteLine {
+  const bullet = line.match(/^(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/);
+  if (bullet) return { kind: 'bullet', text: bullet[1] };
+  const head = line.match(/^#{1,6}\s+(.*)$/);
+  if (head) return { kind: 'head', text: head[1] };
+  return { kind: 'text', text: line };
 }
 
 // Render GitHub release notes (markdown) as a tidy list. Uses textContent only — no HTML injection.
@@ -86,22 +145,21 @@ export function renderUpdateNotes(body: string | null | undefined, container: HT
       ul = null;
       continue;
     }
-    const bullet = line.match(/^[-*]\s+(.*)$/);
-    const head = line.match(/^#{1,6}\s+(.*)$/);
-    if (bullet) {
+    const parsed = parseReleaseNoteLine(line);
+    if (parsed.kind === 'bullet') {
       if (!ul) {
         ul = document.createElement('ul');
         ul.className = 'update-changes-list';
         container.appendChild(ul);
       }
       const li = document.createElement('li');
-      li.textContent = stripInlineMd(bullet[1]);
+      li.textContent = stripInlineMd(parsed.text);
       ul.appendChild(li);
-    } else if (head) {
+    } else if (parsed.kind === 'head') {
       ul = null;
       const h = document.createElement('div');
       h.className = 'update-changes-subhead';
-      h.textContent = stripInlineMd(head[1]);
+      h.textContent = stripInlineMd(parsed.text);
       container.appendChild(h);
     } else {
       ul = null;
