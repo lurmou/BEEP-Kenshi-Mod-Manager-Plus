@@ -13,6 +13,24 @@ export interface EmbeddedPanelOptions {
   setUiScale: (scale: number) => void;
 }
 
+export type EmbeddedOpenSettle = 'apply' | 'stale-success-hide' | 'stale-failure-ignore';
+
+// An open request settles against whatever is active *now*, not what was active
+// when it started: the user may have switched tab or page while it was in
+// flight. A stale success must hide the panel the backend just showed instead
+// of marking it visible over the new tab; a stale failure must not count
+// toward the broken-panel fallback or pop the abandoned page open externally.
+export function classifyEmbeddedOpenSettle(
+  capturedId: string,
+  capturedUrl: string,
+  activeId: string | null,
+  activeUrl: string,
+  succeeded: boolean,
+): EmbeddedOpenSettle {
+  if (activeId === capturedId && activeUrl === capturedUrl) return 'apply';
+  return succeeded ? 'stale-success-hide' : 'stale-failure-ignore';
+}
+
 const EMBEDDED_VIEW_IDS = new Set(['guide-view', 'workshop-view', 'modpage-view']);
 
 const OVERLAY_SELECTOR =
@@ -104,17 +122,31 @@ export function installEmbeddedPanelFallback(opts: EmbeddedPanelOptions): void {
     if (loadedUrl !== activeUrl) {
       if (openInFlight) return;
       const url = activeUrl;
+      const capturedId = activeId;
       let succeeded = false;
+      let staleFailure = false;
       openInFlight = invoke('open_embedded_panel', { url, ...rect })
         .then(
           () => {
             succeeded = true;
             loadedUrl = url;
-            embeddedVisible = true;
             lastBounds = keyOf(rect);
             openFailures = 0;
+            if (classifyEmbeddedOpenSettle(capturedId, url, activeId, activeUrl, true) === 'apply') {
+              embeddedVisible = true;
+            } else {
+              // Backend showed the panel for a tab/page the user already
+              // left; hide it again (deactivate's hide was a no-op while
+              // the open was still in flight).
+              embeddedVisible = false;
+              invoke('hide_embedded_panel').catch(() => {});
+            }
           },
           (error: unknown) => {
+            if (classifyEmbeddedOpenSettle(capturedId, url, activeId, activeUrl, false) !== 'apply') {
+              staleFailure = true;
+              return;
+            }
             openFailures += 1;
             console.warn('[embedded] open failed', url, error);
             if (openFailures >= 3) {
@@ -131,7 +163,9 @@ export function installEmbeddedPanelFallback(opts: EmbeddedPanelOptions): void {
         )
         .finally(() => {
           openInFlight = null;
-          if (succeeded) scheduleSync();
+          // A stale failure leaves the current page unopened; sync now
+          // instead of waiting for a retry timer meant for the old page.
+          if (succeeded || staleFailure) scheduleSync();
         });
       return;
     }

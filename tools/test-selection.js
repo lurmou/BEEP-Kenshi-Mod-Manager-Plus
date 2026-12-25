@@ -41,6 +41,7 @@ const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healt
 const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback;
 const { sanitizeCrashPath } = require('../renderer/dist/beep-core.cjs').extensions;
 const { stripInlineMd, parseReleaseNoteLine } = require('../renderer/dist/beep-core.cjs').settingsUpdate;
+const { classifyEmbeddedOpenSettle } = require('../renderer/dist/beep-core.cjs').embeddedPanel;
 
 function test(name, fn) {
   try {
@@ -666,6 +667,21 @@ test('modMatchesFacet evaluates all board filter facets including has-note clean
   assert.strictEqual(modMatchesFacet(localMod, 'has-note', ignoredCtx), false);
   assert.strictEqual(modMatchesFacet(steamMod, 'ignored', ignoredCtx), false);
   assert.strictEqual(modMatchesFacet(steamMod, 'all', ignoredCtx), true);
+});
+
+test('embedded panel open settle is classified against the currently active view', () => {
+  // Healthy: still on the same view and page when the open settles.
+  assert.strictEqual(classifyEmbeddedOpenSettle('workshop-view', 'https://a', 'workshop-view', 'https://a', true), 'apply');
+  assert.strictEqual(classifyEmbeddedOpenSettle('workshop-view', 'https://a', 'workshop-view', 'https://a', false), 'apply');
+  // Left the tab while the open was in flight: a late success must hide the
+  // panel again, a late failure must not count or pop the page externally.
+  assert.strictEqual(classifyEmbeddedOpenSettle('workshop-view', 'https://a', null, 'https://a', true), 'stale-success-hide');
+  assert.strictEqual(classifyEmbeddedOpenSettle('workshop-view', 'https://a', null, 'https://a', false), 'stale-failure-ignore');
+  // Switched page (same view) or view (same URL) mid-flight is equally stale.
+  assert.strictEqual(classifyEmbeddedOpenSettle('workshop-view', 'https://a', 'workshop-view', 'https://b', true), 'stale-success-hide');
+  assert.strictEqual(classifyEmbeddedOpenSettle('workshop-view', 'https://a', 'guide-view', 'https://a', false), 'stale-failure-ignore');
+  // Left and came back to the same view and page: applying is correct.
+  assert.strictEqual(classifyEmbeddedOpenSettle('guide-view', 'https://a', 'guide-view', 'https://a', true), 'apply');
 });
 
 test('static integrity of index.html, app.js, tauri-adapter.js, en.json, and zh.json', () => {
