@@ -40,6 +40,7 @@ const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').con
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
 const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback;
 const { sanitizeCrashPath } = require('../renderer/dist/beep-core.cjs').extensions;
+const { stripInlineMd, parseReleaseNoteLine } = require('../renderer/dist/beep-core.cjs').settingsUpdate;
 
 function test(name, fn) {
   try {
@@ -1267,6 +1268,66 @@ test('sanitizeCrashPath uses the feedback scrubber for every profile shape', () 
   }
 });
 
+
+
+test('stripInlineMd keeps code spans, spaced asterisks and snake_case literal', () => {
+  const cases = [
+    // Code spans are literal: markup inside must survive verbatim.
+    ['use `**force**` flag', 'use **force** flag'],
+    ['see `[x](y)` syntax', 'see [x](y) syntax'],
+    ['run ``a ` b`` now', 'run a ` b now'],
+    // An unmatched backtick run is literal text, not a shorter code span.
+    ['``unclosed ` single', '``unclosed ` single'],
+    // A spaced * is multiplication, not italic; _/__ do not open intraword.
+    ['grid 2 * 3 * 4 cells', 'grid 2 * 3 * 4 cells'],
+    ['call foo__bar__baz()', 'call foo__bar__baz()'],
+    ['set foo_bar_baz now', 'set foo_bar_baz now'],
+    // Images keep alt text, links tolerate balanced parens and titles.
+    ['![screenshot](https://example.com/a.png) added', 'screenshot added'],
+    ['![](https://example.com/a.png)', ''],
+    ['[wiki](https://en.wikipedia.org/wiki/A_(b))', 'wiki'],
+    ['[docs](https://example.com "Title")', 'docs'],
+    ['~~old path~~ new path', 'old path new path'],
+    ['see <https://example.com/x>', 'see https://example.com/x'],
+    ['mail <a@b.example>', 'mail a@b.example'],
+    [String.raw`literal \*not italic\*`, 'literal *not italic*'],
+    ['Tom &amp; Jerry &lt;3 &#39;ok&#x27;', "Tom & Jerry <3 'ok'"],
+    ['&amp;lt; stays', '&lt; stays'],
+    // Healthy emphasis/link/code forms strip exactly as before.
+    ['**Fixed** crash', 'Fixed crash'],
+    ['*Fixed* crash', 'Fixed crash'],
+    ['_Fixed_ crash', 'Fixed crash'],
+    ['__Fixed__ crash', 'Fixed crash'],
+    ['***Fixed*** crash', 'Fixed crash'],
+    ['**a *b* c**', 'a b c'],
+    ['run `beep --check`', 'run beep --check'],
+    ['[release](https://example.com)', 'release'],
+    ['plain text 1.5x faster', 'plain text 1.5x faster'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.strictEqual(stripInlineMd(input), expected, input);
+  }
+});
+
+test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and heading lines', () => {
+  const cases = [
+    ['- fix a', { kind: 'bullet', text: 'fix a' }],
+    ['* fix a', { kind: 'bullet', text: 'fix a' }],
+    ['+ fix a', { kind: 'bullet', text: 'fix a' }],
+    ['1. fix a', { kind: 'bullet', text: 'fix a' }],
+    ['2) fix a', { kind: 'bullet', text: 'fix a' }],
+    ['- [ ] todo', { kind: 'bullet', text: 'todo' }],
+    ['- [x] done', { kind: 'bullet', text: 'done' }],
+    ['## Changes', { kind: 'head', text: 'Changes' }],
+    // Healthy non-list lines stay text.
+    ['1.5x faster now', { kind: 'text', text: '1.5x faster now' }],
+    ['v1.8.2 notes', { kind: 'text', text: 'v1.8.2 notes' }],
+    ['#hashtag', { kind: 'text', text: '#hashtag' }],
+  ];
+  for (const [input, expected] of cases) {
+    assert.deepStrictEqual(parseReleaseNoteLine(input), expected, input);
+  }
+});
 
 // Async: rapid language switches must be latest-request-wins. The older
 // locale file resolving last must not overwrite the newer choice (which
