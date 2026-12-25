@@ -14,6 +14,23 @@ export const SUPPORTED_LOCALES: Record<string, string> = {
   zh: '中文',
 };
 
+/**
+ * Map an arbitrary language tag to a shipped locale file. Saved config
+ * values are not guaranteed to be bare codes: BCP 47 tags from the OS or
+ * browser (`zh-CN`, `en-US`, `pt-BR`), POSIX forms (`zh_CN.UTF-8`), and
+ * case/whitespace variants all name a supported language, but fetching
+ * `locales/zh-CN.json` misses and silently renders English while
+ * `currentLocale` claims Chinese. Only the primary language subtag
+ * matters here — every shipped locale is a bare language code.
+ */
+export function normalizeLocale(locale: string | null | undefined): string {
+  const primary = String(locale || '')
+    .trim()
+    .toLowerCase()
+    .split(/[-_.@]/)[0];
+  return Object.prototype.hasOwnProperty.call(SUPPORTED_LOCALES, primary) ? primary : 'en';
+}
+
 let currentLocale = 'en';
 let strings: Record<string, string> = {};
 let fallbackStrings: Record<string, string> = {};
@@ -44,7 +61,8 @@ function loadFallback(): Promise<Record<string, string>> {
   return fallbackPromise;
 }
 
-async function applyLocale(locale: string): Promise<void> {
+async function applyLocale(rawLocale: string): Promise<void> {
+  const locale = normalizeLocale(rawLocale);
   const seq = ++localeRequestSeq;
   currentLocale = locale;
   const [fallback, loaded] = await Promise.all([

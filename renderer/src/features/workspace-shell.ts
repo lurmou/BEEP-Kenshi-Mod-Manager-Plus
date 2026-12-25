@@ -2,7 +2,7 @@
 // Steam Symlinks & ReKenshi Junctions, Default Categories, Language Switching & App Bootstrap
 // Extracted from renderer/app.js (Batch 3G)
 
-import { initI18n, setLocale, t } from '../lib/i18n';
+import { initI18n, normalizeLocale, setLocale, t } from '../lib/i18n';
 import {
   arraysEqual,
   dedupePrimaryMods,
@@ -1283,7 +1283,8 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
 
   let languageChangeSeq = 0;
 
-  async function changeLanguage(locale: string): Promise<void> {
+  async function changeLanguage(rawLocale: string): Promise<void> {
+    const locale = normalizeLocale(rawLocale);
     const seq = ++languageChangeSeq;
     await setLocale(locale);
     // A newer switch started while this locale file loaded: it owns the
@@ -1323,7 +1324,7 @@ export function installWorkspaceShellFeature(deps: WorkspaceShellDeps) {
     const cfg = await window.api.getConfig();
     deps.setConfig(cfg);
 
-    const savedLang = (cfg && cfg.language) || 'en';
+    const savedLang = normalizeLocale(cfg && cfg.language);
     await initI18n(savedLang);
     syncLangSelects(savedLang);
     void syncUpdateBtnVersion();

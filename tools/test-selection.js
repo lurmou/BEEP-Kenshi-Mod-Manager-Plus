@@ -34,7 +34,7 @@ const {
 } = require('../renderer/quick-sort.js');
 const { parseImportedModList } = require('../renderer/dist/beep-core.cjs').modListIO;
 const { getWorkshopId, parseAiResponseText } = require('../renderer/dist/beep-core.cjs').aiSort;
-const { t: translate, setLocale, getCurrentLocale } = require('../renderer/dist/beep-core.cjs').i18n;
+const { t: translate, setLocale, getCurrentLocale, normalizeLocale } = require('../renderer/dist/beep-core.cjs').i18n;
 const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
@@ -965,6 +965,35 @@ test('i18n t() inserts parameter values literally, without $-pattern or placehol
   assert.strictEqual(translate('{name} / {name}', { name: '$&' }), '$& / $&');
   // A placeholder inside a value is not re-expanded by a later parameter.
   assert.strictEqual(translate('{name}: {count} mods', { name: '{count}', count: 3 }), '{count}: 3 mods');
+});
+
+test('normalizeLocale maps BCP 47 / POSIX language tags to shipped locale files', () => {
+  // Healthy paths: bare supported codes pass through unchanged.
+  for (const code of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pl', 'pt', 'ru', 'tr', 'zh']) {
+    assert.strictEqual(normalizeLocale(code), code);
+  }
+  // Region/script subtags, underscore and POSIX forms, case and padding:
+  // these used to fetch locales/<tag>.json, miss, and silently render
+  // English while currentLocale claimed the requested language.
+  assert.strictEqual(normalizeLocale('zh-CN'), 'zh');
+  assert.strictEqual(normalizeLocale('zh-TW'), 'zh');
+  assert.strictEqual(normalizeLocale('zh-Hant-TW'), 'zh');
+  assert.strictEqual(normalizeLocale('zh_CN.UTF-8'), 'zh');
+  assert.strictEqual(normalizeLocale('en-US'), 'en');
+  assert.strictEqual(normalizeLocale('pt-BR'), 'pt');
+  assert.strictEqual(normalizeLocale('de-DE'), 'de');
+  assert.strictEqual(normalizeLocale('fr_FR'), 'fr');
+  assert.strictEqual(normalizeLocale('ko-KR'), 'ko');
+  assert.strictEqual(normalizeLocale('JA'), 'ja');
+  assert.strictEqual(normalizeLocale(' ja '), 'ja');
+  // Unsupported or empty values fall back to English, never to a
+  // nonexistent locale file.
+  assert.strictEqual(normalizeLocale('it'), 'en');
+  assert.strictEqual(normalizeLocale('it-IT'), 'en');
+  assert.strictEqual(normalizeLocale(''), 'en');
+  assert.strictEqual(normalizeLocale(null), 'en');
+  assert.strictEqual(normalizeLocale(undefined), 'en');
+  assert.strictEqual(normalizeLocale('constructor'), 'en');
 });
 
 test('zone map group winner is the highest load order, not the last conflict processed', () => {
