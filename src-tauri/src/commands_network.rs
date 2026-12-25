@@ -449,39 +449,93 @@ fn percent_encode_query(s: &str) -> String {
     out
 }
 
+/// The character an HTML numeric character reference stands for. The value
+/// is not the code point verbatim: 0, surrogates and anything above
+/// U+10FFFF decode to U+FFFD, 0x0D decodes to LF, and the C1 range
+/// 0x80..=0x9F is remapped through Windows-1252 (`&#128;` is the euro
+/// sign, `&#150;` an en dash; five values have no mapping and stay control
+/// characters). Passing the number through `char::from_u32` instead put a
+/// NUL into Workshop titles for `&#0;`, leaked the literal reference for
+/// surrogates, and left C1 controls where the page shows punctuation.
+fn numeric_reference_char(entity: &str) -> Option<char> {
+    let (digits, radix) = match entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
+        Some(hex) => (hex, 16),
+        None => (entity.strip_prefix('#')?, 10),
+    };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    // Saturating accumulation: arbitrarily long digit strings (or long
+    // leading-zero runs) must not overflow into a parse failure that leaks
+    // the literal reference into the title.
+    let mut value: u32 = 0;
+    for c in digits.chars() {
+        let digit = c.to_digit(radix)?;
+        value = value
+            .saturating_mul(radix)
+            .saturating_add(digit)
+            .min(0x11_0000);
+    }
+    const WINDOWS_1252_C1: [u32; 32] = [
+        0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
+        0x0152, 0, 0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC,
+        0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
+    ];
+    let mapped = match value {
+        0 | 0xD800..=0xDFFF => 0xFFFD,
+        0x0D => 0x0A,
+        0x80..=0x9F => {
+            let repaired = WINDOWS_1252_C1[(value - 0x80) as usize];
+            if repaired == 0 {
+                value
+            } else {
+                repaired
+            }
+        }
+        v if v > 0x10_FFFF => 0xFFFD,
+        v => v,
+    };
+    char::from_u32(mapped)
+}
+
 fn decode_html_entities(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         rest = &rest[amp..];
-        if let Some(semi) = rest.find(';') {
-            let entity = &rest[1..semi];
-            let decoded = match entity {
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "quot" => Some('"'),
-                "apos" | "#39" | "#x27" | "#X27" => Some('\''),
+        // A reference candidate is an alphanumeric/`#` run closed by `;`.
+        // Scanning to the next `;` however far away let a bare `&` pair
+        // with a semicolon sentences later; bounding the candidate keeps
+        // literal ampersands literal and the scan linear.
+        let candidate_len = rest[1..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
+            .unwrap_or(rest.len() - 1);
+        let entity = &rest[1..1 + candidate_len];
+        let closed = rest[1 + candidate_len..].starts_with(';');
+        let decoded = if closed && !entity.is_empty() {
+            match entity {
+                // AMP/LT/GT/QUOT are the uppercase forms the HTML standard
+                // defines; APOS/NBSP have no uppercase form and stay literal.
+                "amp" | "AMP" => Some('&'),
+                "lt" | "LT" => Some('<'),
+                "gt" | "GT" => Some('>'),
+                "quot" | "QUOT" => Some('"'),
+                "apos" => Some('\''),
                 "nbsp" => Some(' '),
-                _ if entity.starts_with('#') => {
-                    let num = if let Some(hex) = entity
-                        .strip_prefix("#x")
-                        .or_else(|| entity.strip_prefix("#X"))
-                    {
-                        u32::from_str_radix(hex, 16).ok()
-                    } else {
-                        entity[1..].parse::<u32>().ok()
-                    };
-                    num.and_then(char::from_u32)
-                }
+                _ if entity.starts_with('#') => numeric_reference_char(entity),
                 _ => None,
-            };
-            if let Some(ch) = decoded {
-                out.push(ch);
-                rest = &rest[semi + 1..];
-                continue;
             }
+        } else {
+            None
+        };
+        if let Some(ch) = decoded {
+            out.push(ch);
+            rest = &rest[candidate_len + 2..];
+            continue;
         }
         out.push('&');
         rest = &rest[1..];
@@ -1124,6 +1178,39 @@ mod tests {
             Some("2983145281".to_string())
         );
         assert_eq!(parse_steam_collection_id("not-a-url"), None);
+    }
+
+    #[test]
+    fn decode_html_entities_follows_numeric_reference_rules() {
+        // Healthy forms keep decoding exactly as before.
+        assert_eq!(decode_html_entities("Tom &amp; Jerry"), "Tom & Jerry");
+        assert_eq!(decode_html_entities("&#65;&#x42;&#X43;"), "ABC");
+        assert_eq!(decode_html_entities("It&#39;s &quot;fine&quot;"), "It's \"fine\"");
+        assert_eq!(decode_html_entities("a&nbsp;b"), "a b");
+        assert_eq!(decode_html_entities("&#0000000000000000065;"), "A");
+        // Numeric values are not code points verbatim: 0, surrogates and
+        // out-of-range values become U+FFFD instead of a NUL in the title
+        // or the literal reference leaking through.
+        assert_eq!(decode_html_entities("A &#0; B"), "A \u{FFFD} B");
+        assert_eq!(decode_html_entities("&#xD800;"), "\u{FFFD}");
+        assert_eq!(decode_html_entities("&#1114112;"), "\u{FFFD}");
+        assert_eq!(decode_html_entities("&#99999999999999999999;"), "\u{FFFD}");
+        assert_eq!(decode_html_entities("&#13;"), "\n");
+        // The C1 range reads as Windows-1252; the five unmapped values
+        // stay control characters.
+        assert_eq!(decode_html_entities("&#128;"), "\u{20AC}");
+        assert_eq!(decode_html_entities("&#150;"), "\u{2013}");
+        assert_eq!(decode_html_entities("&#129;"), "\u{0081}");
+        // Uppercase forms the standard defines decode; undefined ones and
+        // unknown or malformed references stay literal, and a bare
+        // ampersand never pairs with a distant semicolon.
+        assert_eq!(decode_html_entities("&AMP;&LT;&GT;&QUOT;"), "&<>\"");
+        assert_eq!(decode_html_entities("&APOS;&NBSP;"), "&APOS;&NBSP;");
+        assert_eq!(decode_html_entities("&unknown;"), "&unknown;");
+        assert_eq!(decode_html_entities("&#; &#x; &#65x;"), "&#; &#x; &#65x;");
+        assert_eq!(decode_html_entities("A & B; C"), "A & B; C");
+        assert_eq!(decode_html_entities("&foo&amp;"), "&foo&");
+        assert_eq!(decode_html_entities("no entities"), "no entities");
     }
 
     #[test]
