@@ -8,8 +8,9 @@ const ROOT = path.resolve(__dirname, '..');
 const LOCALES_DIR = path.join(ROOT, 'renderer', 'locales');
 const HTML_PATH = path.join(ROOT, 'renderer', 'index.html');
 const APP_JS_PATH = path.join(ROOT, 'renderer', 'app.js');
+const SRC_DIR = path.join(ROOT, 'renderer', 'src');
 
-// Keys built dynamically in app.js: t(`deps.status.${status}`), t('zoneMap.' + zoneLayer).
+// Keys built dynamically in the renderer sources: t(`deps.status.${status}`), t('zoneMap.' + zoneLayer).
 // Every dynamic prefix used in code must be declared here with its full suffix set,
 // so removing/renaming one of those keys from the locales fails this check instead
 // of silently rendering the raw key at runtime.
@@ -72,41 +73,58 @@ function main() {
 
   // 1. Verify HTML data-i18n* and JS t('...') keys exist in en.json
   const html = fs.readFileSync(HTML_PATH, 'utf8');
-  const js = fs.readFileSync(APP_JS_PATH, 'utf8');
   const missingInEn = new Set();
   for (const m of html.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
     if (!(m[1] in en)) missingInEn.add(`HTML:${m[1]}`);
   }
-  for (const m of js.matchAll(/\bt\(\s*['"]([a-zA-Z0-9_.-]+)['"]\s*[,)]/g)) {
-    if (!m[1].endsWith('.') && !(m[1] in en)) missingInEn.add(`JS:${m[1]}`);
-  }
-  // t(cond ? 'key.a' : 'key.b') — neither branch matches the plain t('...') scan.
-  for (const m of js.matchAll(/\bt\([^'")]*\?\s*'([a-zA-Z0-9_.-]+)'\s*:\s*'([a-zA-Z0-9_.-]+)'/g)) {
-    for (const key of [m[1], m[2]]) {
-      if (!(key in en)) missingInEn.add(`JS-ternary:${key}`);
+  // The strict-TS migration moved nearly every t() call out of app.js into
+  // renderer/src/**/*.ts (app.js itself has none left), so scanning only
+  // app.js checked almost nothing: a key referenced solely from TS could be
+  // missing from every locale and still pass, rendering the raw key at
+  // runtime (modal.close shipped that way). Scan every renderer source.
+  const sourceFiles = [APP_JS_PATH];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.ts')) sourceFiles.push(full);
     }
-  }
-  // Keys referenced through metadata tables: { key: '...', placeholderKey: '...' }
-  for (const m of js.matchAll(/\b(?:key|placeholderKey|labelKey|titleKey|reasonKey)\s*:\s*'([a-zA-Z0-9_.-]+)'/g)) {
-    if (!(m[1] in en)) missingInEn.add(`JS-meta:${m[1]}`);
-  }
-  // data-i18n attributes built inside JS template strings.
-  for (const m of js.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
-    if (!(m[1] in en)) missingInEn.add(`JS-html:${m[1]}`);
-  }
-  // Dynamic prefixes: t('prefix.' + x) and t(`prefix.${x}`) must be declared
-  // in DYNAMIC_KEY_SUFFIXES, and every declared suffix must exist in en.json.
+  };
+  walk(SRC_DIR);
   const dynamicPrefixes = new Set();
-  for (const m of js.matchAll(/\bt\(\s*'([a-zA-Z0-9_.-]+\.)'\s*\+/g)) dynamicPrefixes.add(m[1]);
-  for (const m of js.matchAll(/\bt\(`([a-zA-Z0-9_.-]+\.)\$\{/g)) dynamicPrefixes.add(m[1]);
+  for (const file of sourceFiles) {
+    const js = fs.readFileSync(file, 'utf8');
+    const label = path.relative(ROOT, file);
+    for (const m of js.matchAll(/\bt\(\s*['"]([a-zA-Z0-9_.-]+)['"]\s*[,)]/g)) {
+      if (!m[1].endsWith('.') && !(m[1] in en)) missingInEn.add(`${label}:${m[1]}`);
+    }
+    // t(cond ? 'key.a' : 'key.b') — neither branch matches the plain t('...') scan.
+    for (const m of js.matchAll(/\bt\([^'")]*\?\s*'([a-zA-Z0-9_.-]+)'\s*:\s*'([a-zA-Z0-9_.-]+)'/g)) {
+      for (const key of [m[1], m[2]]) {
+        if (!(key in en)) missingInEn.add(`${label}-ternary:${key}`);
+      }
+    }
+    // Keys referenced through metadata tables: { key: '...', placeholderKey: '...' }
+    for (const m of js.matchAll(/\b(?:key|placeholderKey|labelKey|titleKey|reasonKey)\s*:\s*'([a-zA-Z0-9_.-]+)'/g)) {
+      if (!(m[1] in en)) missingInEn.add(`${label}-meta:${m[1]}`);
+    }
+    // data-i18n attributes built inside JS template strings.
+    for (const m of js.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
+      if (!(m[1] in en)) missingInEn.add(`${label}-html:${m[1]}`);
+    }
+    // Dynamic prefixes: t('prefix.' + x) and t(`prefix.${x}`) must be declared
+    // in DYNAMIC_KEY_SUFFIXES, and every declared suffix must exist in en.json.
+    for (const m of js.matchAll(/\bt\(\s*'([a-zA-Z0-9_.-]+\.)'\s*\+/g)) dynamicPrefixes.add(m[1]);
+    for (const m of js.matchAll(/\bt\(`([a-zA-Z0-9_.-]+\.)\$\{/g)) dynamicPrefixes.add(m[1]);
+  }
   for (const prefix of dynamicPrefixes) {
     const suffixes = DYNAMIC_KEY_SUFFIXES[prefix];
     if (!suffixes) {
-      missingInEn.add(`JS-dynamic-undeclared:${prefix}* (declare suffixes in tools/check-locales.js)`);
+      missingInEn.add(`dynamic-undeclared:${prefix}* (declare suffixes in tools/check-locales.js)`);
       continue;
     }
     for (const suffix of suffixes) {
-      if (!(`${prefix}${suffix}` in en)) missingInEn.add(`JS-dynamic:${prefix}${suffix}`);
+      if (!(`${prefix}${suffix}` in en)) missingInEn.add(`dynamic:${prefix}${suffix}`);
     }
   }
   if (missingInEn.size > 0) {

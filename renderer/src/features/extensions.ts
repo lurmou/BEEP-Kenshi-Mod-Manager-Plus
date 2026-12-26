@@ -1808,7 +1808,7 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'btn';
-    closeBtn.textContent = t('modal.close');
+    closeBtn.textContent = t('health.close');
 
     function close(): void {
       document.removeEventListener('keydown', onKey);
