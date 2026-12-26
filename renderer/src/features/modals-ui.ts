@@ -30,7 +30,30 @@ export async function withBusyButton<T>(
   }
 }
 
+// showInputModal and showConfirmModal share one DOM overlay (same title,
+// input, and OK/cancel buttons). Opening one while the other is up — e.g.
+// the window close guard firing while a rename input is open — overwrites
+// the title, hides the input, and stacks a second set of click listeners on
+// the same buttons, so one click resolves BOTH promises: the rename is
+// submitted and the app saves-and-exits on a single confirmation the user
+// only saw once. Serialize them: a later modal opens only after the
+// current one settles. A rejected modal must not jam the queue.
+let sharedModalTail: Promise<void> = Promise.resolve();
+
+export function enqueueSharedModal<T>(open: () => Promise<T>): Promise<T> {
+  const run = sharedModalTail.then(open, open);
+  sharedModalTail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 export function showInputModal(title: string, defaultValue?: string): Promise<string | null> {
+  return enqueueSharedModal(() => openInputModal(title, defaultValue));
+}
+
+function openInputModal(title: string, defaultValue?: string): Promise<string | null> {
   return new Promise((resolve) => {
     const overlay = document.getElementById('input-modal');
     const input = document.getElementById('input-modal-input') as HTMLInputElement | null;
@@ -95,6 +118,14 @@ export function showInputModal(title: string, defaultValue?: string): Promise<st
 }
 
 export function showConfirmModal(
+  title: string,
+  danger = false,
+  opts: ConfirmModalOptions | null = null,
+): Promise<boolean | 'extra'> {
+  return enqueueSharedModal(() => openConfirmModal(title, danger, opts));
+}
+
+function openConfirmModal(
   title: string,
   danger = false,
   opts: ConfirmModalOptions | null = null,
