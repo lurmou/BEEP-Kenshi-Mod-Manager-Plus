@@ -42,6 +42,7 @@ const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback
 const { sanitizeCrashPath } = require('../renderer/dist/beep-core.cjs').extensions;
 const { stripInlineMd, parseReleaseNoteLine } = require('../renderer/dist/beep-core.cjs').settingsUpdate;
 const { classifyEmbeddedOpenSettle } = require('../renderer/dist/beep-core.cjs').embeddedPanel;
+const { enqueueSharedModal } = require('../renderer/dist/beep-core.cjs').modalsUI;
 
 function test(name, fn) {
   try {
@@ -1435,6 +1436,48 @@ test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and headi
   }
 })().catch((err) => {
   console.error('not ok - setLocale latest-request-wins');
+  console.error(err);
+  process.exit(1);
+});
+
+
+// Async: input/confirm modals share one DOM overlay, so a second modal
+// (e.g. the close guard) opening while the first is up must wait its turn;
+// otherwise one click resolves both promises.
+(async () => {
+  const order = [];
+  let releaseFirst;
+  const gate = new Promise((resolve) => { releaseFirst = resolve; });
+  const first = enqueueSharedModal(async () => {
+    order.push('first-start');
+    await gate;
+    order.push('first-end');
+    return 'first';
+  });
+  const second = enqueueSharedModal(async () => {
+    order.push('second-start');
+    return 'second';
+  });
+  const third = enqueueSharedModal(async () => {
+    order.push('third-start');
+    return 'third';
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepStrictEqual(order, ['first-start'], 'later modals must not open while one is up');
+  releaseFirst();
+  assert.strictEqual(await first, 'first');
+  assert.strictEqual(await second, 'second');
+  assert.strictEqual(await third, 'third');
+  assert.deepStrictEqual(order, ['first-start', 'first-end', 'second-start', 'third-start']);
+  // A rejected modal does not jam the queue for the next one.
+  const rejected = enqueueSharedModal(async () => { throw new Error('boom'); }).catch(() => 'caught');
+  assert.strictEqual(await rejected, 'caught');
+  assert.strictEqual(await enqueueSharedModal(async () => 'after'), 'after');
+  // Healthy path: a single modal opens and resolves as before.
+  assert.strictEqual(await enqueueSharedModal(async () => 42), 42);
+  console.log('ok - shared input/confirm modals are serialized FIFO');
+})().catch((err) => {
+  console.error('not ok - shared modal serialization');
   console.error(err);
   process.exit(1);
 });
