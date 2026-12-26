@@ -625,6 +625,23 @@ test('modMatchesQuery matches canonically equivalent and compatibility spellings
   assert.strictEqual(modMatchesQuery(mod, '  ', notes), true);
 });
 
+test('modMatchesQuery collapses whitespace runs on both sides (double space, tab, note newline)', () => {
+  const mod = { filename: 'Foo Bar.mod', displayName: 'Foo Bar', author: 'A\tB', source: 'local', active: true };
+  const notes = { 'Foo Bar.mod': 'load after\ncore patch' };
+  // Query-side runs: pasted double space / tab / ideographic space.
+  assert.strictEqual(modMatchesQuery(mod, 'foo  bar', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'foo\tbar', notes), true);
+  assert.strictEqual(modMatchesQuery(mod, 'foo\u3000bar', notes), true);
+  // Text-side runs: tab in author, newline inside a note.
+  assert.strictEqual(modMatchesQuery(mod, 'a b', notes, 'author'), true);
+  assert.strictEqual(modMatchesQuery(mod, 'after core', notes, 'note'), true);
+  assert.strictEqual(normalizeSearchText('a \t\n b'), 'a b');
+  // Healthy paths unchanged: no-space text still does not match a spaced
+  // query, and plain non-matches stay non-matches.
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: 'FooBar', filename: 'FooBar.mod' }, 'foo bar', {}), false);
+  assert.strictEqual(modMatchesQuery(mod, 'foo baz', notes), false);
+});
+
 test('modMatchesFacet evaluates all board filter facets including has-note cleanly', () => {
   const steamMod = {
     filename: 'Dark UI.mod',
