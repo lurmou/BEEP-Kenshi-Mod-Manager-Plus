@@ -317,10 +317,18 @@ export function computeImportedDiffActiveRemovals(
  * "Cafe\u0301" vs a typed "Caf\u00e9") and compatibility forms
  * (full-width Latin, the ﬁ ligature) are the same text to the user, but
  * a raw `toLowerCase().includes()` treats them as different strings and
- * the mod silently disappears from search results.
+ * the mod silently disappears from search results. Whitespace runs are
+ * part of the same canonical form: a query pasted with a double space or
+ * a tab, and a note whose words are split by a newline, name the same
+ * text as the single-spaced spelling, so every run collapses to one
+ * space on both sides (NFKC already folds NBSP/ideographic space to a
+ * plain space; tabs and line breaks it leaves alone).
  */
 export function normalizeSearchText(value: string | null | undefined): string {
-  return String(value || '').normalize('NFKC').toLowerCase();
+  return String(value || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
 }
 
 export function modMatchesQuery(
