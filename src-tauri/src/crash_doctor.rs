@@ -326,14 +326,28 @@ fn parse_minidump(data: &[u8]) -> Option<MinidumpSummary> {
     let mut rsp_opt: Option<u64> = None;
 
     for i in 0..num_streams {
-        let dir_off = stream_dir_rva.checked_add(i.checked_mul(12)?)?;
-        let stype = read_u32_le(data, dir_off)?;
-        let srva = read_u32_le(data, dir_off + 8)? as usize;
+        // A truncated or corrupt stream directory must not discard the
+        // streams already parsed: entries are sequential, so an unreadable
+        // entry means every later one is unreadable too — stop there and
+        // keep the partial summary instead of failing the whole dump.
+        let Some(dir_off) = stream_dir_rva.checked_add(i.saturating_mul(12)) else {
+            break;
+        };
+        let (Some(stype), Some(srva)) = (
+            read_u32_le(data, dir_off),
+            read_u32_le(data, dir_off + 8).map(|v| v as usize),
+        ) else {
+            break;
+        };
 
         match stype {
             4 => {
                 // ModuleListStream
-                let count = read_u32_le(data, srva)? as usize;
+                // An out-of-range stream RVA skips only this stream; the
+                // remaining streams still carry usable diagnosis data.
+                let Some(count) = read_u32_le(data, srva).map(|v| v as usize) else {
+                    continue;
+                };
                 let mut off = srva + 4;
                 for _ in 0..count {
                     let base = match read_u64_le(data, off) {
@@ -367,7 +381,11 @@ fn parse_minidump(data: &[u8]) -> Option<MinidumpSummary> {
             }
             5 => {
                 // MemoryListStream
-                let count = read_u32_le(data, srva)? as usize;
+                // An out-of-range stream RVA skips only this stream; the
+                // remaining streams still carry usable diagnosis data.
+                let Some(count) = read_u32_le(data, srva).map(|v| v as usize) else {
+                    continue;
+                };
                 let mut off = srva + 4;
                 for _ in 0..count {
                     let start = match read_u64_le(data, off) {
@@ -1107,5 +1125,42 @@ mod tests {
         ] {
             assert_eq!(sanitize_log_line(raw), raw);
         }
+    }
+
+    #[test]
+    fn parse_minidump_keeps_good_streams_when_one_stream_is_corrupt() {
+        let base = 0x1_0000_0000u64;
+        // Healthy control: all three streams parse.
+        let healthy = build_synthetic_minidump(r"C:\mods\Foo\foo.dll", base, 0x1000);
+        let summary = parse_minidump(&healthy).expect("healthy dump must parse");
+        assert_eq!(summary.exception_code, 0xE06D7363);
+        assert_eq!(summary.exception_module.as_deref(), Some("foo.dll+0x1000"));
+        assert_eq!(summary.stack_hits.len(), 1);
+
+        // Inflated stream count: directory entries past EOF stop the scan,
+        // the three real streams survive.
+        let mut inflated = healthy.clone();
+        inflated[8..12].copy_from_slice(&1000u32.to_le_bytes());
+        let summary = parse_minidump(&inflated).expect("inflated count must not discard streams");
+        assert_eq!(summary.exception_code, 0xE06D7363);
+        assert_eq!(summary.stack_hits.len(), 1);
+
+        // Module stream RVA out of range: exception stream still parses,
+        // only the module attribution is lost.
+        let mut bad_module = healthy.clone();
+        bad_module[40..44].copy_from_slice(&999_999u32.to_le_bytes());
+        let summary = parse_minidump(&bad_module).expect("bad module RVA must not discard dump");
+        assert_eq!(summary.exception_code, 0xE06D7363);
+        assert!(summary.exception_module.is_none());
+        assert!(summary.stack_hits.is_empty());
+
+        // Memory stream RVA out of range: module + exception survive,
+        // only the stack scan is lost.
+        let mut bad_memory = healthy.clone();
+        bad_memory[64..68].copy_from_slice(&999_999u32.to_le_bytes());
+        let summary = parse_minidump(&bad_memory).expect("bad memory RVA must not discard dump");
+        assert_eq!(summary.exception_code, 0xE06D7363);
+        assert_eq!(summary.exception_module.as_deref(), Some("foo.dll+0x1000"));
+        assert!(summary.stack_hits.is_empty());
     }
 }
