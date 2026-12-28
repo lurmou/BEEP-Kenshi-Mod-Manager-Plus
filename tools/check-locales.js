@@ -58,6 +58,54 @@ function extractPlaceholders(str) {
   return [...new Set(matches)].sort((a, b) => a.localeCompare(b));
 }
 
+// Collect every locale key a renderer source references, in all the shapes
+// the codebase actually uses. A shape missed here is a key that can be
+// deleted from every locale while this check still passes, rendering the
+// raw key at runtime (modal.close shipped that way; the lookup-table,
+// variable-ternary and setAttribute shapes below were likewise unscanned,
+// covering 25 keys).
+function collectReferencedKeys(js, label, en, missingInEn, dynamicPrefixes) {
+  const check = (via, key) => {
+    if (!(key in en)) missingInEn.add(`${label}${via}:${key}`);
+  };
+  for (const m of js.matchAll(/\bt\(\s*['"]([a-zA-Z0-9_.-]+)['"]\s*[,)]/g)) {
+    if (!m[1].endsWith('.')) check('', m[1]);
+  }
+  // t(cond ? 'key.a' : 'key.b') — neither branch matches the plain t('...') scan.
+  for (const m of js.matchAll(/\bt\([^'")]*\?\s*'([a-zA-Z0-9_.-]+)'\s*:\s*'([a-zA-Z0-9_.-]+)'/g)) {
+    check('-ternary', m[1]);
+    check('-ternary', m[2]);
+  }
+  // Keys referenced through metadata tables: { key: '...', placeholderKey: '...' }
+  for (const m of js.matchAll(/\b(?:key|placeholderKey|labelKey|titleKey|reasonKey)\s*:\s*'([a-zA-Z0-9_.-]+)'/g)) {
+    check('-meta', m[1]);
+  }
+  // data-i18n attributes built inside JS template strings.
+  for (const m of js.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
+    check('-html', m[1]);
+  }
+  // data-i18n set programmatically: el.setAttribute('data-i18n', 'key').
+  for (const m of js.matchAll(/setAttribute\(\s*'data-i18n(?:-[a-z]+)?'\s*,\s*'([a-zA-Z0-9_.-]+)'\s*\)/g)) {
+    check('-setattr', m[1]);
+  }
+  // Keys held in lookup tables ({ ASSET: 'conflicts.typeAsset' },
+  // { 'animations': 'category.animations' }) or assigned through a variable
+  // ternary (const reasonKey = cond ? 'quickSort.reasonTag' : '...') and
+  // only later passed to t(variable): the dotted literal sits after a ':'
+  // or '?' with no t( anywhere near it. Dotted literals in those positions
+  // are locale keys in this codebase (storage keys and filenames such as
+  // 'beep.translate.targetLang' / 'mods.cfg.backup' never appear there);
+  // a future non-key dotted value in a table will fail here and needs a
+  // deliberate exception, which is the point.
+  for (const m of js.matchAll(/[?:]\s*(['"])([a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*)+)\1/g)) {
+    check('-table', m[2]);
+  }
+  // Dynamic prefixes: t('prefix.' + x) and t(`prefix.${x}`) must be declared
+  // in DYNAMIC_KEY_SUFFIXES, and every declared suffix must exist in en.json.
+  for (const m of js.matchAll(/\bt\(\s*'([a-zA-Z0-9_.-]+\.)'\s*\+/g)) dynamicPrefixes.add(m[1]);
+  for (const m of js.matchAll(/\bt\(`([a-zA-Z0-9_.-]+\.)\$\{/g)) dynamicPrefixes.add(m[1]);
+}
+
 function main() {
   const enPath = path.join(LOCALES_DIR, 'en.json');
   const enRaw = fs.readFileSync(enPath, 'utf8');
@@ -95,27 +143,7 @@ function main() {
   for (const file of sourceFiles) {
     const js = fs.readFileSync(file, 'utf8');
     const label = path.relative(ROOT, file);
-    for (const m of js.matchAll(/\bt\(\s*['"]([a-zA-Z0-9_.-]+)['"]\s*[,)]/g)) {
-      if (!m[1].endsWith('.') && !(m[1] in en)) missingInEn.add(`${label}:${m[1]}`);
-    }
-    // t(cond ? 'key.a' : 'key.b') — neither branch matches the plain t('...') scan.
-    for (const m of js.matchAll(/\bt\([^'")]*\?\s*'([a-zA-Z0-9_.-]+)'\s*:\s*'([a-zA-Z0-9_.-]+)'/g)) {
-      for (const key of [m[1], m[2]]) {
-        if (!(key in en)) missingInEn.add(`${label}-ternary:${key}`);
-      }
-    }
-    // Keys referenced through metadata tables: { key: '...', placeholderKey: '...' }
-    for (const m of js.matchAll(/\b(?:key|placeholderKey|labelKey|titleKey|reasonKey)\s*:\s*'([a-zA-Z0-9_.-]+)'/g)) {
-      if (!(m[1] in en)) missingInEn.add(`${label}-meta:${m[1]}`);
-    }
-    // data-i18n attributes built inside JS template strings.
-    for (const m of js.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
-      if (!(m[1] in en)) missingInEn.add(`${label}-html:${m[1]}`);
-    }
-    // Dynamic prefixes: t('prefix.' + x) and t(`prefix.${x}`) must be declared
-    // in DYNAMIC_KEY_SUFFIXES, and every declared suffix must exist in en.json.
-    for (const m of js.matchAll(/\bt\(\s*'([a-zA-Z0-9_.-]+\.)'\s*\+/g)) dynamicPrefixes.add(m[1]);
-    for (const m of js.matchAll(/\bt\(`([a-zA-Z0-9_.-]+\.)\$\{/g)) dynamicPrefixes.add(m[1]);
+    collectReferencedKeys(js, label, en, missingInEn, dynamicPrefixes);
   }
   for (const prefix of dynamicPrefixes) {
     const suffixes = DYNAMIC_KEY_SUFFIXES[prefix];
@@ -185,4 +213,8 @@ function main() {
   }
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { collectReferencedKeys, findDuplicateKeys, extractPlaceholders };
