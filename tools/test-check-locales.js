@@ -13,7 +13,7 @@ function scan(js, en) {
   const missing = new Set();
   const dynamicPrefixes = new Set();
   collectReferencedKeys(js, 'test.ts', en, missing, dynamicPrefixes);
-  return { missing: [...missing].sort(), dynamicPrefixes: [...dynamicPrefixes].sort() };
+  return { missing: [...missing].sort((a, b) => a.localeCompare(b)), dynamicPrefixes: [...dynamicPrefixes].sort((a, b) => a.localeCompare(b)) };
 }
 
 const EN = {
