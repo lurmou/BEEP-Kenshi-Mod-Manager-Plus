@@ -43,6 +43,7 @@ const { sanitizeCrashPath } = require('../renderer/dist/beep-core.cjs').extensio
 const { stripInlineMd, parseReleaseNoteLine } = require('../renderer/dist/beep-core.cjs').settingsUpdate;
 const { classifyEmbeddedOpenSettle } = require('../renderer/dist/beep-core.cjs').embeddedPanel;
 const { enqueueSharedModal } = require('../renderer/dist/beep-core.cjs').modalsUI;
+const { formatSubsCount } = require('../renderer/dist/beep-core.cjs').workshopImport;
 
 function test(name, fn) {
   try {
@@ -1521,7 +1522,9 @@ test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and headi
 (async () => {
   const resolvers = {};
   const payloads = {
-    en: { hello: 'Hello' },
+    // en doubles as the cached fallback strings, so it also carries the
+    // real en subscription templates for the formatSubsCount cases below.
+    en: { hello: 'Hello', 'collection.subsWan': '{val}0k', 'collection.subsK': '{val}k' },
     zh: { hello: '你好' },
     de: { hello: 'Hallo' },
   };
@@ -1554,6 +1557,43 @@ test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and headi
     assert.strictEqual(getCurrentLocale(), 'en');
     assert.strictEqual(translate('hello'), 'Hello');
     console.log('ok - setLocale is latest-request-wins under out-of-order loads');
+    // Subscription counts: myriad units only in zh/ja/ko. The old
+    // template-string guard let de/ru/pl/tr into the myriad branch,
+    // rendering 50000 as '5.00 Tsd.' (10x too small); en/es/fr/pt and
+    // zh/ja/ko were healthy controls and must stay byte-identical.
+    // Runs inside this block: both tests drive setLocale/global.fetch.
+    global.fetch = async (url) => {
+      const locale = String(url).match(/locales\/([^.]+)\.json/)[1];
+      const payload = JSON.parse(
+        fs.readFileSync(path.join(__dirname, '..', 'renderer', 'locales', `${locale}.json`), 'utf8'),
+      );
+      return { json: async () => payload };
+    };
+    const cases = {
+      en: ['999', '1.5k', '10.0k', '50.0k', '123.5k'],
+      de: ['999', '1.5 Tsd.', '10.0 Tsd.', '50.0 Tsd.', '123.5 Tsd.'],
+      es: ['999', '1.5k', '10.0k', '50.0k', '123.5k'],
+      fr: ['999', '1.5k', '10.0k', '50.0k', '123.5k'],
+      ja: ['999', '1.5k', '1.0\u4e07', '5.0\u4e07', '12.3\u4e07'],
+      ko: ['999', '1.5k', '1.0\ub9cc', '5.0\ub9cc', '12.3\ub9cc'],
+      pl: ['999', '1.5 tys.', '10.0 tys.', '50.0 tys.', '123.5 tys.'],
+      pt: ['999', '1.5k', '10.0k', '50.0k', '123.5k'],
+      ru: ['999', '1.5 \u0442\u044b\u0441.', '10.0 \u0442\u044b\u0441.', '50.0 \u0442\u044b\u0441.', '123.5 \u0442\u044b\u0441.'],
+      tr: ['999', '1.5B', '10.0B', '50.0B', '123.5B'],
+      zh: ['999', '1.5k', '1.0\u4e07', '5.0\u4e07', '12.3\u4e07'],
+    };
+    const values = [999, 1500, 10000, 50000, 123456];
+    for (const [locale, expected] of Object.entries(cases)) {
+      await setLocale(locale);
+      assert.deepStrictEqual(values.map((v) => formatSubsCount(v)), expected, locale);
+    }
+    // Bad shapes render nothing instead of 'Infinity\u4e07' / negative counts.
+    assert.strictEqual(formatSubsCount(undefined), '');
+    assert.strictEqual(formatSubsCount(0), '');
+    assert.strictEqual(formatSubsCount(-5), '');
+    assert.strictEqual(formatSubsCount(NaN), '');
+    assert.strictEqual(formatSubsCount(Infinity), '');
+    console.log('ok - formatSubsCount myriad branch is locale-gated, not template-gated');
   } finally {
     global.fetch = realFetch;
   }
