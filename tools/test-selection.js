@@ -35,7 +35,7 @@ const {
 const { parseImportedModList } = require('../renderer/dist/beep-core.cjs').modListIO;
 const { getWorkshopId, parseAiResponseText } = require('../renderer/dist/beep-core.cjs').aiSort;
 const { t: translate, setLocale, getCurrentLocale, normalizeLocale } = require('../renderer/dist/beep-core.cjs').i18n;
-const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
+const { aggregateZoneConflicts, installZoneMapModal } = require('../renderer/dist/beep-core.cjs').zoneMap;
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
 const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback;
@@ -1089,6 +1089,86 @@ test('zone map group winner is the highest load order, not the last conflict pro
   });
   assert.strictEqual(single.exterior[0].winner, 'High.mod');
   assert.strictEqual(single.interior[0].winner, 'Mid.mod');
+});
+
+test('zone map reopen after switching to interiors shows exterior groups again', () => {
+  // Minimal DOM stub: installZoneMapModal only needs element lookup,
+  // classList/style/textContent, listeners, and child appends.
+  const fakeEl = (id) => {
+    const el = {
+      id: id || '', children: [], style: {}, textContent: '', className: '',
+      clientWidth: 640, clientHeight: 640, complete: true, scrollLeft: 0, scrollTop: 0,
+      _listeners: {}, _innerHTML: '',
+      classList: {
+        _s: new Set(),
+        add(c) { this._s.add(c); },
+        remove(c) { this._s.delete(c); },
+        contains(c) { return this._s.has(c); },
+      },
+      addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+      appendChild(c) { this.children.push(c); return c; },
+      append(...cs) { this.children.push(...cs); },
+      click() { (this._listeners.click || []).forEach((fn) => fn({ target: this })); },
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return this._innerHTML; },
+      set(v) { this._innerHTML = v; if (v === '') this.children = []; },
+    });
+    return el;
+  };
+  const byId = {};
+  const prevDocument = global.document;
+  const prevWindow = global.window;
+  const prevRaf = global.requestAnimationFrame;
+  global.document = {
+    getElementById(id) { return byId[id] || (byId[id] = fakeEl(id)); },
+    createElement() { return fakeEl(''); },
+    querySelector() { return fakeEl('sidebar-title'); },
+    addEventListener() {},
+  };
+  global.window = global;
+  global.requestAnimationFrame = (cb) => cb();
+  try {
+    const conflict = (type, zx, zy) => ({
+      type, name: 'n', key: 'k', winner: 'A.mod',
+      allMods: [{ filename: 'A.mod', loadOrder: 1 }], zones: [{ zx, zy }],
+    });
+    const data = {
+      modConflicts: {
+        'A.mod': [conflict('LEVEL:EXTERIORS', 1, 2), conflict('LEVEL:INTERIORS', 9, 9)],
+      },
+    };
+    const ctl = installZoneMapModal({
+      getConflictData: () => data,
+      runConflictCheck: async () => {},
+      getConfig: () => null,
+      getMapZoomSpeed: () => 0.1,
+    });
+    const overlayLabels = () =>
+      byId['zone-map-overlays'].children.map((c) => c.children[0] && c.children[0].textContent);
+    const layerBtn = byId['zone-layer-btn'];
+
+    // Healthy path: first open shows the exterior group.
+    ctl.open();
+    assert.deepStrictEqual(overlayLabels(), ['1,2 (1)']);
+    // Switching layers shows the interior group.
+    layerBtn.click();
+    assert.deepStrictEqual(overlayLabels(), ['9,9 (1)']);
+    // Reopening resets to exteriors: the button label and the rendered
+    // groups must agree (previously the interior groups stayed on screen
+    // under an "exterior" label).
+    ctl.close();
+    ctl.open();
+    assert.strictEqual(layerBtn.textContent, translate('zoneMap.exterior'));
+    assert.deepStrictEqual(overlayLabels(), ['1,2 (1)']);
+    // And the toggle still reaches interiors from the reset state.
+    layerBtn.click();
+    assert.deepStrictEqual(overlayLabels(), ['9,9 (1)']);
+  } finally {
+    global.document = prevDocument;
+    global.window = prevWindow;
+    global.requestAnimationFrame = prevRaf;
+  }
 });
 
 test('applyActiveModSet keeps ignored mods inactive when restoring a saved active set', () => {

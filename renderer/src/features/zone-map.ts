@@ -731,6 +731,11 @@ export function installZoneMapModal(deps: ZoneMapDeps): ZoneMapController {
     const aggregated = aggregateZoneConflicts(conflictData.modConflicts);
     allZoneConflicts.exterior = aggregated.exterior;
     allZoneConflicts.interior = aggregated.interior;
+    // Reset the layer before picking the visible groups: reading
+    // allZoneConflicts[zoneLayer] first kept the previous session's
+    // interior groups on screen while the layer button already read
+    // "exterior" after a reopen.
+    zoneLayer = 'exterior';
     zoneConflicts = allZoneConflicts[zoneLayer];
     allModEdits = conflictData.perModEdits || {};
 
@@ -742,7 +747,6 @@ export function installZoneMapModal(deps: ZoneMapDeps): ZoneMapController {
     }
     selectedZoneKey = focusKey;
     showAllZones = true;
-    zoneLayer = 'exterior';
     if (zoneShowAllBtn) zoneShowAllBtn.textContent = t('zoneMap.hideAll');
     if (zoneLayerBtn) zoneLayerBtn.textContent = t('zoneMap.exterior');
 
