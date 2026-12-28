@@ -417,6 +417,32 @@ test('parseAiResponseText accepts drifted category headers and filename forms', 
   assert.deepStrictEqual(r.unknownCategories, ['Nope]X']);
   assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
 
+  // A filename that itself looks like a list marker is matched whole, not
+  // stripped into a different (missing) name; real list markers around a
+  // plain filename still strip, and a numbered ghost still reports the
+  // stripped name.
+  const markerMods = [
+    { filename: '1.5x Overhaul.mod' },
+    { filename: '- Foo.mod' },
+    { filename: '+ Bar.mod' },
+    { filename: '[x] Baz.mod' },
+    { filename: "'Tis.mod" },
+    { filename: 'Fix.mod' },
+  ];
+  const parseMarker = (text) => parseAiResponseText(text, cats, [], markerMods, 'uncat');
+  r = parseMarker("[Patches]\n1.5x Overhaul.mod\n- Foo.mod\n+ Bar.mod\n[x] Baz.mod\n'Tis.mod\n");
+  assert.deepStrictEqual(r.groups.get('patch'), [
+    '1.5x Overhaul.mod',
+    '- Foo.mod',
+    '+ Bar.mod',
+    '[x] Baz.mod',
+    "'Tis.mod",
+  ]);
+  assert.deepStrictEqual(r.missing, []);
+  r = parseMarker('[Patches]\n1. Fix.mod\n- Fix.mod\n2. Ghost.mod\n');
+  assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+  assert.deepStrictEqual(r.missing, ['Ghost.mod']);
+
   // Unknown mods still report the first candidate; unknown categories are
   // still surfaced and their mods are not filed anywhere.
   r = parse('[Nope]\nFix.mod\n[Patches]\nGhost.mod\n');

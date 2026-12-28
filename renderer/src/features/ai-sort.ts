@@ -205,13 +205,23 @@ export function parseAiResponseText(
 
     if (!AI_MOD_LINE.test(line)) continue;
 
+    // A filename may itself look like a list marker ('1.5x Overhaul.mod',
+    // '- Foo.mod', '[x] Baz.mod' are all legal names): stripping first
+    // mangles it into a different name that matches nothing and is
+    // reported missing. Offer both the raw prefix and the marker-stripped
+    // prefix per '.mod' occurrence and prefer whichever names an installed
+    // mod (raw first — the line literally spells it); the missing report
+    // still uses the stripped form so '1. Ghost.mod' reports 'Ghost.mod'.
     const candidates: string[] = [];
+    const strippedCandidates: string[] = [];
     for (const m of line.matchAll(/\.mod/gi)) {
-      candidates.push(stripListMarker(line.slice(0, (m.index ?? 0) + 4)).trim());
+      const prefix = line.slice(0, (m.index ?? 0) + 4);
+      candidates.push(prefix.trim(), stripListMarker(prefix).trim());
+      strippedCandidates.push(stripListMarker(prefix).trim());
     }
     const candidate =
       candidates.find((c) => modByName.has(c) || modByName.has(c.toLowerCase())) ||
-      candidates[0] ||
+      strippedCandidates[0] ||
       '';
     if (!candidate) continue;
 
