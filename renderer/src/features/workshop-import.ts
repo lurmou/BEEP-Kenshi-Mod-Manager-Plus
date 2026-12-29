@@ -1,6 +1,6 @@
 // Steam Workshop Collection Import feature module (v1.8 TS migration, Batch 3B).
 
-import { t } from '../lib/i18n';
+import { getCurrentLocale, t } from '../lib/i18n';
 import { normalizeSearchText } from '../lib/selection';
 import type { AppConfig, BeepBridgeApi, CategoryItem, ModItem } from '../lib/types';
 import type { LoadProfile } from './profiles';
@@ -113,10 +113,17 @@ function formatUnixDate(ts: number | undefined): string {
   return `${y}-${m}-${day}`;
 }
 
-function formatSubsCount(n: number | undefined): string {
+// Only zh/ja/ko count subscriptions in myriads (万/만); every other shipped
+// locale counts in thousands. Deciding by comparing the subsWan template
+// against the English '{val}0k' string let de/ru/pl/tr through — their
+// translated '{val}0 Tsd.'-style templates differ from English, so the
+// myriad branch rendered e.g. 50000 as '5.00 Tsd.' (ten times too small).
+const MYRIAD_LOCALES = new Set(['zh', 'ja', 'ko']);
+
+export function formatSubsCount(n: number | undefined): string {
   const v = Number(n) || 0;
-  if (v <= 0) return '';
-  if (v >= 10000 && t('collection.subsWan') !== '{val}0k') {
+  if (!Number.isFinite(v) || v <= 0) return '';
+  if (v >= 10000 && MYRIAD_LOCALES.has(getCurrentLocale())) {
     return t('collection.subsWan', { val: (v / 10000).toFixed(1) });
   }
   if (v >= 1000) return t('collection.subsK', { val: (v / 1000).toFixed(1) });

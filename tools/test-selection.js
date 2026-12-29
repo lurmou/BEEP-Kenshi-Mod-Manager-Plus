@@ -35,7 +35,7 @@ const {
 const { parseImportedModList } = require('../renderer/dist/beep-core.cjs').modListIO;
 const { getWorkshopId, parseAiResponseText } = require('../renderer/dist/beep-core.cjs').aiSort;
 const { t: translate, setLocale, getCurrentLocale, normalizeLocale } = require('../renderer/dist/beep-core.cjs').i18n;
-const { aggregateZoneConflicts } = require('../renderer/dist/beep-core.cjs').zoneMap;
+const { aggregateZoneConflicts, installZoneMapModal } = require('../renderer/dist/beep-core.cjs').zoneMap;
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
 const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback;
@@ -44,6 +44,7 @@ const { stripInlineMd, parseReleaseNoteLine } = require('../renderer/dist/beep-c
 const { classifyEmbeddedOpenSettle } = require('../renderer/dist/beep-core.cjs').embeddedPanel;
 const { enqueueSharedModal } = require('../renderer/dist/beep-core.cjs').modalsUI;
 const { cloneJson } = require('../renderer/dist/beep-core.cjs').detailPanel;
+const { formatSubsCount } = require('../renderer/dist/beep-core.cjs').workshopImport;
 
 function test(name, fn) {
   try {
@@ -417,6 +418,32 @@ test('parseAiResponseText accepts drifted category headers and filename forms', 
   r = parseBracket('[Patches]\nFix.mod\n[Nope]X]\nKatana.mod\n');
   assert.deepStrictEqual(r.unknownCategories, ['Nope]X']);
   assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+
+  // A filename that itself looks like a list marker is matched whole, not
+  // stripped into a different (missing) name; real list markers around a
+  // plain filename still strip, and a numbered ghost still reports the
+  // stripped name.
+  const markerMods = [
+    { filename: '1.5x Overhaul.mod' },
+    { filename: '- Foo.mod' },
+    { filename: '+ Bar.mod' },
+    { filename: '[x] Baz.mod' },
+    { filename: "'Tis.mod" },
+    { filename: 'Fix.mod' },
+  ];
+  const parseMarker = (text) => parseAiResponseText(text, cats, [], markerMods, 'uncat');
+  r = parseMarker("[Patches]\n1.5x Overhaul.mod\n- Foo.mod\n+ Bar.mod\n[x] Baz.mod\n'Tis.mod\n");
+  assert.deepStrictEqual(r.groups.get('patch'), [
+    '1.5x Overhaul.mod',
+    '- Foo.mod',
+    '+ Bar.mod',
+    '[x] Baz.mod',
+    "'Tis.mod",
+  ]);
+  assert.deepStrictEqual(r.missing, []);
+  r = parseMarker('[Patches]\n1. Fix.mod\n- Fix.mod\n2. Ghost.mod\n');
+  assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+  assert.deepStrictEqual(r.missing, ['Ghost.mod']);
 
   // Unknown mods still report the first candidate; unknown categories are
   // still surfaced and their mods are not filed anywhere.
@@ -1092,6 +1119,86 @@ test('zone map group winner is the highest load order, not the last conflict pro
   assert.strictEqual(single.interior[0].winner, 'Mid.mod');
 });
 
+test('zone map reopen after switching to interiors shows exterior groups again', () => {
+  // Minimal DOM stub: installZoneMapModal only needs element lookup,
+  // classList/style/textContent, listeners, and child appends.
+  const fakeEl = (id) => {
+    const el = {
+      id: id || '', children: [], style: {}, textContent: '', className: '',
+      clientWidth: 640, clientHeight: 640, complete: true, scrollLeft: 0, scrollTop: 0,
+      _listeners: {}, _innerHTML: '',
+      classList: {
+        _s: new Set(),
+        add(c) { this._s.add(c); },
+        remove(c) { this._s.delete(c); },
+        contains(c) { return this._s.has(c); },
+      },
+      addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+      appendChild(c) { this.children.push(c); return c; },
+      append(...cs) { this.children.push(...cs); },
+      click() { (this._listeners.click || []).forEach((fn) => fn({ target: this })); },
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return this._innerHTML; },
+      set(v) { this._innerHTML = v; if (v === '') this.children = []; },
+    });
+    return el;
+  };
+  const byId = {};
+  const prevDocument = global.document;
+  const prevWindow = global.window;
+  const prevRaf = global.requestAnimationFrame;
+  global.document = {
+    getElementById(id) { return byId[id] || (byId[id] = fakeEl(id)); },
+    createElement() { return fakeEl(''); },
+    querySelector() { return fakeEl('sidebar-title'); },
+    addEventListener() {},
+  };
+  global.window = global;
+  global.requestAnimationFrame = (cb) => cb();
+  try {
+    const conflict = (type, zx, zy) => ({
+      type, name: 'n', key: 'k', winner: 'A.mod',
+      allMods: [{ filename: 'A.mod', loadOrder: 1 }], zones: [{ zx, zy }],
+    });
+    const data = {
+      modConflicts: {
+        'A.mod': [conflict('LEVEL:EXTERIORS', 1, 2), conflict('LEVEL:INTERIORS', 9, 9)],
+      },
+    };
+    const ctl = installZoneMapModal({
+      getConflictData: () => data,
+      runConflictCheck: async () => {},
+      getConfig: () => null,
+      getMapZoomSpeed: () => 0.1,
+    });
+    const overlayLabels = () =>
+      byId['zone-map-overlays'].children.map((c) => c.children[0] && c.children[0].textContent);
+    const layerBtn = byId['zone-layer-btn'];
+
+    // Healthy path: first open shows the exterior group.
+    ctl.open();
+    assert.deepStrictEqual(overlayLabels(), ['1,2 (1)']);
+    // Switching layers shows the interior group.
+    layerBtn.click();
+    assert.deepStrictEqual(overlayLabels(), ['9,9 (1)']);
+    // Reopening resets to exteriors: the button label and the rendered
+    // groups must agree (previously the interior groups stayed on screen
+    // under an "exterior" label).
+    ctl.close();
+    ctl.open();
+    assert.strictEqual(layerBtn.textContent, translate('zoneMap.exterior'));
+    assert.deepStrictEqual(overlayLabels(), ['1,2 (1)']);
+    // And the toggle still reaches interiors from the reset state.
+    layerBtn.click();
+    assert.deepStrictEqual(overlayLabels(), ['9,9 (1)']);
+  } finally {
+    global.document = prevDocument;
+    global.window = prevWindow;
+    global.requestAnimationFrame = prevRaf;
+  }
+});
+
 test('applyActiveModSet keeps ignored mods inactive when restoring a saved active set', () => {
   const cases = [
     // [activeFilenames, ignored, expectedActiveByFilename]
@@ -1416,7 +1523,9 @@ test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and headi
 (async () => {
   const resolvers = {};
   const payloads = {
-    en: { hello: 'Hello' },
+    // en doubles as the cached fallback strings, so it also carries the
+    // real en subscription templates for the formatSubsCount cases below.
+    en: { hello: 'Hello', 'collection.subsWan': '{val}0k', 'collection.subsK': '{val}k' },
     zh: { hello: '你好' },
     de: { hello: 'Hallo' },
   };
@@ -1449,6 +1558,43 @@ test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and headi
     assert.strictEqual(getCurrentLocale(), 'en');
     assert.strictEqual(translate('hello'), 'Hello');
     console.log('ok - setLocale is latest-request-wins under out-of-order loads');
+    // Subscription counts: myriad units only in zh/ja/ko. The old
+    // template-string guard let de/ru/pl/tr into the myriad branch,
+    // rendering 50000 as '5.00 Tsd.' (10x too small); en/es/fr/pt and
+    // zh/ja/ko were healthy controls and must stay byte-identical.
+    // Runs inside this block: both tests drive setLocale/global.fetch.
+    global.fetch = async (url) => {
+      const locale = String(url).match(/locales\/([^.]+)\.json/)[1];
+      const payload = JSON.parse(
+        fs.readFileSync(path.join(__dirname, '..', 'renderer', 'locales', `${locale}.json`), 'utf8'),
+      );
+      return { json: async () => payload };
+    };
+    const cases = {
+      en: ['999', '1.5k', '10.0k', '50.0k', '123.5k'],
+      de: ['999', '1.5 Tsd.', '10.0 Tsd.', '50.0 Tsd.', '123.5 Tsd.'],
+      es: ['999', '1.5k', '10.0k', '50.0k', '123.5k'],
+      fr: ['999', '1.5k', '10.0k', '50.0k', '123.5k'],
+      ja: ['999', '1.5k', '1.0\u4e07', '5.0\u4e07', '12.3\u4e07'],
+      ko: ['999', '1.5k', '1.0\ub9cc', '5.0\ub9cc', '12.3\ub9cc'],
+      pl: ['999', '1.5 tys.', '10.0 tys.', '50.0 tys.', '123.5 tys.'],
+      pt: ['999', '1.5k', '10.0k', '50.0k', '123.5k'],
+      ru: ['999', '1.5 \u0442\u044b\u0441.', '10.0 \u0442\u044b\u0441.', '50.0 \u0442\u044b\u0441.', '123.5 \u0442\u044b\u0441.'],
+      tr: ['999', '1.5B', '10.0B', '50.0B', '123.5B'],
+      zh: ['999', '1.5k', '1.0\u4e07', '5.0\u4e07', '12.3\u4e07'],
+    };
+    const values = [999, 1500, 10000, 50000, 123456];
+    for (const [locale, expected] of Object.entries(cases)) {
+      await setLocale(locale);
+      assert.deepStrictEqual(values.map((v) => formatSubsCount(v)), expected, locale);
+    }
+    // Bad shapes render nothing instead of 'Infinity\u4e07' / negative counts.
+    assert.strictEqual(formatSubsCount(undefined), '');
+    assert.strictEqual(formatSubsCount(0), '');
+    assert.strictEqual(formatSubsCount(-5), '');
+    assert.strictEqual(formatSubsCount(NaN), '');
+    assert.strictEqual(formatSubsCount(Infinity), '');
+    console.log('ok - formatSubsCount myriad branch is locale-gated, not template-gated');
   } finally {
     global.fetch = realFetch;
   }
