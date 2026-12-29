@@ -39,7 +39,7 @@ const { aggregateZoneConflicts, installZoneMapModal } = require('../renderer/dis
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
 const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback;
-const { sanitizeCrashPath } = require('../renderer/dist/beep-core.cjs').extensions;
+const { sanitizeCrashPath, defaultTranslateTargetLang } = require('../renderer/dist/beep-core.cjs').extensions;
 const { stripInlineMd, parseReleaseNoteLine } = require('../renderer/dist/beep-core.cjs').settingsUpdate;
 const { classifyEmbeddedOpenSettle } = require('../renderer/dist/beep-core.cjs').embeddedPanel;
 const { enqueueSharedModal } = require('../renderer/dist/beep-core.cjs').modalsUI;
@@ -1437,6 +1437,35 @@ test('scrubFeedbackText covers every profile-path root and token shape', () => {
   ];
   for (const [input, expected] of cases) {
     assert.strictEqual(scrubFeedbackText(input), expected, input);
+  }
+});
+
+test('defaultTranslateTargetLang lets the system tag pick the Chinese script', () => {
+  const cases = [
+    // Bare UI 'zh' has no script: system zh-TW/HK/MO/Hant must win.
+    [['zh', 'zh-TW'], 'zh-TW'],
+    [['zh', 'zh-HK'], 'zh-TW'],
+    [['zh', 'zh-MO'], 'zh-TW'],
+    [['zh', 'zh-Hant-TW'], 'zh-TW'],
+    [['zh', 'zh_TW.UTF-8'], 'zh-TW'],
+    // No UI language: HK/MO system tags are Traditional too.
+    [['', 'zh-HK'], 'zh-TW'],
+    [['', 'zh-MO'], 'zh-TW'],
+    [['auto', 'zh-HK'], 'zh-TW'],
+    // Explicit script beats region; simplified stays simplified.
+    [['zh-Hans-HK', 'zh-TW'], 'zh-CN'],
+    [['zh-Hant', 'en-US'], 'zh-TW'],
+    [['zh', 'zh-CN'], 'zh-CN'],
+    [['zh', 'en-US'], 'zh-CN'],
+    // Healthy non-Chinese forms unchanged.
+    [['ja', 'en-US'], 'ja'],
+    [['', 'pt-PT'], 'pt-BR'],
+    [['en', 'ja-JP'], 'zh-CN'],
+    [['', 'en-US'], 'zh-CN'],
+    [[null, null], 'zh-CN'],
+  ];
+  for (const [[cfg, sys], expected] of cases) {
+    assert.strictEqual(defaultTranslateTargetLang(cfg, sys), expected, `${cfg}/${sys}`);
   }
 });
 
