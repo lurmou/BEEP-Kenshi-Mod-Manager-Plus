@@ -439,13 +439,21 @@ fn classify_mod_profile(entries: &[KenshiStringEntry]) -> ModScriptProfile {
             cyrillic += 1;
         }
     }
-    if kana > 0 && (kana * 10 >= total || kana >= 3) {
+    // A script profile must be a share of the corpus, never an absolute
+    // count: with an `|| count >= 3` escape, a 1000-entry English mod
+    // containing three kana/hangul/cyrillic/CJK names was classified as a
+    // foreign translation mod and skipped wholesale. Japanese also needs
+    // kana comparable to its kanji-bearing entries (kana and kanji mix in
+    // genuine Japanese text), otherwise a Chinese-dominant corpus with a
+    // kana minority (Japanese names inside a Chinese mod) reads Japanese.
+    let qualifies = |count: usize| count > 0 && count * 10 >= total;
+    if qualifies(kana) && kana * 2 >= cjk {
         ModScriptProfile::Japanese
-    } else if hangul > 0 && (hangul * 10 >= total || hangul >= 3) {
+    } else if qualifies(hangul) {
         ModScriptProfile::Korean
-    } else if cyrillic > 0 && (cyrillic * 10 >= total || cyrillic >= 3) {
+    } else if qualifies(cyrillic) {
         ModScriptProfile::Cyrillic
-    } else if cjk > 0 && (cjk * 10 >= total || cjk >= 3) {
+    } else if qualifies(cjk) {
         ModScriptProfile::Chinese
     } else {
         ModScriptProfile::LatinOrOther
@@ -1866,6 +1874,67 @@ mod tests {
         write_i32(&mut out, 0);
 
         fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn script_profile_is_a_corpus_share_not_an_absolute_count() {
+        fn entries(parts: &[(&str, usize)]) -> Vec<KenshiStringEntry> {
+            parts
+                .iter()
+                .flat_map(|(text, n)| {
+                    (0..*n).map(move |_| KenshiStringEntry {
+                        mod_id: "M.mod".into(),
+                        mod_name: "M".into(),
+                        item_type: 2,
+                        id_number: 0,
+                        string_id: "s".into(),
+                        original_name: String::new(),
+                        field: KenshiField::Name,
+                        text: (*text).into(),
+                    })
+                })
+                .collect()
+        }
+        // Noise forms: three foreign-script names in a large English mod
+        // must not reclassify (and thereby skip) the whole mod.
+        for foreign in ["カタナ", "검", "меч", "刀"] {
+            assert_eq!(
+                classify_mod_profile(&entries(&[("Desert Katana", 1000), (foreign, 3)])),
+                ModScriptProfile::LatinOrOther,
+                "noise form {foreign}"
+            );
+        }
+        // Chinese-dominant corpus with a kana minority is Chinese.
+        assert_eq!(
+            classify_mod_profile(&entries(&[
+                ("沙漠之刃", 800),
+                ("カタナ", 150),
+                ("Desert Katana", 50)
+            ])),
+            ModScriptProfile::Chinese
+        );
+        // Healthy forms keep their profiles.
+        assert_eq!(
+            classify_mod_profile(&entries(&[("聖国", 1), ("砂漠の砂で鍛えられた鋭い刀。", 1)])),
+            ModScriptProfile::Japanese
+        );
+        assert_eq!(
+            classify_mod_profile(&entries(&[("カタナ", 3), ("Desert Katana", 17)])),
+            ModScriptProfile::Japanese
+        );
+        assert_eq!(
+            classify_mod_profile(&entries(&[("沙漠之刃", 500), ("Desert Katana", 500)])),
+            ModScriptProfile::Chinese
+        );
+        assert_eq!(
+            classify_mod_profile(&entries(&[("검", 200), ("Desert Katana", 800)])),
+            ModScriptProfile::Korean
+        );
+        assert_eq!(
+            classify_mod_profile(&entries(&[("меч", 200), ("Desert Katana", 800)])),
+            ModScriptProfile::Cyrillic
+        );
+        assert_eq!(classify_mod_profile(&[]), ModScriptProfile::LatinOrOther);
     }
 
     #[test]
