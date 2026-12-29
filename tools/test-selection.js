@@ -669,6 +669,24 @@ test('modMatchesQuery collapses whitespace runs on both sides (double space, tab
   assert.strictEqual(modMatchesQuery(mod, 'foo baz', notes), false);
 });
 
+test('modMatchesQuery folds sharp s and final sigma (case folding, not just lowercase)', () => {
+  const mod = { filename: 'strasse.mod', displayName: 'Stra\u00dfe Pack', author: 'x', source: 'local', active: true };
+  // German: ß and ss name the same text in either direction (de ships).
+  assert.strictEqual(modMatchesQuery(mod, 'strasse', {}), true);
+  assert.strictEqual(modMatchesQuery(mod, 'STRASSE', {}), true);
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: 'STRASSE Pack' }, 'stra\u00dfe', {}), true);
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: 'STRA\u1e9eE Pack' }, 'strasse', {}), true);
+  assert.strictEqual(normalizeSearchText('Stra\u00dfe'), 'strasse');
+  // Greek: word-final ς and medial σ are one letter for search.
+  const greek = { ...mod, displayName: '\u039f\u0394\u039f\u03a3' };
+  assert.strictEqual(modMatchesQuery(greek, '\u03bf\u03b4\u03bf\u03c3', {}), true);
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: '\u03bf\u03b4\u03bf\u03c2' }, '\u039f\u0394\u039f\u03a3', {}), true);
+  // Healthy paths unchanged: single s is not ss, plain non-matches stay.
+  assert.strictEqual(modMatchesQuery(mod, 'strase', {}), false);
+  assert.strictEqual(modMatchesQuery(mod, 'gasse', {}), false);
+  assert.strictEqual(normalizeSearchText('Dark UI'), 'dark ui');
+});
+
 test('modMatchesFacet evaluates all board filter facets including has-note cleanly', () => {
   const steamMod = {
     filename: 'Dark UI.mod',
