@@ -1644,3 +1644,95 @@ test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and headi
   console.error(err);
   process.exit(1);
 });
+
+// lib/network proxy address parsing: users paste bare host:port from their proxy
+// client. Scheme-less forms must work, unsupported/invalid forms must fail
+// through normal request errors (never throw out of getAgent, never go direct).
+(async () => {
+  const net = require('net');
+  const https = require('https');
+  const network = require('../lib/network.js');
+  try {
+    const okForms = [
+      ['http://127.0.0.1:7890', '127.0.0.1', '7890'],
+      ['127.0.0.1:7890', '127.0.0.1', '7890'],
+      ['localhost:7890', 'localhost', '7890'],
+      ['[::1]:7890', '[::1]', '7890'],
+      ['http://[::1]:7890', '[::1]', '7890'],
+      ['user:pass@127.0.0.1:7890', '127.0.0.1', '7890'],
+      ['  http://127.0.0.1:7890  ', '127.0.0.1', '7890'],
+    ];
+    for (const [input, host, port] of okForms) {
+      const { url, error } = network.parseProxy(input);
+      assert.strictEqual(error, null, input);
+      assert.strictEqual(url.hostname, host, input);
+      assert.strictEqual(url.port, port, input);
+    }
+    const badForms = [
+      'socks5://127.0.0.1:10808',
+      'https://127.0.0.1:7890',
+      '127.0.0.1:99999',
+      '7890',
+      '127.0.0.1',
+      'http://127.0.0.1',
+    ];
+    for (const input of badForms) {
+      const { url, error } = network.parseProxy(input);
+      assert.strictEqual(url, null, input);
+      assert.ok(error, input);
+    }
+    assert.deepStrictEqual(network.parseProxy(''), { url: null, error: null });
+
+    // Healthy path: no proxy configured keeps https on its default agent.
+    network.setProxy('');
+    assert.strictEqual(network.getAgent(), undefined);
+
+    // Invalid proxy: getAgent must not throw; the request fails with the reason.
+    network.setProxy('socks5://127.0.0.1:10808');
+    const badAgent = network.getAgent();
+    const reqError = await new Promise((resolve) => {
+      const req = https.get('https://example.com', { agent: badAgent }, () => resolve(null));
+      req.on('error', resolve);
+    });
+    assert.match(reqError.message, /Unsupported proxy scheme "socks5"/);
+    assert.deepStrictEqual(await network.testProxy(), {
+      ok: false,
+      error: 'Unsupported proxy scheme "socks5": use the HTTP port (SOCKS5 is not supported)',
+    });
+
+    // Scheme-less proxy actually receives a CONNECT with auth when present.
+    let connectHead = '';
+    const proxyServer = net.createServer((socket) => {
+      socket.on('data', (chunk) => {
+        connectHead += chunk.toString('latin1');
+        if (connectHead.includes('\r\n\r\n')) {
+          socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+        }
+      });
+    });
+    await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = proxyServer.address();
+      network.setProxy(`user:pass@127.0.0.1:${port}`);
+      const refused = await new Promise((resolve) => {
+        const req = https.get('https://example.com', { agent: network.getAgent() }, () => resolve(null));
+        req.on('error', resolve);
+      });
+      assert.match(refused.message, /Proxy refused CONNECT: HTTP\/1\.1 407/);
+      assert.ok(connectHead.startsWith('CONNECT example.com:443 HTTP/1.1\r\n'), connectHead);
+      assert.ok(
+        connectHead.includes(`Proxy-Authorization: Basic ${Buffer.from('user:pass').toString('base64')}`),
+        connectHead,
+      );
+    } finally {
+      proxyServer.close();
+    }
+    console.log('ok - proxy address parsing normalises scheme-less forms and fails invalid ones cleanly');
+  } catch (err) {
+    console.error('not ok - proxy address parsing');
+    console.error(err);
+    process.exit(1);
+  } finally {
+    network.setProxy('');
+  }
+})();
