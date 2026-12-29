@@ -328,6 +328,13 @@ export function normalizeSearchText(value: string | null | undefined): string {
   return String(value || '')
     .normalize('NFKC')
     .toLowerCase()
+    // Case folding is not lowercasing (Unicode CaseFolding.txt): ß is
+    // already lowercase yet folds to "ss", and word-final ς folds to σ.
+    // Without this a German user typing "strasse" never finds "Straße"
+    // (and the reverse), because toLowerCase leaves both spellings apart.
+    // Capital ẞ lowercases to ß first, so one replacement covers it.
+    .replace(/\u00df/g, 'ss')
+    .replace(/\u03c2/g, '\u03c3')
     .replace(/\s+/g, ' ');
 }
 
