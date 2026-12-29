@@ -1648,7 +1648,8 @@ test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and headi
 // lib/network proxy address parsing: users paste bare host:port from their proxy
 // client. Scheme-less forms must work, unsupported/invalid forms must fail
 // through normal request errors (never throw out of getAgent, never go direct).
-(async () => {
+// Internal try/catch exits nonzero on failure, so the promise is void-marked.
+void (async () => {
   const net = require('net');
   const https = require('https');
   const network = require('../lib/network.js');
