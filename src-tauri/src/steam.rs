@@ -97,42 +97,88 @@ fn tokenize_vdf(text: &str) -> Vec<VdfToken> {
 }
 
 fn parse_library_folders(vdf: &Path) -> Vec<PathBuf> {
-    let text = match fs::read_to_string(vdf) {
-        Ok(t) => t,
-        Err(_) => return Vec::new(),
-    };
-    let tokens = tokenize_vdf(&text);
+    match fs::read_to_string(vdf) {
+        Ok(text) => parse_library_folders_text(&text),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Which kind of block each open brace belongs to. The old
+/// `libraryfolders.vdf` format stores the path directly under the numbered
+/// key (`"1" "E:\\SteamLibrary"`, root key `LibraryFolders`, plus
+/// `TimeNextStatsReport`/`ContentStatsID` metadata); the current format
+/// nests a block per library with a `path` field and an `apps` map whose
+/// numbered keys hold byte counts, not paths. Accepting every numbered
+/// key/value pair would turn those app sizes into relative "libraries"
+/// resolved against the process working directory, so the old form is
+/// only recognised directly under the root block.
+#[derive(PartialEq)]
+enum VdfBlock {
+    Root,
+    Numeric,
+    Other,
+}
+
+fn parse_library_folders_text(text: &str) -> Vec<PathBuf> {
+    let tokens = tokenize_vdf(text);
     let mut libs = Vec::new();
-    // Parallel to the open-block stack: true for the numbered "0"/"1"/... blocks.
-    let mut numeric_block: Vec<bool> = Vec::new();
+    let mut blocks: Vec<VdfBlock> = Vec::new();
+    let push_path = |libs: &mut Vec<PathBuf>, value: &str| {
+        let raw = if cfg!(windows) {
+            value.replace("\\\\", "\\")
+        } else {
+            value.replace("\\\\", "/")
+        };
+        libs.push(PathBuf::from(raw));
+    };
     let mut i = 0;
     while i < tokens.len() {
         match &tokens[i] {
             VdfToken::Open => {
-                numeric_block.push(false);
+                blocks.push(VdfBlock::Other);
                 i += 1;
             }
             VdfToken::Close => {
-                numeric_block.pop();
+                blocks.pop();
                 i += 1;
             }
             VdfToken::Value(name) => match tokens.get(i + 1) {
                 // `"name" {` — nested block. Library ids are pure numbers.
                 Some(VdfToken::Open) => {
-                    numeric_block
-                        .push(!name.is_empty() && name.chars().all(|c| c.is_ascii_digit()));
+                    blocks.push(
+                        if blocks.is_empty() && name.eq_ignore_ascii_case("libraryfolders") {
+                            VdfBlock::Root
+                        } else if !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()) {
+                            VdfBlock::Numeric
+                        } else {
+                            VdfBlock::Other
+                        },
+                    );
                     i += 2;
                 }
                 // `"path" "<value>"` inside a numbered library block.
                 Some(VdfToken::Value(value))
-                    if name == "path" && numeric_block.last() == Some(&true) =>
+                    if name == "path" && blocks.last() == Some(&VdfBlock::Numeric) =>
                 {
-                    let raw = if cfg!(windows) {
-                        value.replace("\\\\", "\\")
-                    } else {
-                        value.replace("\\\\", "/")
-                    };
-                    libs.push(PathBuf::from(raw));
+                    push_path(&mut libs, value);
+                    i += 2;
+                }
+                // Any other `"key" "<value>"` pair is consumed whole:
+                // stepping one token would re-read the value as the next
+                // key, so the old format's numeric metadata values
+                // (`"TimeNextStatsReport" "1623440523"`) would pair with
+                // the following key and masquerade as a library. The old
+                // format's `"1" "<path>"` entries live directly under the
+                // root block.
+                Some(VdfToken::Value(value)) => {
+                    if !name.is_empty()
+                        && name.chars().all(|c| c.is_ascii_digit())
+                        && blocks.len() == 1
+                        && blocks[0] == VdfBlock::Root
+                        && !value.trim().is_empty()
+                    {
+                        push_path(&mut libs, value);
+                    }
                     i += 2;
                 }
                 _ => i += 1,
@@ -446,5 +492,62 @@ mod tests {
         assert!(find_kenshi_in_libraries(&[root.join("lib3")]).is_none());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parse_library_folders_reads_old_and_new_formats() {
+        // Old format: path directly under the numbered key, metadata
+        // entries at the root are not libraries.
+        let old = r#"
+"LibraryFolders"
+{
+	"TimeNextStatsReport"		"1623440523"
+	"ContentStatsID"		"123456789"
+	"1"		"E:\\Gry\\Steam"
+	"2"		"F:\\SteamLibrary"
+}
+"#;
+        let libs = parse_library_folders_text(old);
+        assert_eq!(libs.len(), 2, "old format libraries: {libs:?}");
+        assert!(libs[0].ends_with("Steam"), "first library: {:?}", libs[0]);
+        assert!(libs[1].ends_with("SteamLibrary"), "second library: {:?}", libs[1]);
+
+        // Current format: numbered blocks with `path`; the `apps` map's
+        // numbered keys hold byte counts and must not become libraries.
+        let new = r#"
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Steam"
+		"apps"
+		{
+			"233860"		"123456"
+		}
+	}
+	"1"
+	{
+		"path"		"D:\\SteamLibrary"
+	}
+}
+"#;
+        let libs = parse_library_folders_text(new);
+        assert_eq!(libs.len(), 2, "new format libraries: {libs:?}");
+        assert!(libs[0].ends_with("Steam"), "first library: {:?}", libs[0]);
+        assert!(libs[1].ends_with("SteamLibrary"), "second library: {:?}", libs[1]);
+
+        // Empty old-format values and numbered pairs outside the root
+        // block are not libraries.
+        let stray = r#"
+"LibraryFolders"
+{
+	"1"		""
+	"other"
+	{
+		"2"		"G:\\NotALibrary"
+	}
+}
+"#;
+        assert!(parse_library_folders_text(stray).is_empty());
     }
 }
