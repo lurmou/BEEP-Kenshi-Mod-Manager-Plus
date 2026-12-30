@@ -79,20 +79,52 @@ fn norm_path(p: &str) -> String {
     p.replace('\\', "/").to_ascii_lowercase()
 }
 
+/// Canonical workshop id: digits without leading zeros. An all-zero id is
+/// not a real workshop item (the UGC path likewise only accepts positive
+/// ids), so it yields `None` instead of matching another all-zero string.
+fn canonical_workshop_id(digits: &str) -> Option<String> {
+    let trimmed = digits.trim_start_matches('0');
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 fn extract_workshop_id(p: &str) -> Option<String> {
     let n = norm_path(p);
-    if let Some(idx) = n.find("workshop/content/233860/") {
-        let rest = &n[idx + "workshop/content/233860/".len()..];
-        let id = rest.split('/').next().unwrap_or("");
-        if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
-            return Some(id.to_string());
+    // The marker must start at a path-segment boundary: a folder named
+    // `myworkshop` contains the substring but is not Steam's workshop tree.
+    // A non-numeric segment after the marker does not end the search; a
+    // later real marker (or an `id=` parameter) can still carry the id.
+    let marker = "workshop/content/233860/";
+    let mut search_from = 0;
+    while let Some(rel) = n[search_from..].find(marker) {
+        let idx = search_from + rel;
+        if idx == 0 || n.as_bytes()[idx - 1] == b'/' {
+            let rest = &n[idx + marker.len()..];
+            let id = rest.split('/').next().unwrap_or("");
+            if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+                if let Some(canonical) = canonical_workshop_id(id) {
+                    return Some(canonical);
+                }
+            }
         }
+        search_from = idx + marker.len();
     }
-    if let Some(idx) = n.find("id=") {
-        let rest = &n[idx + 3..];
-        let id: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !id.is_empty() {
-            return Some(id);
+    // Only a real query parameter counts: a bare `id=` substring also
+    // matches inside `valid=`, `grid=` and similar names, in URL
+    // parameters and in folder names alike, inventing an id that then
+    // attributes a DLL to an unrelated mod.
+    for param in ["?id=", "&id="] {
+        let mut from = 0;
+        while let Some(rel) = n[from..].find(param) {
+            let rest = &n[from + rel + param.len()..];
+            let id: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Some(canonical) = canonical_workshop_id(&id) {
+                return Some(canonical);
+            }
+            from += rel + param.len();
         }
     }
     None
@@ -100,27 +132,43 @@ fn extract_workshop_id(p: &str) -> Option<String> {
 
 fn match_dll_to_mod<'a>(dll_path: &str, mods: &'a [ModLookupInput]) -> Option<&'a ModLookupInput> {
     let dll_norm = norm_path(dll_path);
-    let dll_wid = extract_workshop_id(&dll_norm);
 
+    // The folder the DLL actually loaded from is stronger evidence than a
+    // shared workshop id: a local copy and the Steam copy of one item both
+    // carry the same id (in the URL / path), and checking the id first
+    // attributed the Steam copy's DLL to whichever copy came first in the
+    // list. Among folder matches the longest prefix wins, so a mod nested
+    // inside another mod's folder beats its parent. A prefix with fewer
+    // than two segments (`c:/`, `/`) is a root, not a mod folder, and
+    // would match every DLL under it.
+    let mut best: Option<(&ModLookupInput, usize)> = None;
     for m in mods {
-        if let Some(ref wid) = dll_wid {
-            if extract_workshop_id(&m.file_path).as_deref() == Some(wid.as_str())
-                || extract_workshop_id(&m.url).as_deref() == Some(wid.as_str())
-            {
-                return Some(m);
-            }
+        if m.file_path.is_empty() {
+            continue;
         }
-        if !m.file_path.is_empty() {
-            let mod_norm = norm_path(&m.file_path);
-            if let Some(slash) = mod_norm.rfind('/') {
-                let dir_prefix = &mod_norm[..=slash];
-                if dll_norm.starts_with(dir_prefix) {
-                    return Some(m);
-                }
-            }
+        let mod_norm = norm_path(&m.file_path);
+        let Some(slash) = mod_norm.rfind('/') else {
+            continue;
+        };
+        let dir_prefix = &mod_norm[..=slash];
+        if dir_prefix.split('/').filter(|seg| !seg.is_empty()).count() < 2 {
+            continue;
+        }
+        if dll_norm.starts_with(dir_prefix)
+            && best.is_none_or(|(_, best_len)| dir_prefix.len() > best_len)
+        {
+            best = Some((m, dir_prefix.len()));
         }
     }
-    None
+    if let Some((m, _)) = best {
+        return Some(m);
+    }
+
+    let dll_wid = extract_workshop_id(&dll_norm)?;
+    mods.iter().find(|m| {
+        extract_workshop_id(&m.file_path).as_deref() == Some(dll_wid.as_str())
+            || extract_workshop_id(&m.url).as_deref() == Some(dll_wid.as_str())
+    })
 }
 
 fn match_name_to_mod<'a>(name: &str, mods: &'a [ModLookupInput]) -> Option<&'a ModLookupInput> {
@@ -1162,5 +1210,101 @@ mod tests {
         assert_eq!(summary.exception_code, 0xE06D7363);
         assert_eq!(summary.exception_module.as_deref(), Some("foo.dll+0x1000"));
         assert!(summary.stack_hits.is_empty());
+    }
+
+    fn lookup_mod(filename: &str, file_path: &str, url: &str) -> ModLookupInput {
+        ModLookupInput {
+            filename: filename.to_string(),
+            display_name: String::new(),
+            file_path: file_path.to_string(),
+            url: url.to_string(),
+        }
+    }
+
+    #[test]
+    fn dll_attribution_prefers_its_folder_over_a_shared_workshop_id() {
+        // Local copy first, Steam copy second, both carrying id 111.
+        let mods = vec![
+            lookup_mod(
+                "LocalCopy.mod",
+                r"C:\Kenshi\mods\LocalCopy\LocalCopy.mod",
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=111",
+            ),
+            lookup_mod(
+                "SteamCopy.mod",
+                r"D:\Steam\steamapps\workshop\content\233860\111\SteamCopy.mod",
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=111",
+            ),
+        ];
+        let matched = match_dll_to_mod(
+            r"D:\Steam\steamapps\workshop\content\233860\111\plugin.dll",
+            &mods,
+        );
+        assert_eq!(matched.map(|m| m.filename.as_str()), Some("SteamCopy.mod"));
+        // Healthy controls: the local folder still wins for its own DLL,
+        // and a DLL elsewhere under the workshop id still matches by id.
+        let matched = match_dll_to_mod(r"C:\Kenshi\mods\LocalCopy\plugin.dll", &mods);
+        assert_eq!(matched.map(|m| m.filename.as_str()), Some("LocalCopy.mod"));
+        let matched = match_dll_to_mod(
+            r"E:\Other\steamapps\workshop\content\233860\111\plugin.dll",
+            &mods,
+        );
+        assert_eq!(matched.map(|m| m.filename.as_str()), Some("LocalCopy.mod"));
+
+        // Nested mod folder beats the parent mod folder.
+        let nested = vec![
+            lookup_mod("Outer.mod", r"C:\Kenshi\mods\Outer\Outer.mod", ""),
+            lookup_mod("Inner.mod", r"C:\Kenshi\mods\Outer\Inner\Inner.mod", ""),
+        ];
+        let matched = match_dll_to_mod(r"C:\Kenshi\mods\Outer\Inner\plugin.dll", &nested);
+        assert_eq!(matched.map(|m| m.filename.as_str()), Some("Inner.mod"));
+
+        // A mod file at a drive root must not claim every DLL on the drive.
+        let root_mod = vec![lookup_mod("Root.mod", r"C:\Root.mod", "")];
+        assert!(match_dll_to_mod(r"C:\Windows\plugin.dll", &root_mod).is_none());
+    }
+
+    #[test]
+    fn workshop_id_extraction_requires_real_boundaries() {
+        // Healthy forms keep working, with or without leading zeros.
+        assert_eq!(
+            extract_workshop_id(r"D:\Steam\workshop\content\233860\000111\plugin.dll").as_deref(),
+            Some("111")
+        );
+        assert_eq!(
+            extract_workshop_id("https://steamcommunity.com/sharedfiles/filedetails/?id=111")
+                .as_deref(),
+            Some("111")
+        );
+        assert_eq!(
+            extract_workshop_id("https://x.test/?foo=1&id=222").as_deref(),
+            Some("222")
+        );
+        // `id=` inside a longer name is not a parameter, in a URL or a path.
+        assert_eq!(
+            extract_workshop_id("https://x.test/?valid=999&id=111").as_deref(),
+            Some("111")
+        );
+        assert_eq!(extract_workshop_id(r"C:\Kenshi\plugins\valid=111\plugin.dll"), None);
+        assert_eq!(extract_workshop_id(r"C:\Kenshi\grid=111\plugin.dll"), None);
+        // A folder merely containing the marker as a substring is not the
+        // workshop tree; a later real marker still counts.
+        assert_eq!(
+            extract_workshop_id(r"C:\myworkshop\content\233860\111\plugin.dll"),
+            None
+        );
+        assert_eq!(
+            extract_workshop_id(
+                r"C:\myworkshop\content\233860\999\workshop\content\233860\111\plugin.dll"
+            )
+            .as_deref(),
+            Some("111")
+        );
+        // All-zero and non-numeric ids are not workshop items.
+        assert_eq!(extract_workshop_id("https://x.test/?id=000"), None);
+        assert_eq!(
+            extract_workshop_id(r"D:\Steam\workshop\content\233860\abc\plugin.dll"),
+            None
+        );
     }
 }
