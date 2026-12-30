@@ -162,12 +162,65 @@ fn unescape_po_string(raw: &str) -> String {
     out
 }
 
+/// Parse the string part of a PO field line: one or more C-syntax quoted
+/// literals, concatenated. Adjacent literals may share a line
+/// (`msgid "Hello " "world"`); taking everything between the first and
+/// last quote instead kept the inner `" "` verbatim in the msgid, so the
+/// entry never matched the game's source string. The whole remainder
+/// must be literals and whitespace — trailing garbage or an unterminated
+/// literal is malformed and yields None, never a partial string.
 fn extract_quoted_po_literal(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
-        Some(unescape_po_string(&trimmed[1..trimmed.len() - 1]))
-    } else {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut out = String::new();
+    let mut literals = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b' ' | b'\t' => i += 1,
+            b'"' => {
+                let start = i + 1;
+                i = start;
+                let mut closed = false;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        // An escaped character never closes the literal,
+                        // and `\\` before a quote leaves it closing.
+                        b'\\' => i += 2,
+                        b'"' => {
+                            closed = true;
+                            break;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                if !closed || i > bytes.len() {
+                    return None;
+                }
+                out.push_str(&unescape_po_string(&line[start..i]));
+                literals += 1;
+                i += 1;
+            }
+            _ => return None,
+        }
+    }
+    if literals == 0 {
         None
+    } else {
+        Some(out)
+    }
+}
+
+/// Strip a PO keyword only at a word boundary: `msgidx` and
+/// `msgstrfoo` are not fields, and treating them as `msgid`/`msgstr`
+/// attempts flushed the previous entry and left the continuation
+/// pointer aimed at its last field. Whitespace or an immediately
+/// following quote (`msgid"foo"`) is a boundary; an alphanumeric or
+/// underscore continuation is a different word.
+fn strip_po_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(keyword)?;
+    match rest.chars().next() {
+        Some(c) if c.is_ascii_alphanumeric() || c == '_' => None,
+        _ => Some(rest),
     }
 }
 
@@ -241,7 +294,7 @@ pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
             continue;
         }
 
-        if let Some(rest) = line.strip_prefix("msgctxt") {
+        if let Some(rest) = strip_po_keyword(line, "msgctxt") {
             if msgctxt.is_some() || msgid.is_some() {
                 flush(
                     &mut msgctxt,
@@ -251,16 +304,24 @@ pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
                     &mut entries,
                 );
             }
-            if let Some(lit) = extract_quoted_po_literal(rest) {
-                msgctxt = Some(lit);
-                active = Some(PoField::Ctxt);
+            match extract_quoted_po_literal(rest) {
+                Some(lit) => {
+                    msgctxt = Some(lit);
+                    active = Some(PoField::Ctxt);
+                }
+                // A malformed field line must detach continuation lines
+                // from the previous field instead of appending to it.
+                None => active = None,
             }
-        } else if let Some(rest) = line.strip_prefix("msgid_plural") {
-            if let Some(lit) = extract_quoted_po_literal(rest) {
-                msgid_plural = Some(lit);
-                active = Some(PoField::IdPlural);
+        } else if let Some(rest) = strip_po_keyword(line, "msgid_plural") {
+            match extract_quoted_po_literal(rest) {
+                Some(lit) => {
+                    msgid_plural = Some(lit);
+                    active = Some(PoField::IdPlural);
+                }
+                None => active = None,
             }
-        } else if let Some(rest) = line.strip_prefix("msgid") {
+        } else if let Some(rest) = strip_po_keyword(line, "msgid") {
             if msgid.is_some() {
                 flush(
                     &mut msgctxt,
@@ -270,9 +331,12 @@ pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
                     &mut entries,
                 );
             }
-            if let Some(lit) = extract_quoted_po_literal(rest) {
-                msgid = Some(lit);
-                active = Some(PoField::Id);
+            match extract_quoted_po_literal(rest) {
+                Some(lit) => {
+                    msgid = Some(lit);
+                    active = Some(PoField::Id);
+                }
+                None => active = None,
             }
         } else if let Some(rest) = line.strip_prefix("msgstr[") {
             // An out-of-range or unparseable index is a malformed form:
@@ -289,10 +353,13 @@ pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
                     }
                 }
             }
-        } else if let Some(rest) = line.strip_prefix("msgstr") {
-            if let Some(lit) = extract_quoted_po_literal(rest) {
-                msgstr.insert(0, lit);
-                active = Some(PoField::Str(0));
+        } else if let Some(rest) = strip_po_keyword(line, "msgstr") {
+            match extract_quoted_po_literal(rest) {
+                Some(lit) => {
+                    msgstr.insert(0, lit);
+                    active = Some(PoField::Str(0));
+                }
+                None => active = None,
             }
         } else if let Some(lit) = extract_quoted_po_literal(line) {
             match active {
@@ -310,6 +377,12 @@ pub fn parse_po_entries(content: &str) -> Vec<PoEntry> {
                 }
                 None => {}
             }
+        } else {
+            // An unrecognised or malformed line (unknown keyword,
+            // unterminated literal, trailing garbage) ends the current
+            // field: a following continuation must not append to the
+            // field before it.
+            active = None;
         }
     }
 
@@ -1517,6 +1590,69 @@ mod tests {
                 String::new(),
                 "other".to_string()
             ]
+        );
+    }
+
+    #[test]
+    fn parse_po_entries_concatenates_adjacent_literals_and_detaches_malformed_fields() {
+        // Adjacent literals on one line concatenate (C string syntax);
+        // the inner quotes must not survive into the msgid/msgstr.
+        let entries = parse_po_entries(
+            "msgid \"Hello \" \"world\"\nmsgstr \"你好\" \"世界\"\n",
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].msgid, "Hello world");
+        assert_eq!(entries[0].msgstr, vec!["你好世界".to_string()]);
+
+        // Escaped quotes inside a literal, and a backslash-escaped
+        // backslash right before the closing quote.
+        let entries = parse_po_entries(
+            "msgid \"Say \\\"hi\\\\\"\nmsgstr \"说\\\"嗨\\\\\"\n",
+        );
+        assert_eq!(entries[0].msgid, "Say \"hi\\");
+        assert_eq!(entries[0].msgstr, vec!["说\"嗨\\".to_string()]);
+
+        // A malformed msgstr line detaches the continuation from msgid:
+        // it must not be appended to the source string.
+        let entries = parse_po_entries("msgid \"Save\"\nmsgstr broken\n\"保存\"\n");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].msgid, "Save");
+        assert_eq!(entries[0].msgstr, vec![String::new()]);
+
+        // An unterminated msgstr literal behaves the same.
+        let entries = parse_po_entries("msgid \"Save\"\nmsgstr \"保存\n\"续\"\n");
+        assert_eq!(entries[0].msgid, "Save");
+        assert_eq!(entries[0].msgstr, vec![String::new()]);
+
+        // A malformed msgid line must not let its continuation leak
+        // into the next entry's msgstr.
+        let entries = parse_po_entries(
+            "msgid \"A\"\nmsgstr \"甲\"\nmsgid broken\n\"leak\"\nmsgid \"B\"\n",
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1].msgid, "B");
+        assert_eq!(entries[1].msgstr, vec![String::new()]);
+
+        // Keyword look-alikes are not fields and do not flush or
+        // capture the following continuation.
+        let entries = parse_po_entries("msgid \"A\"\nmsgstrfoo \"x\"\n\"leak\"\n");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].msgid, "A");
+        assert_eq!(entries[0].msgstr, vec![String::new()]);
+
+        // Healthy forms are unchanged: context, empty first literal
+        // with multi-line continuation, plurals, obsolete entries.
+        let entries = parse_po_entries(
+            "msgctxt \"HUD\"\nmsgid \"\"\n\"Hello \"\n\"world\"\n             msgstr \"你好世界\"\n\n             msgid \"%d item\"\nmsgid_plural \"%d items\"\n             msgstr[0] \"one\"\nmsgstr[1] \"many\"\n\n             #~ msgid \"Old\"\n#~ msgstr \"旧\"\n",
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].msgctxt.as_deref(), Some("HUD"));
+        assert_eq!(entries[0].msgid, "Hello world");
+        assert_eq!(entries[0].msgstr, vec!["你好世界".to_string()]);
+        assert_eq!(entries[1].msgid_plural.as_deref(), Some("%d items"));
+        assert_eq!(
+            entries[1].msgstr,
+            vec!["one".to_string(), "many".to_string()]
         );
     }
 

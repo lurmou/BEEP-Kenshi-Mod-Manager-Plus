@@ -2196,47 +2196,121 @@ fn unilang_runtime_file() -> Option<PathBuf> {
     }
 }
 
-fn pick_unilang_asset(assets: &[Value]) -> Option<(String, String)> {
-    // Prefer direct Windows standalone server/CLI exe (e.g. unilang.exe / unilang-windows-x64.exe),
-    // excluding desktop shell if a lighter plain unilang exe exists; fall back to any unilang*.exe.
-    let mut preferred: Option<(String, String)> = None;
-    let mut fallback_exe: Option<(String, String)> = None;
+/// Architecture family named by a release-asset filename, if any.
+///
+/// Multi-character spellings are folded first so `x86_64` is not also read
+/// as 32-bit `x86`, and `aarch64`/`arm64` are not read as 32-bit `arm`.
+fn unilang_asset_arch(lower_name: &str) -> Option<&'static str> {
+    let folded = lower_name
+        .replace("x86_64", " archx64 ")
+        .replace("x86-64", " archx64 ")
+        .replace("aarch64", " archarm64 ")
+        .replace("arm64", " archarm64 ");
+    let tokens: Vec<&str> = folded
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let has = |names: &[&str]| tokens.iter().any(|t| names.contains(t));
+    if has(&["archx64", "amd64", "x64", "win64"]) {
+        Some("x86_64")
+    } else if has(&["archarm64"]) {
+        Some("aarch64")
+    } else if has(&["x86", "i386", "i686", "win32", "32bit"]) {
+        Some("x86")
+    } else if has(&["armv7", "armhf", "arm"]) {
+        Some("arm")
+    } else {
+        None
+    }
+}
 
+fn pick_unilang_asset(assets: &[Value]) -> Option<(String, String)> {
+    pick_unilang_asset_for(assets, cfg!(windows), std::env::consts::ARCH)
+}
+
+/// Pick the standalone Unilang binary for this platform by best match, not
+/// by first match: release asset order is not a contract, so an ARM64,
+/// 32-bit, updater/helper or archive asset listed before the real binary
+/// must not win. The download is renamed to `unilang(.exe)` and smoke
+/// tested, so a wrong pick fails the whole update (with rollback) even
+/// when the correct asset is present later in the list. An asset naming a
+/// different architecture than the host (`std::env::consts::ARCH`) is
+/// rejected outright; the desktop shell stays a last-resort fallback, as
+/// before, and auxiliary executables are never the server binary.
+fn pick_unilang_asset_for(
+    assets: &[Value],
+    windows: bool,
+    host_arch: &str,
+) -> Option<(String, String)> {
+    const AUXILIARY: &[&str] = &[
+        "updater", "helper", "test", "tests", "debug", "setup", "installer", "symbols",
+    ];
+    const ARCHIVE_SUFFIXES: &[&str] = &[
+        ".tar.gz", ".tgz", ".tar.xz", ".zip", ".7z", ".deb", ".rpm", ".appimage", ".sig",
+        ".sha256", ".asc", ".txt", ".json", ".exe",
+    ];
+
+    let mut best: Option<(i32, String, String)> = None;
     for a in assets {
-        let name = match a.get("name").and_then(|v| v.as_str()) {
-            Some(s) => s,
-            None => continue,
+        let Some(name) = a.get("name").and_then(|v| v.as_str()) else {
+            continue;
         };
-        let url = match a.get("browser_download_url").and_then(|v| v.as_str()) {
-            Some(s) => s,
-            None => continue,
+        let Some(url) = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        else {
+            continue;
         };
         let lower = name.to_lowercase();
         if !lower.contains("unilang") {
             continue;
         }
-        #[cfg(windows)]
+        if windows {
+            if !lower.ends_with(".exe") {
+                continue;
+            }
+        } else if !lower.contains("linux")
+            || ARCHIVE_SUFFIXES.iter().any(|s| lower.ends_with(s))
         {
-            if lower.ends_with(".exe") {
-                if !lower.contains("desktop") && !lower.contains("setup") {
-                    preferred = Some((name.to_string(), url.to_string()));
-                    break;
-                }
-                if fallback_exe.is_none() {
-                    fallback_exe = Some((name.to_string(), url.to_string()));
-                }
+            continue;
+        }
+        let tokens: Vec<&str> = lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if tokens.iter().any(|t| AUXILIARY.contains(t)) {
+            continue;
+        }
+        let asset_arch = unilang_asset_arch(&lower);
+        if let Some(arch) = asset_arch {
+            if arch != host_arch {
+                continue;
             }
         }
-        #[cfg(not(windows))]
-        {
-            if lower.contains("linux") && !lower.ends_with(".sig") && !lower.ends_with(".sha256") {
-                preferred = Some((name.to_string(), url.to_string()));
-                break;
-            }
+
+        let mut score = 0i32;
+        if lower == "unilang.exe" || lower == "unilang" {
+            score += 100;
+        }
+        if asset_arch.is_some() {
+            score += 40;
+        }
+        if tokens.iter().any(|t| matches!(*t, "windows" | "win" | "linux")) {
+            score += 20;
+        }
+        if tokens.iter().any(|t| matches!(*t, "server" | "cli")) {
+            score += 10;
+        }
+        if tokens.contains(&"desktop") {
+            score -= 50;
+        }
+        if best.as_ref().is_none_or(|(best_score, _, _)| score > *best_score) {
+            best = Some((score, name.to_string(), url.to_string()));
         }
     }
-
-    preferred.or(fallback_exe)
+    best.map(|(_, name, url)| (name, url))
 }
 
 fn write_unilang_app_card(exe_path: &Path, version: &str) -> Result<PathBuf, String> {
@@ -2300,7 +2374,12 @@ fn pick_unilang_sha256_url(assets: &[Value], exe_name: &str) -> Option<String> {
     for a in assets {
         let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
         if name.to_lowercase() == target {
-            if let Some(u) = a.get("browser_download_url").and_then(|v| v.as_str()) {
+            if let Some(u) = a
+                .get("browser_download_url")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+            {
                 return Some(u.to_string());
             }
         }
@@ -3173,5 +3252,145 @@ mod tests {
         ));
         assert_eq!(missing["ok"], false);
         assert!(missing["error"].as_str().unwrap().contains("无法识别"));
+    }
+
+    #[test]
+    fn pick_unilang_asset_prefers_host_binary_over_first_listed_lookalikes() {
+        let assets = |pairs: &[(&str, &str)]| -> Vec<Value> {
+            pairs
+                .iter()
+                .map(|(name, url)| {
+                    serde_json::json!({ "name": name, "browser_download_url": url })
+                })
+                .collect()
+        };
+        let pick = |pairs: &[(&str, &str)], windows: bool, arch: &str| {
+            pick_unilang_asset_for(&assets(pairs), windows, arch).map(|(name, _)| name)
+        };
+
+        // Healthy shapes, including the current release layout
+        // (desktop shell listed before the standalone binary).
+        assert_eq!(
+            pick(
+                &[
+                    ("unilang-desktop.exe", "u1"),
+                    ("unilang-desktop.exe.sha256", "u2"),
+                    ("unilang.exe", "u3"),
+                    ("unilang.exe.sha256", "u4"),
+                ],
+                true,
+                "x86_64"
+            )
+            .as_deref(),
+            Some("unilang.exe")
+        );
+        assert_eq!(
+            pick(&[("unilang-linux-x64", "u1")], false, "x86_64").as_deref(),
+            Some("unilang-linux-x64")
+        );
+        // Desktop shell remains the fallback when it is the only exe.
+        assert_eq!(
+            pick(&[("unilang-desktop.exe", "u1")], true, "x86_64").as_deref(),
+            Some("unilang-desktop.exe")
+        );
+
+        // Wrong-architecture and auxiliary executables listed first must
+        // not shadow the host binary listed later.
+        for lookalike in [
+            "unilang-windows-arm64.exe",
+            "unilang-windows-aarch64.exe",
+            "unilang-windows-x86.exe",
+            "unilang-windows-i686.exe",
+            "unilang-updater.exe",
+            "unilang-helper.exe",
+            "unilang-test.exe",
+            "unilang-setup.exe",
+        ] {
+            assert_eq!(
+                pick(
+                    &[(lookalike, "u1"), ("unilang.exe", "u2")],
+                    true,
+                    "x86_64"
+                )
+                .as_deref(),
+                Some("unilang.exe"),
+                "{lookalike} must not win over unilang.exe"
+            );
+        }
+        // x86_64 spelling is 64-bit, not 32-bit x86; an ARM64 host picks
+        // the ARM64 asset over a generic one.
+        assert_eq!(
+            pick(
+                &[
+                    ("unilang-windows-x86_64.exe", "u1"),
+                    ("unilang-windows.exe", "u2")
+                ],
+                true,
+                "x86_64"
+            )
+            .as_deref(),
+            Some("unilang-windows-x86_64.exe")
+        );
+        assert_eq!(
+            pick(
+                &[
+                    ("unilang-windows-x64.exe", "u1"),
+                    ("unilang-windows-arm64.exe", "u2")
+                ],
+                true,
+                "aarch64"
+            )
+            .as_deref(),
+            Some("unilang-windows-arm64.exe")
+        );
+        // Only a wrong-architecture asset: no pick, rather than a
+        // download that can only fail its smoke test.
+        assert_eq!(
+            pick(&[("unilang-windows-arm64.exe", "u1")], true, "x86_64"),
+            None
+        );
+        // An empty download URL does not count as a candidate.
+        assert_eq!(
+            pick(
+                &[("unilang.exe", ""), ("unilang-windows-x64.exe", "u2")],
+                true,
+                "x86_64"
+            )
+            .as_deref(),
+            Some("unilang-windows-x64.exe")
+        );
+
+        // Linux: archives, packages and wrong-arch binaries listed first
+        // must not shadow the plain host binary.
+        for lookalike in [
+            "unilang-linux-arm64",
+            "unilang-linux-x86_64.tar.gz",
+            "unilang-linux-amd64.deb",
+            "unilang-linux-x86_64.zip",
+            "unilang-linux-x86_64.sha256",
+        ] {
+            assert_eq!(
+                pick(
+                    &[(lookalike, "u1"), ("unilang-linux-x86_64", "u2")],
+                    false,
+                    "x86_64"
+                )
+                .as_deref(),
+                Some("unilang-linux-x86_64"),
+                "{lookalike} must not win over the plain binary"
+            );
+        }
+    }
+
+    #[test]
+    fn pick_unilang_sha256_url_skips_empty_urls() {
+        let assets = vec![
+            serde_json::json!({ "name": "unilang.exe.sha256", "browser_download_url": "" }),
+            serde_json::json!({ "name": "unilang.exe.sha256", "browser_download_url": "https://example.test/sha" }),
+        ];
+        assert_eq!(
+            pick_unilang_sha256_url(&assets, "unilang.exe").as_deref(),
+            Some("https://example.test/sha")
+        );
     }
 }

@@ -249,6 +249,44 @@ export function patchFilenameForTargetLang(lang: string): string {
   return map[norm] || 'Unilang_ZH_Patch.mod';
 }
 
+/**
+ * Default Unilang translate target from the UI language + system language.
+ * The UI language is stored as a bare code ('zh' for both scripts — the
+ * shipped locale is a single zh.json), so a bare 'zh' carries no script
+ * information: the system tag must decide Simplified vs Traditional, the
+ * same rule resolveCrashReplyLanguage already applies. Reading only the
+ * config value made every zh-TW/HK/MO user default to Simplified, and a
+ * zh-HK/zh-MO system tag alone also fell through to Simplified (CLDR
+ * likely subtags expand zh-HK/zh-MO to zh_Hant_HK/zh_Hant_MO). An
+ * explicit script subtag wins over region (zh-Hans-HK stays Simplified).
+ */
+export function defaultTranslateTargetLang(
+  configLang: string | null | undefined,
+  systemLang: string | null | undefined,
+): string {
+  const norm = (raw: string | null | undefined): string =>
+    String(raw || '').trim().toLowerCase().replace(/_/g, '-').split('.')[0];
+  const isTraditional = (tag: string): boolean =>
+    /^zh-(hant|tw|hk|mo)(-|$)/.test(tag) && !/(^|-)hans(-|$)/.test(tag);
+  const fromTag = (tag: string, fallbackTag: string): string | null => {
+    if (tag.startsWith('zh')) {
+      return isTraditional(tag) || (tag === 'zh' && isTraditional(fallbackTag))
+        ? 'zh-TW'
+        : 'zh-CN';
+    }
+    const primary = tag.split('-')[0];
+    const map: Record<string, string> = {
+      ja: 'ja', ko: 'ko', es: 'es', fr: 'fr', de: 'de',
+      pt: 'pt-BR', ru: 'ru', pl: 'pl', tr: 'tr',
+    };
+    return map[primary] || null;
+  };
+  const cfg = norm(configLang);
+  const sys = norm(systemLang);
+  if (cfg && cfg !== 'auto') return fromTag(cfg, sys) || 'zh-CN';
+  return fromTag(sys, '') || 'zh-CN';
+}
+
 export function formatTranslatePhaseMessage(job: TranslateJobPayload | null, pct: number): string {
   if (!job) return `${pct}%`;
   const d = (job.phaseData || {}) as Record<string, unknown>;
@@ -475,19 +513,10 @@ export function installExtensionsFeature(deps: ExtensionsFeatureDeps): Extension
       if (saved && TRANSLATE_TARGET_LANGS.some((l) => l.code === saved)) return saved;
     } catch { /* ignore */ }
     const config = deps.getConfig();
-    const ui = String(config?.language || navigator.language || 'zh').toLowerCase();
-    if (ui.startsWith('zh-tw') || ui.startsWith('zh-hant')) return 'zh-TW';
-    if (ui.startsWith('zh')) return 'zh-CN';
-    if (ui.startsWith('ja')) return 'ja';
-    if (ui.startsWith('ko')) return 'ko';
-    if (ui.startsWith('es')) return 'es';
-    if (ui.startsWith('fr')) return 'fr';
-    if (ui.startsWith('de')) return 'de';
-    if (ui.startsWith('pt')) return 'pt-BR';
-    if (ui.startsWith('ru')) return 'ru';
-    if (ui.startsWith('pl')) return 'pl';
-    if (ui.startsWith('tr')) return 'tr';
-    return 'zh-CN';
+    return defaultTranslateTargetLang(
+      config?.language,
+      typeof navigator !== 'undefined' ? navigator.language : '',
+    );
   }
 
   function currentTranslateTargetLang(): string {

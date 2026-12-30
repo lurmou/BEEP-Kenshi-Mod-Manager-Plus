@@ -39,7 +39,7 @@ const { aggregateZoneConflicts, installZoneMapModal } = require('../renderer/dis
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
 const { planDependencyEnable } = require('../renderer/dist/beep-core.cjs').healthCenter;
 const { scrubFeedbackText } = require('../renderer/dist/beep-core.cjs').feedback;
-const { sanitizeCrashPath } = require('../renderer/dist/beep-core.cjs').extensions;
+const { sanitizeCrashPath, defaultTranslateTargetLang } = require('../renderer/dist/beep-core.cjs').extensions;
 const { stripInlineMd, parseReleaseNoteLine } = require('../renderer/dist/beep-core.cjs').settingsUpdate;
 const { classifyEmbeddedOpenSettle } = require('../renderer/dist/beep-core.cjs').embeddedPanel;
 const { enqueueSharedModal } = require('../renderer/dist/beep-core.cjs').modalsUI;
@@ -668,6 +668,24 @@ test('modMatchesQuery collapses whitespace runs on both sides (double space, tab
   // query, and plain non-matches stay non-matches.
   assert.strictEqual(modMatchesQuery({ ...mod, displayName: 'FooBar', filename: 'FooBar.mod' }, 'foo bar', {}), false);
   assert.strictEqual(modMatchesQuery(mod, 'foo baz', notes), false);
+});
+
+test('modMatchesQuery folds sharp s and final sigma (case folding, not just lowercase)', () => {
+  const mod = { filename: 'strasse.mod', displayName: 'Stra\u00dfe Pack', author: 'x', source: 'local', active: true };
+  // German: ß and ss name the same text in either direction (de ships).
+  assert.strictEqual(modMatchesQuery(mod, 'strasse', {}), true);
+  assert.strictEqual(modMatchesQuery(mod, 'STRASSE', {}), true);
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: 'STRASSE Pack' }, 'stra\u00dfe', {}), true);
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: 'STRA\u1e9eE Pack' }, 'strasse', {}), true);
+  assert.strictEqual(normalizeSearchText('Stra\u00dfe'), 'strasse');
+  // Greek: word-final ς and medial σ are one letter for search.
+  const greek = { ...mod, displayName: '\u039f\u0394\u039f\u03a3' };
+  assert.strictEqual(modMatchesQuery(greek, '\u03bf\u03b4\u03bf\u03c3', {}), true);
+  assert.strictEqual(modMatchesQuery({ ...mod, displayName: '\u03bf\u03b4\u03bf\u03c2' }, '\u039f\u0394\u039f\u03a3', {}), true);
+  // Healthy paths unchanged: single s is not ss, plain non-matches stay.
+  assert.strictEqual(modMatchesQuery(mod, 'strase', {}), false);
+  assert.strictEqual(modMatchesQuery(mod, 'gasse', {}), false);
+  assert.strictEqual(normalizeSearchText('Dark UI'), 'dark ui');
 });
 
 test('modMatchesFacet evaluates all board filter facets including has-note cleanly', () => {
@@ -1441,6 +1459,35 @@ test('scrubFeedbackText covers every profile-path root and token shape', () => {
   }
 });
 
+test('defaultTranslateTargetLang lets the system tag pick the Chinese script', () => {
+  const cases = [
+    // Bare UI 'zh' has no script: system zh-TW/HK/MO/Hant must win.
+    [['zh', 'zh-TW'], 'zh-TW'],
+    [['zh', 'zh-HK'], 'zh-TW'],
+    [['zh', 'zh-MO'], 'zh-TW'],
+    [['zh', 'zh-Hant-TW'], 'zh-TW'],
+    [['zh', 'zh_TW.UTF-8'], 'zh-TW'],
+    // No UI language: HK/MO system tags are Traditional too.
+    [['', 'zh-HK'], 'zh-TW'],
+    [['', 'zh-MO'], 'zh-TW'],
+    [['auto', 'zh-HK'], 'zh-TW'],
+    // Explicit script beats region; simplified stays simplified.
+    [['zh-Hans-HK', 'zh-TW'], 'zh-CN'],
+    [['zh-Hant', 'en-US'], 'zh-TW'],
+    [['zh', 'zh-CN'], 'zh-CN'],
+    [['zh', 'en-US'], 'zh-CN'],
+    // Healthy non-Chinese forms unchanged.
+    [['ja', 'en-US'], 'ja'],
+    [['', 'pt-PT'], 'pt-BR'],
+    [['en', 'ja-JP'], 'zh-CN'],
+    [['', 'en-US'], 'zh-CN'],
+    [[null, null], 'zh-CN'],
+  ];
+  for (const [[cfg, sys], expected] of cases) {
+    assert.strictEqual(defaultTranslateTargetLang(cfg, sys), expected, `${cfg}/${sys}`);
+  }
+});
+
 test('sanitizeCrashPath uses the feedback scrubber for every profile shape', () => {
   const cases = [
     [String.raw`dll \\NAS\Users\alice\plugin.dll`, String.raw`dll \\NAS\Users\%USER%\plugin.dll`],
@@ -1645,6 +1692,99 @@ test('parseReleaseNoteLine classifies GitHub bullet, ordered, checkbox and headi
   console.error(err);
   process.exit(1);
 });
+
+// lib/network proxy address parsing: users paste bare host:port from their proxy
+// client. Scheme-less forms must work, unsupported/invalid forms must fail
+// through normal request errors (never throw out of getAgent, never go direct).
+// Internal try/catch exits nonzero on failure, so the promise is void-marked.
+void (async () => {
+  const net = require('net');
+  const https = require('https');
+  const network = require('../lib/network.js');
+  try {
+    const okForms = [
+      ['http://127.0.0.1:7890', '127.0.0.1', '7890'],
+      ['127.0.0.1:7890', '127.0.0.1', '7890'],
+      ['localhost:7890', 'localhost', '7890'],
+      ['[::1]:7890', '[::1]', '7890'],
+      ['http://[::1]:7890', '[::1]', '7890'],
+      ['user:pass@127.0.0.1:7890', '127.0.0.1', '7890'],
+      ['  http://127.0.0.1:7890  ', '127.0.0.1', '7890'],
+    ];
+    for (const [input, host, port] of okForms) {
+      const { url, error } = network.parseProxy(input);
+      assert.strictEqual(error, null, input);
+      assert.strictEqual(url.hostname, host, input);
+      assert.strictEqual(url.port, port, input);
+    }
+    const badForms = [
+      'socks5://127.0.0.1:10808',
+      'https://127.0.0.1:7890',
+      '127.0.0.1:99999',
+      '7890',
+      '127.0.0.1',
+      'http://127.0.0.1',
+    ];
+    for (const input of badForms) {
+      const { url, error } = network.parseProxy(input);
+      assert.strictEqual(url, null, input);
+      assert.ok(error, input);
+    }
+    assert.deepStrictEqual(network.parseProxy(''), { url: null, error: null });
+
+    // Healthy path: no proxy configured keeps https on its default agent.
+    network.setProxy('');
+    assert.strictEqual(network.getAgent(), undefined);
+
+    // Invalid proxy: getAgent must not throw; the request fails with the reason.
+    network.setProxy('socks5://127.0.0.1:10808');
+    const badAgent = network.getAgent();
+    const reqError = await new Promise((resolve) => {
+      const req = https.get('https://example.com', { agent: badAgent }, () => resolve(null));
+      req.on('error', resolve);
+    });
+    assert.match(reqError.message, /Unsupported proxy scheme "socks5"/);
+    assert.deepStrictEqual(await network.testProxy(), {
+      ok: false,
+      error: 'Unsupported proxy scheme "socks5": use the HTTP port (SOCKS5 is not supported)',
+    });
+
+    // Scheme-less proxy actually receives a CONNECT with auth when present.
+    let connectHead = '';
+    const proxyServer = net.createServer((socket) => {
+      socket.on('data', (chunk) => {
+        connectHead += chunk.toString('latin1');
+        if (connectHead.includes('\r\n\r\n')) {
+          socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+        }
+      });
+    });
+    await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = proxyServer.address();
+      network.setProxy(`user:pass@127.0.0.1:${port}`);
+      const refused = await new Promise((resolve) => {
+        const req = https.get('https://example.com', { agent: network.getAgent() }, () => resolve(null));
+        req.on('error', resolve);
+      });
+      assert.match(refused.message, /Proxy refused CONNECT: HTTP\/1\.1 407/);
+      assert.ok(connectHead.startsWith('CONNECT example.com:443 HTTP/1.1\r\n'), connectHead);
+      assert.ok(
+        connectHead.includes(`Proxy-Authorization: Basic ${Buffer.from('user:pass').toString('base64')}`),
+        connectHead,
+      );
+    } finally {
+      proxyServer.close();
+    }
+    console.log('ok - proxy address parsing normalises scheme-less forms and fails invalid ones cleanly');
+  } catch (err) {
+    console.error('not ok - proxy address parsing');
+    console.error(err);
+    process.exit(1);
+  } finally {
+    network.setProxy('');
+  }
+})();
 
 // Mod-pack loading (issue #118): cloneJson must exist inside detail-panel
 // itself; app.js previously injected a wrapper around an undefined global,

@@ -65,7 +65,16 @@ impl<R: Read> HeaderReader<R> {
 
     fn string(&mut self) -> Option<String> {
         let len = self.i32()?;
-        if len <= 0 {
+        // A negative length is corruption, not an empty string: treating it
+        // as empty leaves the reader misaligned, so every following field
+        // is read from the wrong offset and presented as valid metadata
+        // (phantom dependencies, no parse error) instead of failing the
+        // header. Zero is the only empty-string length. This matches
+        // binary_parser::Cursor::read_string.
+        if len < 0 {
+            return None;
+        }
+        if len == 0 {
             return Some(String::new());
         }
         let len = len as usize;
@@ -659,6 +668,40 @@ mod tests {
         bytes.extend_from_slice(&(i32::MAX).to_le_bytes());
         fs::write(&corrupt, bytes).unwrap();
         assert!(parse_mod_file(&corrupt).is_none());
+
+        // A negative string length in any of the four header fields is
+        // corruption: it must fail the header, not read as an empty string
+        // and shift every following field (which surfaced phantom
+        // dependencies with no parse error).
+        for neg_at in 0..4 {
+            let path = dir.join(format!("Negative{neg_at}.mod"));
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(&17i32.to_le_bytes());
+            bytes.extend_from_slice(&0i32.to_le_bytes());
+            bytes.extend_from_slice(&1i32.to_le_bytes());
+            for field in 0..4 {
+                if field == neg_at {
+                    bytes.extend_from_slice(&(-1i32).to_le_bytes());
+                } else {
+                    bytes.extend_from_slice(&0i32.to_le_bytes());
+                }
+            }
+            // Trailing well-formed strings: the old reader consumed these
+            // as the shifted fields and reported a valid header.
+            for s in ["Desc", "Phantom.mod", ""] {
+                bytes.extend_from_slice(&(s.len() as i32).to_le_bytes());
+                bytes.extend_from_slice(s.as_bytes());
+            }
+            fs::write(&path, bytes).unwrap();
+            assert!(parse_mod_file(&path).is_none(), "field {neg_at}");
+        }
+
+        // Healthy counterpart: zero-length strings are valid and stay empty.
+        let empty = dir.join("Empty.mod");
+        fs::write(&empty, encode_mod_header(17, 1, "", "", "", "")).unwrap();
+        let meta = parse_mod_file(&empty).expect("empty strings should parse");
+        assert_eq!(meta["author"], "");
+        assert_eq!(meta["dependencies"], json!([]));
 
         let _ = fs::remove_dir_all(&dir);
     }
