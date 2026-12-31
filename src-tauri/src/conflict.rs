@@ -188,6 +188,23 @@ fn disk_cache_path(app: &tauri::AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join("conflicts.json"))
 }
 
+/// Freshness of a disk-cache entry written at `saved_at`, read at `now`.
+///
+/// A `savedAt` in the future (the system clock was ahead when the entry
+/// was written and has since been corrected, or the file was copied from
+/// a machine whose clock is ahead) must not count as age zero: computing
+/// the age as `now.saturating_sub(saved_at)` on every read keeps it at
+/// zero until real time passes the future timestamp, so the TTL that
+/// bounds the fingerprint's stat blind spot never fires and a stale
+/// result can be served for as long as the clock was ahead. HTTP caching
+/// clamps apparent age at zero too (RFC 9111 section 4.2.3), but there
+/// resident time is added on top, so the entry still ages; a bare
+/// timestamp difference recomputed per read has no such term. Rejecting
+/// future timestamps fails closed: the cost is one rescan.
+fn disk_cache_fresh(saved_at: u64, now: u64) -> bool {
+    saved_at <= now && now - saved_at <= DISK_CACHE_TTL.as_secs()
+}
+
 fn disk_cache_get(app: &tauri::AppHandle, key: &str) -> Option<Value> {
     let path = disk_cache_path(app)?;
     if fs::metadata(&path).ok()?.len() > DISK_CACHE_MAX_BYTES {
@@ -206,7 +223,7 @@ fn disk_cache_get(app: &tauri::AppHandle, key: &str) -> Option<Value> {
         .duration_since(UNIX_EPOCH)
         .ok()?
         .as_secs();
-    if now.saturating_sub(saved_at) > DISK_CACHE_TTL.as_secs() {
+    if !disk_cache_fresh(saved_at, now) {
         return None;
     }
     payload.get("data").cloned()
@@ -1404,5 +1421,25 @@ mod tests {
         fs::write(alpha.join("textures").join("nested.mod"), b"m").unwrap();
         assert_eq!(fingerprint(&mods, &game), base);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn disk_cache_future_saved_at_is_not_fresh_forever() {
+        let now = 1_800_000_000u64;
+        let ttl = DISK_CACHE_TTL.as_secs();
+        // Healthy shapes: just written, inside the TTL, exactly at it.
+        assert!(disk_cache_fresh(now, now));
+        assert!(disk_cache_fresh(now - 3600, now));
+        assert!(disk_cache_fresh(now - ttl, now));
+        // Past the TTL is stale, as before.
+        assert!(!disk_cache_fresh(now - ttl - 1, now));
+        assert!(!disk_cache_fresh(0, now));
+        // A future savedAt (clock ahead at write time, corrected since)
+        // is not fresh while it is still in the future: the old
+        // saturating age stayed zero until real time passed savedAt, so
+        // the entry outlived the TTL by the full clock error.
+        assert!(!disk_cache_fresh(now + 1, now));
+        assert!(!disk_cache_fresh(now + 365 * 86_400, now));
+        assert!(!disk_cache_fresh(now + 365 * 86_400, now + 180 * 86_400));
     }
 }
