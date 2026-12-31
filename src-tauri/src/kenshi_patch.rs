@@ -1595,6 +1595,15 @@ pub fn extract_community_mod_tm_and_terms(
         if entries.is_empty() {
             continue;
         }
+        // Same foreign-translation guard as analyze_load_order_for_lang:
+        // Han characters are shared by Chinese and Japanese, so a Japanese
+        // mod's kanji entries would otherwise pair as Chinese TM (and vice
+        // versa a Chinese mod must not seed Japanese TM). Script alone
+        // cannot tell the two apart; the corpus profile can.
+        let profile = classify_mod_profile(&entries);
+        if is_foreign_non_latin_patch(profile, &target_lang) {
+            continue;
+        }
         let is_mt_mod = looks_like_mt_mod_name(&m.id, &m.name);
         let quality: &'static str = if is_mt_mod { "translated" } else { "reviewed" };
 
@@ -1604,7 +1613,16 @@ pub fn extract_community_mod_tm_and_terms(
                 continue;
             }
             let key = (e.item_type, e.string_id.clone(), e.field.clone());
-            let is_target = text_matches_target_script(text, &target_lang);
+            // Pure-kanji Japanese terms (e.g. `聖国`) carry no kana, so the
+            // kana-only script test drops them; inside a Japanese-profile
+            // mod they are Japanese, matching the coverage rule in
+            // analyze_load_order_for_lang.
+            let is_target = if target_lang == "ja" {
+                contains_kana(text)
+                    || (contains_cjk(text) && profile == ModScriptProfile::Japanese)
+            } else {
+                text_matches_target_script(text, &target_lang)
+            };
             if !is_target {
                 if text.chars().any(|c| c.is_ascii_alphabetic()) {
                     english_originals.entry(key).or_insert_with(|| text.to_string());
@@ -2586,5 +2604,62 @@ msgstr "远古城堡"
                 ("Ancient Citadel".to_string(), "远古城堡".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn community_tm_uses_script_profile_not_han_characters_alone() {
+        let dir = temp_dir("community-tm-profile");
+        let base = dir.join("Base.mod");
+        let jp = dir.join("Base_JP.mod");
+        let cn = dir.join("Base_CN.mod");
+        write_sample_mod(&base, 16, "Desert Katana", "A sharp desert blade.");
+        // Kanji-only name plus a kana description: a Japanese-profile mod.
+        write_sample_mod(&jp, 16, "聖国", "砂漠の砂で鍛えられた鋭い刀。");
+        write_sample_mod(&cn, 16, "沙漠武士刀", "一把锋利的沙漠之刃。");
+        let input = |id: &str, path: &Path| KenshiModInput {
+            id: id.into(),
+            name: id.trim_end_matches(".mod").into(),
+            path: path.to_path_buf(),
+            enabled: true,
+        };
+        let base_in = input("Base.mod", &base);
+
+        // A Japanese mod must not seed Chinese TM through shared Han
+        // characters, and a Chinese mod must not seed Japanese TM.
+        assert!(extract_community_mod_tm_and_terms(
+            &[base_in.clone(), input("Base_JP.mod", &jp)],
+            "zh-CN"
+        )
+        .is_none());
+        assert!(extract_community_mod_tm_and_terms(
+            &[base_in.clone(), input("Base_CN.mod", &cn)],
+            "ja"
+        )
+        .is_none());
+
+        // Healthy forms still pair, including the pure-kanji Japanese name.
+        let ja = extract_community_mod_tm_and_terms(
+            &[base_in.clone(), input("Base_JP.mod", &jp)],
+            "ja",
+        )
+        .expect("Japanese community TM");
+        assert_eq!(ja.tm_entries.len(), 2);
+        assert!(ja
+            .tm_entries
+            .iter()
+            .any(|e| e.source == "Desert Katana" && e.target == "聖国"));
+
+        let zh = extract_community_mod_tm_and_terms(
+            &[base_in, input("Base_CN.mod", &cn)],
+            "zh-CN",
+        )
+        .expect("Chinese community TM");
+        assert_eq!(zh.tm_entries.len(), 2);
+        assert!(zh
+            .tm_entries
+            .iter()
+            .any(|e| e.source == "Desert Katana" && e.target == "沙漠武士刀"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
