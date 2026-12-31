@@ -487,8 +487,15 @@ fn link_target(mods_dir: &Path, filename: &str) -> Option<PathBuf> {
     if !is_dir_link(meta.file_type()) {
         return None;
     }
-    let target = fs::read_link(&link).ok()?;
-    Some(fs::canonicalize(&target).unwrap_or(target))
+    // Canonicalize the link itself, not the raw read_link result: a
+    // relative target is relative to the folder containing the link, but
+    // canonicalize resolves a relative path against the process CWD, so
+    // canonicalizing the raw target of a manually created relative link
+    // pointed at a nonexistent (or unrelated) folder and the duplicate
+    // primary fell back to discovery order instead of the copy the game
+    // actually loads through the link. A broken link canonicalizes to an
+    // error and yields None, leaving the preferred/discovery fallback.
+    fs::canonicalize(&link).ok()
 }
 
 /// Discovery parses every mod header and walks both mod folders, so it runs on
@@ -835,5 +842,57 @@ mod tests {
         assert_eq!(found[0]["active"], true);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn duplicate_primary_follows_relative_and_absolute_links() {
+        let base = temp_dir("dup-link");
+        let ws111 = base.join("workshop").join("111");
+        let ws222 = base.join("workshop").join("222");
+        let mods_dir = base.join("game").join("Mods");
+        for d in [&ws111, &ws222, &mods_dir] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let mods = vec![
+            json!({"filename": "Dup.mod", "source": "steam",
+                   "filePath": ws111.join("Dup.mod").to_string_lossy()}),
+            json!({"filename": "Dup.mod", "source": "steam",
+                   "filePath": ws222.join("Dup.mod").to_string_lossy()}),
+        ];
+        let link = mods_dir.join("Dup");
+
+        // Relative link (manual ln -s / another manager): the copy the
+        // game loads through the link is the primary, even though it is
+        // not first in discovery order.
+        std::os::unix::fs::symlink("../../workshop/222", &link).unwrap();
+        assert_eq!(
+            choose_primary(&[0, 1], &mods, None, &mods_dir, "Dup.mod"),
+            1
+        );
+        fs::remove_file(&link).unwrap();
+
+        // Healthy shape: an absolute link resolves the same as before.
+        std::os::unix::fs::symlink(&ws111, &link).unwrap();
+        assert_eq!(
+            choose_primary(&[0, 1], &mods, None, &mods_dir, "Dup.mod"),
+            0
+        );
+        fs::remove_file(&link).unwrap();
+
+        // Broken link: no primary from the link, so the user's saved
+        // choice (then discovery order) decides, as before.
+        std::os::unix::fs::symlink("../../workshop/999", &link).unwrap();
+        let preferred = ws222.join("Dup.mod").to_string_lossy().into_owned();
+        assert_eq!(
+            choose_primary(&[0, 1], &mods, Some(&preferred), &mods_dir, "Dup.mod"),
+            1
+        );
+        assert_eq!(
+            choose_primary(&[0, 1], &mods, None, &mods_dir, "Dup.mod"),
+            0
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
