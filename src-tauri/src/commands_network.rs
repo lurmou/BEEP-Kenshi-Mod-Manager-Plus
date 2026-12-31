@@ -593,10 +593,12 @@ fn parse_required_items_html(html: &str) -> Vec<WorkshopHit> {
     let slice = &html[start..];
     // RequiredItems sits in a sidebar panel; stop at the next panel or script
     // boundary so we never pick up unrelated links further down the page.
-    let end = slice
-        .find("class=\"panel\"")
-        .or_else(|| slice.find("class=\"rightDetailsBlock\""))
-        .or_else(|| slice.find("<script"))
+    // The boundary is whichever marker appears first in the page, not the
+    // first marker in this list that appears anywhere after the block.
+    let end = ["class=\"panel\"", "class=\"rightDetailsBlock\"", "<script"]
+        .iter()
+        .filter_map(|marker| slice.find(marker))
+        .min()
         .unwrap_or_else(|| floor_char_boundary(slice, 32 * 1024));
     let block = &slice[..end];
 
@@ -1074,6 +1076,56 @@ mod tests {
                     title: "Universal Wasteland Expansion & Patches".into(),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn required_items_block_stops_at_earliest_boundary() {
+        // Every ordering of the three boundary markers must stop the block
+        // at the first one in the page; picking by marker priority instead
+        // let the block run past an earlier script/rightDetailsBlock
+        // boundary whenever a panel existed further down.
+        let dep = "<div id=\"RequiredItems\">\
+            <a href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=111\">\
+            <div class=\"requiredItem\">Real Dep</div></a>";
+        let unrelated = "<a href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=999\">\
+            <div class=\"requiredItem\">Unrelated</div></a>";
+        let markers = [
+            "<div class=\"panel\">",
+            "<div class=\"rightDetailsBlock\">",
+            "<script>",
+        ];
+        for first in 0..markers.len() {
+            for second in 0..markers.len() {
+                if second == first {
+                    continue;
+                }
+                let third = 3 - first - second;
+                let html = format!(
+                    "{dep}{}{unrelated}{}{}",
+                    markers[first], markers[second], markers[third]
+                );
+                let items = parse_required_items_html(&html);
+                assert_eq!(items.len(), 1, "boundary order {first},{second},{third}");
+                assert_eq!(items[0].id, "111");
+            }
+            // A single boundary of any kind also ends the block.
+            let html = format!("{dep}{}{unrelated}", markers[first]);
+            let items = parse_required_items_html(&html);
+            assert_eq!(items.len(), 1, "single boundary {first}");
+            assert_eq!(items[0].id, "111");
+        }
+        // Healthy form unchanged: multiple deps before the boundary are all
+        // kept, in order.
+        let html = format!(
+            "{dep}<a href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=222\">\
+             <div class=\"requiredItem\">Second Dep</div></a>{}{unrelated}",
+            markers[0]
+        );
+        let items = parse_required_items_html(&html);
+        assert_eq!(
+            items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            vec!["111", "222"]
         );
     }
 
