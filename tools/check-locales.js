@@ -9,6 +9,7 @@ const LOCALES_DIR = path.join(ROOT, 'renderer', 'locales');
 const HTML_PATH = path.join(ROOT, 'renderer', 'index.html');
 const APP_JS_PATH = path.join(ROOT, 'renderer', 'app.js');
 const SRC_DIR = path.join(ROOT, 'renderer', 'src');
+const I18N_PATH = path.join(SRC_DIR, 'lib', 'i18n.ts');
 
 // Keys built dynamically in the renderer sources: t(`deps.status.${status}`), t('zoneMap.' + zoneLayer).
 // Every dynamic prefix used in code must be declared here with its full suffix set,
@@ -106,6 +107,51 @@ function collectReferencedKeys(js, label, en, missingInEn, dynamicPrefixes) {
   for (const m of js.matchAll(/\bt\(`([a-zA-Z0-9_.-]+\.)\$\{/g)) dynamicPrefixes.add(m[1]);
 }
 
+// The shipped language set is declared in three places that must agree:
+// SUPPORTED_LOCALES in i18n.ts (normalizeLocale only accepts these, and
+// applyLocale fetches locales/<code>.json), the locale files on disk, and
+// every language <select> in index.html. Checking only the files present
+// against en.json misses a deleted locale file (the UI still offers the
+// language, the fetch fails, and every string silently falls back to
+// English) and an orphan file no code path can ever select.
+function parseSupportedLocales(ts) {
+  const block = ts.match(/SUPPORTED_LOCALES[^=]*=\s*\{([\s\S]*?)\};/);
+  if (!block) return [];
+  const codes = [];
+  for (const m of block[1].matchAll(/^\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z][A-Za-z0-9_-]*))\s*:/gm)) {
+    codes.push(m[1] || m[2] || m[3]);
+  }
+  return codes;
+}
+
+function parseLanguageSelects(html) {
+  const selects = [];
+  for (const m of html.matchAll(/<select\b[^>]*\bid="([^"]*language[^"]*)"[^>]*>([\s\S]*?)<\/select>/g)) {
+    const values = [...m[2].matchAll(/<option\b[^>]*\bvalue="([^"]*)"/g)].map((o) => o[1]);
+    selects.push({ id: m[1], values });
+  }
+  return selects;
+}
+
+// Compare one declared set against SUPPORTED_LOCALES. Returns human-readable
+// problems; an empty array means the sets agree exactly (no missing, extra
+// or duplicate entries).
+function localeSetProblems(label, supported, actual) {
+  const problems = [];
+  const seen = new Set();
+  for (const code of actual) {
+    if (seen.has(code)) problems.push(`${label}: duplicate '${code}'`);
+    seen.add(code);
+  }
+  for (const code of supported) {
+    if (!seen.has(code)) problems.push(`${label}: missing '${code}'`);
+  }
+  for (const code of seen) {
+    if (!supported.includes(code)) problems.push(`${label}: unexpected '${code}'`);
+  }
+  return problems;
+}
+
 function main() {
   const enPath = path.join(LOCALES_DIR, 'en.json');
   const enRaw = fs.readFileSync(enPath, 'utf8');
@@ -166,6 +212,29 @@ function main() {
     .filter((f) => f.endsWith('.json') && f !== 'en.json')
     .sort((a, b) => a.localeCompare(b));
 
+  // 2a. The declared language set, the files on disk and every language
+  // select must name exactly the same locales (see parseSupportedLocales).
+  const supported = parseSupportedLocales(fs.readFileSync(I18N_PATH, 'utf8'));
+  if (supported.length === 0) {
+    console.error('Could not parse SUPPORTED_LOCALES from renderer/src/lib/i18n.ts');
+    hasError = true;
+  } else {
+    const onDisk = ['en', ...files.map((f) => f.slice(0, -'.json'.length))];
+    const selects = parseLanguageSelects(html);
+    if (selects.length === 0) {
+      console.error('No language <select> found in renderer/index.html');
+      hasError = true;
+    }
+    const setProblems = [
+      ...localeSetProblems('locale files', supported, onDisk),
+      ...selects.flatMap((s) => localeSetProblems(`select#${s.id}`, supported, s.values)),
+    ];
+    if (setProblems.length > 0) {
+      console.error('Locale set mismatch:', setProblems);
+      hasError = true;
+    }
+  }
+
   for (const file of files) {
     const filePath = path.join(LOCALES_DIR, file);
     const raw = fs.readFileSync(filePath, 'utf8');
@@ -217,4 +286,11 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { collectReferencedKeys, findDuplicateKeys, extractPlaceholders };
+module.exports = {
+  collectReferencedKeys,
+  findDuplicateKeys,
+  extractPlaceholders,
+  parseSupportedLocales,
+  parseLanguageSelects,
+  localeSetProblems,
+};
