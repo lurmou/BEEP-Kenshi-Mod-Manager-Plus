@@ -110,7 +110,42 @@ export function resolveUserCategory(
     const n = normalizeKey(c.name);
     return shortTokens.some((tok) => n === tok || (tok.length >= 4 && n.includes(tok)));
   });
-  return exact || null;
+  if (exact) return exact;
+
+  // Shortened renames of a multi-word canonical name ("Starts" for
+  // "Game Starts", "Races" for "New Races & Race Edits", singular
+  // "Animation" for "Animations") match no comma/ampersand segment above,
+  // which silently disabled the whole rule. Accept a user name whose
+  // stemmed words form a contiguous run of the canonical words, provided
+  // it carries at least one distinctive word — generic fragments alone
+  // ("Edits", "Game", "New") must not claim a category.
+  const canonicalWords = stemmedWords(canonicalName);
+  return (
+    categories.find((c) => {
+      const userWords = stemmedWords(c.name);
+      if (userWords.length === 0 || userWords.every((w) => GENERIC_CATEGORY_WORDS.has(w))) {
+        return false;
+      }
+      for (let i = 0; i + userWords.length <= canonicalWords.length; i += 1) {
+        if (userWords.every((w, j) => canonicalWords[i + j] === w)) return true;
+      }
+      return false;
+    }) || null
+  );
+}
+
+const GENERIC_CATEGORY_WORDS = new Set(['new', 'game', 'edit', 'addition', 'change']);
+
+function stemmedWords(name: string | null | undefined): string[] {
+  return String(name || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((w) => {
+      if (w.length > 4 && /(?:ch|sh|ss|x|z)es$/.test(w)) return w.slice(0, -2);
+      if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+      return w;
+    });
 }
 
 export function classifyMod(
