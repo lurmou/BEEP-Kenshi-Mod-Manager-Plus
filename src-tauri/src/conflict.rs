@@ -38,15 +38,30 @@ fn hash_parts(parts: &[&[u8]]) -> u64 {
     hash
 }
 
-fn touch_key_hash(kind: &str, name: &str, key: &str) -> u64 {
-    hash_parts(&[kind.as_bytes(), name.as_bytes(), key.as_bytes()])
+/// Dedupe/grouping identity is the record's string_id (see Touch), never
+/// its display name: same-name records are distinct, renamed records are
+/// the same. `tag` separates id identities from name fallbacks.
+fn touch_key_hash(kind: &str, tag: &str, identity: &str, key: &str) -> u64 {
+    hash_parts(&[
+        kind.as_bytes(),
+        tag.as_bytes(),
+        identity.as_bytes(),
+        key.as_bytes(),
+    ])
 }
 
-fn level_touch_key_hash(prefix: &str, kind: &str, name: &str, key: &str) -> u64 {
+fn level_touch_key_hash(
+    prefix: &str,
+    kind: &str,
+    tag: &str,
+    identity: &str,
+    key: &str,
+) -> u64 {
     hash_parts(&[
         prefix.as_bytes(),
         kind.as_bytes(),
-        name.as_bytes(),
+        tag.as_bytes(),
+        identity.as_bytes(),
         key.as_bytes(),
     ])
 }
@@ -177,7 +192,9 @@ pub fn cache_clear() {
 // to any stat-based key.
 // ---------------------------------------------------------------------------
 
-const DISK_CACHE_VERSION: u64 = 3;
+// v4: conflict grouping switched from display name to record string_id;
+// v3 results contain same-name false positives and miss renamed records.
+const DISK_CACHE_VERSION: u64 = 4;
 const DISK_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const DISK_CACHE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -448,10 +465,11 @@ pub fn detect_conflicts(
 
         let mut seen: FxHashSet<u64> = FxHashSet::default();
         for t in &touches {
-            if !seen.insert(touch_key_hash(&t.kind, &t.name, &t.key)) {
+            let (tag, identity) = t.identity_parts();
+            if !seen.insert(touch_key_hash(&t.kind, tag, identity, &t.key)) {
                 continue; // dedupe within the same mod
             }
-            let hash = format!("{}|{}|{}", t.kind, t.name, t.key);
+            let hash = format!("{}|{}|{}", t.kind, t.identity_key(), t.key);
             hash_meta
                 .entry(hash.clone())
                 .or_insert_with(|| (t.kind.clone(), t.name.clone(), t.key.clone()));
@@ -719,10 +737,11 @@ pub fn detect_conflicts(
             let mut interior_count: i64 = 0;
 
             for t in &touches {
-                if !seen.insert(level_touch_key_hash(&prefix, &t.kind, &t.name, &t.key)) {
+                let (tag, identity) = t.identity_parts();
+                if !seen.insert(level_touch_key_hash(&prefix, &t.kind, tag, identity, &t.key)) {
                     continue;
                 }
-                let hash = format!("{}:{}|{}|{}", prefix, t.kind, t.name, t.key);
+                let hash = format!("{}:{}|{}|{}", prefix, t.kind, t.identity_key(), t.key);
 
                 // Interior edits have no sector of their own, so the "All Edits"
                 // bucket is identical for every sector the mod edits. Collect it
@@ -1044,7 +1063,7 @@ fn index_zone(touches: &[Touch]) -> ZoneIndex {
     let mut objs: ZoneIndex = BTreeMap::new();
     for t in touches {
         let entry = objs
-            .entry(t.name.to_string())
+            .entry(t.identity_key())
             .or_insert_with(|| (t.kind.to_string(), BTreeMap::new()));
         entry.1.insert(t.key.clone(), t.value.clone());
     }
@@ -1421,6 +1440,67 @@ mod tests {
         fs::write(alpha.join("textures").join("nested.mod"), b"m").unwrap();
         assert_eq!(fingerprint(&mods, &game), base);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn touch(name: &str, id: &str, key: &str, value: &str) -> Touch {
+        Touch {
+            kind: Arc::from("WEAPON"),
+            name: Arc::from(name),
+            id: Arc::from(id),
+            key: key.to_string(),
+            value: value.to_string(),
+            zones: None,
+        }
+    }
+
+    #[test]
+    fn dedupe_identity_separates_same_name_records_and_merges_renames() {
+        let hash_of = |t: &Touch| {
+            let (tag, identity) = t.identity_parts();
+            touch_key_hash(&t.kind, tag, identity, &t.key)
+        };
+        // Same display name, different records: distinct dedupe keys, so
+        // neither touch is swallowed within a mod nor grouped as one
+        // record across mods.
+        assert_ne!(
+            hash_of(&touch("Katana", "1-a.mod", "k", "true")),
+            hash_of(&touch("Katana", "2-b.mod", "k", "false"))
+        );
+        // Same record under a renamed display name: one identity.
+        assert_eq!(
+            hash_of(&touch("Katana Mk2", "1-a.mod", "k", "true")),
+            hash_of(&touch("Katana", "1-a.mod", "k", "false"))
+        );
+        // Healthy shape unchanged: same record, same name, same key.
+        assert_eq!(
+            hash_of(&touch("Katana", "1-a.mod", "k", "true")),
+            hash_of(&touch("Katana", "1-a.mod", "k", "true"))
+        );
+        // Id-less fallback keeps the old name grouping, and cannot collide
+        // with a record whose id equals that name.
+        assert_eq!(
+            hash_of(&touch("Katana", "", "k", "true")),
+            hash_of(&touch("Katana", "", "k", "false"))
+        );
+        assert_ne!(
+            hash_of(&touch("1-a.mod", "", "k", "true")),
+            hash_of(&touch("Katana", "1-a.mod", "k", "true"))
+        );
+    }
+
+    #[test]
+    fn index_zone_keys_objects_by_record_identity() {
+        let touches = vec![
+            touch("Katana", "1-a.mod", "world X pos", "1"),
+            touch("Katana", "2-b.mod", "world X pos", "2"),
+            touch("Katana Mk2", "1-a.mod", "world Y pos", "3"),
+        ];
+        let index = index_zone(&touches);
+        // Same-name records stay separate objects; the renamed touch joins
+        // its own record instead of forming a third object.
+        assert_eq!(index.len(), 2);
+        assert_eq!(index["id:1-a.mod"].1.len(), 2);
+        assert_eq!(index["id:2-b.mod"].1.len(), 1);
     }
 
     #[test]
