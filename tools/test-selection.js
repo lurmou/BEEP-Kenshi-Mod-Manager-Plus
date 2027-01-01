@@ -290,6 +290,50 @@ test('classifyModsForQuickSort classifies by tags, keywords, and leaves meta-mod
   assert.deepStrictEqual(plan.unmatched.map((u) => u.filename), ['BEEP Kenshi Mod Manager Plus.mod']);
 });
 
+test('classifyModsForQuickSort resolves shortened and singular category renames', () => {
+  // Each case: user category name(s) -> a mod that only that rule matches.
+  // Multi-word canonical names split on ,&/ left "Starts", "Races",
+  // "Factions" and "World" resolving to nothing, silently disabling the
+  // rule; singular renames ("Animation") failed the same way.
+  const cases = [
+    [['Starts'], 'Wanderer Start.mod'],
+    [['Start'], 'Wanderer Start.mod'],
+    [['Game Start'], 'Wanderer Start.mod'],
+    [['Races'], 'New Race Hair.mod'],
+    [['Race'], 'New Race Hair.mod'],
+    [['Factions'], 'Recruitable Faction.mod'],
+    [['Faction'], 'Recruitable Faction.mod'],
+    [['World'], 'Reactive World.mod'],
+    [['Overhaul'], 'Total Overhaul.mod'],
+    [['Animation'], 'Combat Animation.mod'],
+    [['Building'], 'New Building.mod'],
+    [['Animal'], 'Tame Animal.mod'],
+    [['Translation'], 'Chinese Translation.mod'],
+    [['Patch'], 'Compat Patch.mod'],
+    // Healthy paths unchanged: exact canonical and segment aliases.
+    [['Game Starts'], 'Wanderer Start.mod'],
+    [['New Races & Race Edits'], 'New Race Hair.mod'],
+    [['UI'], 'Dark UI.mod'],
+    [['Armor'], 'New Armor.mod'],
+    // Exact canonical wins over a shortened alias listed first.
+    [['Starts', 'Game Starts'], 'Wanderer Start.mod'],
+  ];
+  for (const [names, filename] of cases) {
+    const categories = names.map((name, i) => ({ id: `c-${i}`, name, order: i }));
+    const mod = { filename, displayName: filename.replace(/\.mod$/, ''), source: 'local' };
+    const plan = classifyModsForQuickSort([mod], categories, {}, [mod]);
+    assert.strictEqual(plan.matched.length, 1, `${names} should resolve for ${filename}`);
+    assert.strictEqual(plan.matched[0].targetCatId, `c-${names.length - 1}`, names.join(','));
+  }
+  // Generic fragments alone must not claim a category.
+  for (const name of ['Edits', 'Game', 'New', 'Changes', 'Misc']) {
+    const categories = [{ id: 'c-x', name, order: 0 }];
+    const mod = { filename: 'Wanderer Start.mod', displayName: 'Wanderer Start', source: 'local' };
+    const plan = classifyModsForQuickSort([mod], categories, {}, [mod]);
+    assert.deepStrictEqual(plan.unmatched.map((m) => m.filename), ['Wanderer Start.mod'], name);
+  }
+});
+
 test('classifyModsForQuickSort resolves workshop id from the standard Steam path layout', () => {
   const categories = [{ id: 'c-ui', name: 'UI, Graphics, Performance', order: 0 }];
   const details = { '222333444': { title: 'Mystery', tags: ['Graphical'] } };
