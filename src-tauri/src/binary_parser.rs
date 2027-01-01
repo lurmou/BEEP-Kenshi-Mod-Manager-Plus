@@ -11,15 +11,40 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 
-/// One property an item touches. `kind` and `name` repeat for every property of
-/// the same item, so they are shared instead of copied per property.
+/// One property an item touches. `kind`, `name` and `id` repeat for every
+/// property of the same item, so they are shared instead of copied per
+/// property. `name` is the display name (item_name, which a mod may rename
+/// and which is often just "0"); `id` is the record's string_id, the stable
+/// identity other records reference it by. Conflict grouping must use the
+/// identity, not the display name: two records can share a name, and one
+/// record can be renamed.
 #[derive(Clone, Debug)]
 pub struct Touch {
     pub kind: Arc<str>,
     pub name: Arc<str>,
+    pub id: Arc<str>,
     pub key: String,
     pub value: String,
     pub zones: Option<Vec<(i32, i32)>>,
+}
+
+impl Touch {
+    /// (tag, value) identifying the record this touch belongs to. Records
+    /// with a string_id are identified by it; the rare record without one
+    /// falls back to its display name (the pre-existing behaviour). The tag
+    /// keeps an id "Foo" distinct from a nameless-id record named "Foo".
+    pub fn identity_parts(&self) -> (&'static str, &str) {
+        if self.id.is_empty() {
+            ("name", &self.name)
+        } else {
+            ("id", &self.id)
+        }
+    }
+
+    pub fn identity_key(&self) -> String {
+        let (tag, value) = self.identity_parts();
+        format!("{tag}:{value}")
+    }
 }
 
 // Kenshi ItemType enum (community FCS tools). Missing ids fall back to TYPE_<n>.
@@ -187,7 +212,9 @@ fn read_mod_bytes(path: &Path) -> Option<Vec<u8>> {
 // are still parsed directly instead of paying for disk I/O.
 // ---------------------------------------------------------------------------
 
-const PARSER_CACHE_VERSION: u32 = 1;
+// v2: CachedTouch gained the record string_id; v1 entries keyed touches by
+// display name only and must not be served.
+const PARSER_CACHE_VERSION: u32 = 2;
 const CACHE_MIN_PARSE_MS: u128 = 1;
 const CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -195,6 +222,7 @@ const CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 struct CachedTouch {
     kind: String,
     name: String,
+    id: String,
     key: String,
     value: String,
 }
@@ -271,6 +299,7 @@ fn load_cached_touches_limited(
     // Re-intern the repeated type/name strings so memory matches a fresh parse.
     let mut kinds: HashMap<String, Arc<str>> = HashMap::new();
     let mut names: HashMap<String, Arc<str>> = HashMap::new();
+    let mut ids: HashMap<String, Arc<str>> = HashMap::new();
     let mut touches = Vec::with_capacity(cache.touches.len());
     for touch in cache.touches {
         let kind = kinds
@@ -281,11 +310,16 @@ fn load_cached_touches_limited(
             .entry(touch.name)
             .or_insert_with_key(|key| Arc::from(key.as_str()))
             .clone();
+        let id = ids
+            .entry(touch.id)
+            .or_insert_with_key(|key| Arc::from(key.as_str()))
+            .clone();
         // Zone coordinates on Touch are not consumed by conflict detection;
         // they are recomputed on a cache miss and omitted here.
         touches.push(Touch {
             kind,
             name,
+            id,
             key: touch.key,
             value: touch.value,
             zones: None,
@@ -318,6 +352,7 @@ fn store_cached_touches(
             .map(|touch| CachedTouch {
                 kind: touch.kind.to_string(),
                 name: touch.name.to_string(),
+                id: touch.id.to_string(),
                 key: touch.key.clone(),
                 value: touch.value.clone(),
             })
@@ -418,12 +453,14 @@ fn read_item_properties(
     cur: &mut Cursor,
     type_name: &str,
     display_name: &str,
+    record_id: &str,
     touches: &mut Vec<Touch>,
     is_level: bool,
 ) -> Result<(), ()> {
     let item_start = touches.len();
     let kind: Arc<str> = Arc::from(type_name);
     let name: Arc<str> = Arc::from(display_name);
+    let id: Arc<str> = Arc::from(record_id);
     // Boolean properties
     let bool_count = counted(cur.read_i32())?;
     for _ in 0..bool_count {
@@ -434,6 +471,7 @@ fn read_item_properties(
             Touch {
                 kind: kind.clone(),
                 name: name.clone(),
+                id: id.clone(),
                 key,
                 value: value.to_string(),
                 zones: None,
@@ -451,6 +489,7 @@ fn read_item_properties(
             Touch {
                 kind: kind.clone(),
                 name: name.clone(),
+                id: id.clone(),
                 key,
                 value,
                 zones: None,
@@ -470,6 +509,7 @@ fn read_item_properties(
             Touch {
                 kind: kind.clone(),
                 name: name.clone(),
+                id: id.clone(),
                 key: key.clone(),
                 value,
                 zones: None,
@@ -522,6 +562,7 @@ fn read_item_properties(
             Touch {
                 kind: kind.clone(),
                 name: name.clone(),
+                id: id.clone(),
                 key,
                 value,
                 zones: None,
@@ -543,6 +584,7 @@ fn read_item_properties(
             Touch {
                 kind: kind.clone(),
                 name: name.clone(),
+                id: id.clone(),
                 key,
                 value,
                 zones: None,
@@ -564,6 +606,7 @@ fn read_item_properties(
             Touch {
                 kind: kind.clone(),
                 name: name.clone(),
+                id: id.clone(),
                 key,
                 value,
                 zones: None,
@@ -581,6 +624,7 @@ fn read_item_properties(
             Touch {
                 kind: kind.clone(),
                 name: name.clone(),
+                id: id.clone(),
                 key,
                 value,
                 zones: None,
@@ -610,6 +654,7 @@ fn read_item_properties(
                 Touch {
                     kind: kind.clone(),
                     name: name.clone(),
+                    id: id.clone(),
                     key,
                     value: ref_id,
                     zones: None,
@@ -687,10 +732,19 @@ pub fn parse_mod_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Touch
         let type_name = item_type_name(item_type);
         cur.read_i32().ok()?; // id number
         let item_name = cur.read_string().ok()?;
-        let _string_id = cur.read_string().ok()?;
+        let string_id = cur.read_string().ok()?;
         cur.read_i32().ok()?; // flags
 
-        if read_item_properties(&mut cur, &type_name, &item_name, &mut touches, false).is_err() {
+        if read_item_properties(
+            &mut cur,
+            &type_name,
+            &item_name,
+            &string_id,
+            &mut touches,
+            false,
+        )
+        .is_err()
+        {
             return None;
         }
         if touches.len() > MAX_TOUCHES {
@@ -751,7 +805,7 @@ pub fn parse_level_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Tou
         let string_id = cur.read_string().ok()?;
         // itemName is often just "0" — prefer stringId as the display name.
         let display_name = if !string_id.is_empty() {
-            string_id
+            string_id.clone()
         } else if !item_name.is_empty() {
             item_name
         } else {
@@ -759,7 +813,16 @@ pub fn parse_level_data(path: &Path, cache_dir: Option<&Path>) -> Option<Vec<Tou
         };
         cur.read_i32().ok()?; // flags
 
-        if read_item_properties(&mut cur, &type_name, &display_name, &mut touches, true).is_err() {
+        if read_item_properties(
+            &mut cur,
+            &type_name,
+            &display_name,
+            &string_id,
+            &mut touches,
+            true,
+        )
+        .is_err()
+        {
             return None;
         }
         if touches.len() > MAX_TOUCHES {
@@ -978,6 +1041,7 @@ mod tests {
         vec![Touch {
             kind: Arc::from("WEAPON"),
             name: Arc::from("Item"),
+            id: Arc::from("id1"),
             key: "k".to_string(),
             value: "v".to_string(),
             zones: None,
@@ -993,6 +1057,7 @@ mod tests {
         let loaded = load_cached_touches(&dir, &path).expect("healthy cache must load");
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].key, "k");
+        assert_eq!(loaded[0].identity_key(), "id:id1");
 
         // Signature captured before a rewrite must not store afterwards:
         // the touches would describe the old contents under the new key.
@@ -1027,6 +1092,7 @@ mod tests {
         let touch = || Touch {
             kind: Arc::from("WEAPON"),
             name: Arc::from("Item"),
+            id: Arc::from("id1"),
             key: "k".to_string(),
             value: "v".to_string(),
             zones: None,
@@ -1036,5 +1102,90 @@ mod tests {
         assert!(push_touch_limited(&mut touches, touch(), 2).is_ok());
         assert!(push_touch_limited(&mut touches, touch(), 2).is_err());
         assert_eq!(touches.len(), 2);
+    }
+
+    fn bool_prop(key: &str, value: bool) -> Vec<u8> {
+        let mut props = i32_bytes(1);
+        props.extend(string_bytes(key));
+        props.push(u8::from(value));
+        props.extend(i32_bytes(0).repeat(8));
+        props
+    }
+
+    #[test]
+    fn mod_touch_identity_is_string_id_not_display_name() {
+        // Two records sharing a display name are different records; one
+        // record renamed by a mod is still the same record. Grouping by
+        // item_name reported the first pair as a conflict and missed the
+        // second.
+        let same_name = parse(
+            &[
+                mod_header(2),
+                item_head("Katana", "1-a.mod"),
+                bool_prop("k", true),
+                item_head("Katana", "2-b.mod"),
+                bool_prop("k", false),
+            ]
+            .concat(),
+        )
+        .expect("valid mod must parse");
+        assert_eq!(same_name.len(), 2);
+        assert_eq!(same_name[0].identity_key(), "id:1-a.mod");
+        assert_eq!(same_name[1].identity_key(), "id:2-b.mod");
+        // Display name is unchanged for the UI.
+        assert_eq!(&*same_name[0].name, "Katana");
+
+        let renamed = parse(
+            &[
+                mod_header(1),
+                item_head("Katana Mk2", "1-a.mod"),
+                bool_prop("k", true),
+            ]
+            .concat(),
+        )
+        .expect("valid mod must parse");
+        assert_eq!(renamed[0].identity_key(), same_name[0].identity_key());
+        assert_eq!(&*renamed[0].name, "Katana Mk2");
+    }
+
+    #[test]
+    fn touch_identity_falls_back_to_name_without_string_id() {
+        let touches = parse(
+            &[
+                mod_header(2),
+                item_head("Katana", ""),
+                bool_prop("k", true),
+                item_head("1-a.mod", ""),
+                bool_prop("k", false),
+            ]
+            .concat(),
+        )
+        .expect("valid mod must parse");
+        assert_eq!(touches[0].identity_key(), "name:Katana");
+        // An id-less record named like another record's id must not merge
+        // with that record's identity.
+        assert_eq!(touches[1].identity_key(), "name:1-a.mod");
+        assert_ne!(touches[1].identity_key(), "id:1-a.mod");
+    }
+
+    #[test]
+    fn level_touch_identity_matches_mod_identity() {
+        // version 15, lastId 0, one item; level display name stays the
+        // string_id as before, and identity is the same id: key a .mod
+        // touch for the record carries.
+        let bytes = [
+            i32_bytes(15),
+            i32_bytes(0),
+            i32_bytes(1),
+            item_head("0", "1-a.mod"),
+            bool_prop("k", true),
+        ]
+        .concat();
+        let path = write_temp(&bytes);
+        let touches = parse_level_data(&path, None).expect("valid level must parse");
+        let _ = fs::remove_file(&path);
+        assert_eq!(touches.len(), 1);
+        assert_eq!(&*touches[0].name, "1-a.mod");
+        assert_eq!(touches[0].identity_key(), "id:1-a.mod");
     }
 }
