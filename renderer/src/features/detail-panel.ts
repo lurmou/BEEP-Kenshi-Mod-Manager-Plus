@@ -2,7 +2,7 @@
 // Extracted from renderer/app.js in v1.8 strict TypeScript migration.
 
 import { t } from '../lib/i18n';
-import { applyActiveModSet, modMatchesFacet, modMatchesQuery } from '../lib/selection';
+import { applyActiveModSet, modMatchesFacet, modMatchesQuery, modMatchesTag } from '../lib/selection';
 import type { CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope } from '../lib/types';
 
 export interface SavedModPack {
@@ -38,6 +38,9 @@ export interface DetailPanelDeps {
   getSearchScope: () => ModSearchScope;
   setSearchScope: (val: ModSearchScope) => void;
   getIgnoredMods: () => Set<string>;
+  getModTags: () => Record<string, string[]>;
+  getActiveTagFilter: () => string | null;
+  setActiveTagFilter: (tagId: string | null) => void;
   getBoardFilterContext: () => ModFacetContext;
   getVerticalLayout: () => boolean;
   getColumnsContainer: () => HTMLElement | null;
@@ -396,6 +399,13 @@ export function installDetailPanelFeature(deps: DetailPanelDeps): DetailPanelCon
     if (deps.getActiveOnlyFilter() && !targetMod.active) {
       deps.setActiveOnlyFilter(false);
       deps.updateActiveOnlyBtn();
+    }
+    // Same reveal rule as activeOnly/facet/search below: a target hidden by
+    // the tag filter has no rendered card to scroll to or highlight.
+    const activeTagFilter = deps.getActiveTagFilter();
+    if (activeTagFilter && !modMatchesTag(targetMod, activeTagFilter, deps.getModTags())) {
+      deps.setActiveTagFilter(null);
+      deps.updateBoardFilterUI();
     }
     const currentBoardFilter = deps.getBoardFilter();
     if (currentBoardFilter !== 'ignored' && deps.getIgnoredMods().has(targetMod.filename)) {

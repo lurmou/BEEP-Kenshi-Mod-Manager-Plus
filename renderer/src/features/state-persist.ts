@@ -8,6 +8,7 @@ import {
   dedupePrimaryMods,
   modMatchesFacet,
   modMatchesQuery,
+  modMatchesTag,
 } from '../lib/selection';
 import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope, ModTagDef } from '../lib/types';
 
@@ -75,6 +76,7 @@ export interface StatePersistDeps {
   setModTagDefs: (defs: ModTagDef[]) => void;
   getModTags: () => Record<string, string[]>;
   setModTags: (map: Record<string, string[]>) => void;
+  getActiveTagFilter: () => string | null;
   getIgnoredMods: () => Set<string>;
   setIgnoredMods: (set: Set<string>) => void;
   getAutoIgnoredTools: () => Set<string>;
@@ -466,6 +468,13 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
     if (boardFilter !== 'all') {
       const ctx = deps.getBoardFilterContext();
       list = list.filter((m) => modMatchesFacet(m, boardFilter, ctx));
+    }
+    // Mirror the board column rendering (board.ts createColumn): the tag
+    // filter hides cards, so range/Ctrl+A selection must not include them.
+    const activeTagFilter = deps.getActiveTagFilter();
+    if (activeTagFilter) {
+      const modTagsMap = deps.getModTags();
+      list = list.filter((m) => modMatchesTag(m, activeTagFilter, modTagsMap));
     }
     const pinnedInput = document.querySelector('#pinned-uncat-panel .pinned-search-input') as HTMLInputElement | null;
     const pinnedQuery = (deps.getUncategorizedPinned() && catId === deps.getUncategorizedId())
