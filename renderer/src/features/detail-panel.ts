@@ -59,7 +59,13 @@ export interface DetailPanelDeps {
   showInputModal: (promptText: string, defaultValue?: string) => Promise<string | null>;
   showConfirmModal: (msg: string, isDanger?: boolean) => Promise<boolean>;
   setStatus: (msg: string, type?: string) => void;
-  cloneJson: <T>(val: T) => T;
+}
+
+// Local copy, same semantics as profiles.ts: app.js has no cloneJson to
+// inject (the old dep wrapper referenced an undefined global, so loading a
+// mod pack threw "cloneJson is not defined" — issue #118).
+export function cloneJson<T>(value: T): T {
+  return value == null ? value : (JSON.parse(JSON.stringify(value)) as T);
 }
 
 export interface DetailPanelController {
@@ -263,9 +269,9 @@ export function installDetailPanelFeature(deps: DetailPanelDeps): DetailPanelCon
 
   async function applyPack(pack: SavedModPack): Promise<void> {
     deps.pushUndo();
-    deps.setCategories(deps.cloneJson(pack.categories || []));
+    deps.setCategories(cloneJson(pack.categories || []));
     deps.setModCategories({ ...(pack.modCategories || {}) });
-    deps.setModOrders(deps.cloneJson(pack.modOrders || {}));
+    deps.setModOrders(cloneJson(pack.modOrders || {}));
     if (pack.modNotes && typeof pack.modNotes === 'object') {
       deps.setModNotes({ ...pack.modNotes });
     }

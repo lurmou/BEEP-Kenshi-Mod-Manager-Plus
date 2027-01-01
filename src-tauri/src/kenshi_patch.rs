@@ -496,7 +496,7 @@ fn is_translatable_name_type(item_type: i32) -> bool {
         | 51 // WEAPON_MANUFACTURER
         | 52 // SQUAD_TEMPLATE
         | 64 // NEW_GAME_STARTOFF
-        | 71 // FACTION_CAMPAIGN
+        | 71 // SINGLE_DIPLOMATIC_ASSAULT
         | 76 // ANIMAL_CHARACTER
         | 77 // UNIQUE_SQUAD_TEMPLATE
         | 78 // FACTION_TEMPLATE
@@ -511,6 +511,19 @@ fn is_translatable_name_type(item_type: i32) -> bool {
         | 107 // CROSSBOW
         | 111 // LIMB_REPLACEMENT
     )
+}
+
+/// Human-readable semantic label for a Kenshi FCS `item_type` ID.
+#[cfg(test)]
+pub(crate) fn item_type_label(item_type: i32) -> Option<&'static str> {
+    Some(match item_type {
+        18 => "dialogue",
+        19 => "dialogue_line",
+        62 => "building_functionality",
+        71 => "single_diplomatic_assault",
+        93 => "faction_campaign",
+        _ => return None,
+    })
 }
 
 fn is_translatable_prop_key(item_type: i32, key: &str) -> bool {
@@ -650,6 +663,21 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Returns true when a `DIALOGUE_LINE` (type 19) record is a pure, unmodified
+/// or removed reference to base-game `Dialogue.mod` rather than a mod-added or
+/// modified dialogue line.
+fn is_pure_dialogue_mod_ref(item_type: i32, string_id: &str, flags: u32) -> bool {
+    if item_type != 19 {
+        return false;
+    }
+    if !string_id.to_ascii_lowercase().ends_with("-dialogue.mod") {
+        return false;
+    }
+    let is_removed = (flags & 0x0000_0004) != 0 || flags == i32::MAX as u32;
+    let is_untouched_ref = (flags & 0x8000_0000) != 0 && (flags & 0x0000_0003) == 0;
+    is_removed || is_untouched_ref
+}
+
 pub fn parse_kenshi_mod_strings(
     path: &Path,
     mod_id: &str,
@@ -703,13 +731,15 @@ fn parse_kenshi_mod_strings_inner(
         let item_name = cur.read_string()?;
         let string_id = cur.read_string()?;
         let flags = cur.read_i32()? as u32;
+        let skip_dialogue_ref = !patch_mode && is_pure_dialogue_mod_ref(item_type, &string_id, flags);
         // In patch_mode (reading our own Unilang_*_Patch.mod), only treat `item_name`
         // as an actual override when the Kenshi RENAMED bit (0x02) is set. Records that
         // only translated Description/text0 carry flags = 0x80000001 (bit 0x02 clear),
         // so their placeholder English `item_name` must NOT mark Name as translated.
         let name_is_override = !patch_mode || (flags & 0x0000_0002) != 0;
 
-        if name_is_override
+        if !skip_dialogue_ref
+            && name_is_override
             && !string_id.is_empty()
             && is_translatable_name_type(item_type)
             && looks_like_translatable_text(&item_name)
@@ -755,7 +785,8 @@ fn parse_kenshi_mod_strings_inner(
         for _ in 0..str_count {
             let key = cur.read_string()?;
             let value = cur.read_string()?;
-            if !string_id.is_empty()
+            if !skip_dialogue_ref
+                && !string_id.is_empty()
                 && is_translatable_prop_key(item_type, &key)
                 && looks_like_translatable_text(&value)
             {
@@ -1419,6 +1450,7 @@ pub struct CuratedKenshiTerm {
     pub target: &'static str,
     pub note: &'static str,
     pub forbidden: &'static [&'static str],
+    pub case_sensitive: bool,
 }
 
 const fn curated_term(
@@ -1432,37 +1464,123 @@ const fn curated_term(
         target,
         note,
         forbidden,
+        case_sensitive: false,
     }
 }
 
-/// Curated high-risk Kenshi false-friend terms with explicit `forbidden`
-/// literal translations so Unilang's `termbase::check` can catch and retry
-/// classic LLM slips (e.g. `2000 'cats` -> `2000 猫咪`, `Skeleton` -> `骷髅`).
+const fn curated_term_cs(
+    source: &'static str,
+    target: &'static str,
+    note: &'static str,
+    forbidden: &'static [&'static str],
+) -> CuratedKenshiTerm {
+    CuratedKenshiTerm {
+        source,
+        target,
+        note,
+        forbidden,
+        case_sensitive: true,
+    }
+}
+
+/// Curated Kenshi core proper nouns and high-risk false-friend terms with
+/// explicit `forbidden` literal translations so Unilang's `termbase::check`
+/// can catch and retry classic MT/LLM slips while keeping Unilang core game-agnostic.
 pub fn curated_kenshi_terms_for_lang(target_lang: &str) -> Vec<CuratedKenshiTerm> {
     const CUR: &str = "curated:kenshi-currency";
     const RACE: &str = "curated:kenshi-race";
     const CREATURE: &str = "curated:kenshi-creature";
+    const CORE: &str = "curated:kenshi-core";
 
     match canonical_target_lang(target_lang).as_str() {
         "zh-CN" => vec![
             curated_term("cats", "凯特币", CUR, &["猫", "猫咪", "小猫"]),
+            curated_term_cs("Cat", "凯特币", CUR, &["猫", "猫咪", "小猫"]),
             curated_term("catans", "凯特币", CUR, &["猫", "猫咪"]),
             curated_term("Skeleton", "骨人", RACE, &["骷髅", "骨架", "骸骨"]),
-            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窝"]),
-            curated_term("Beak Thing", "喙嘴兽", CREATURE, &["鸟嘴怪", "长喙怪"]),
+            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窝", "蜂巢人"]),
+            curated_term("Beak Thing", "喙嘴兽", CREATURE, &["鸟嘴怪", "长喙怪", "长着鸟嘴的家伙"]),
+            curated_term("Shek", "沙克", RACE, &["谢克"]),
+            curated_term("Mongrel", "蒙格勒", CORE, &["杂种镇", "孟格尔"]),
+            curated_term("Meitou", "铭刀", CORE, &["梅图"]),
+            curated_term("Holy Nation", "圣国", CORE, &["神圣国"]),
+            curated_term("High Paladin", "高阶圣骑士", CORE, &["大帕拉丁"]),
+            curated_term("Paladin", "圣骑士", CORE, &["帕拉丁"]),
+            curated_term("Tengu's Vault", "天狗的地牢", CORE, &["天狗宝库"]),
+            curated_term("Tengu Vault", "天狗的地牢", CORE, &["天狗宝库"]),
+            curated_term("Beep", "哔噗", CORE, &["哔"]),
+            curated_term("Foodcube", "食物块", CORE, &["食物方块"]),
+            curated_term("Okran", "奥克兰", CORE, &["奥克朗"]),
+            curated_term("Narko", "纳尔科", CORE, &["纳科"]),
+            curated_term("Tech Hunter", "科技猎人", CORE, &[]),
+            curated_term("Fog Islands", "雾岛", CORE, &[]),
+            curated_term("Black Desert", "黑沙漠", CORE, &[]),
+            curated_term("Lord Phoenix", "凤凰领主", CORE, &[]),
+            curated_term("Bonedog", "骨犬", CREATURE, &["骨狗"]),
+            curated_term("Crab Raider", "螃蟹掠夺者", CORE, &[]),
+            curated_term("Starving Bandit", "饥饿强盗", CORE, &[]),
+            curated_term("Dust Bandit", "沙尘强盗", CORE, &[]),
+            curated_term("The Hub", "枢纽城", CORE, &[]),
         ],
         "zh-TW" => vec![
             curated_term("cats", "凱特幣", CUR, &["貓", "貓咪", "小貓"]),
+            curated_term_cs("Cat", "凱特幣", CUR, &["貓", "貓咪", "小貓"]),
             curated_term("catans", "凱特幣", CUR, &["貓", "貓咪"]),
             curated_term("Skeleton", "骨人", RACE, &["骷髏", "骨架", "骸骨"]),
-            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窩"]),
+            curated_term("Hiver", "蜂巢族", RACE, &["蜂箱", "蜂窩", "蜂巢人"]),
             curated_term("Beak Thing", "喙嘴獸", CREATURE, &["鳥嘴怪", "長喙怪"]),
+            curated_term("Shek", "沙克", RACE, &["謝克"]),
+            curated_term("Mongrel", "蒙格勒", CORE, &["雜種鎮", "孟格爾"]),
+            curated_term("Meitou", "銘刀", CORE, &["梅圖"]),
+            curated_term("Holy Nation", "聖國", CORE, &["神聖國"]),
+            curated_term("High Paladin", "高階聖騎士", CORE, &["大帕拉丁"]),
+            curated_term("Paladin", "聖騎士", CORE, &["帕拉丁"]),
+            curated_term("United Cities", "聯合城", CORE, &[]),
+            curated_term("Tengu's Vault", "天狗的地牢", CORE, &["天狗寶庫"]),
+            curated_term("Tengu Vault", "天狗的地牢", CORE, &["天狗寶庫"]),
+            curated_term("Beep", "嗶噗", CORE, &["嗶"]),
+            curated_term("Foodcube", "食物塊", CORE, &["食物方塊"]),
+            curated_term("Okran", "奧克蘭", CORE, &[]),
+            curated_term("The Hub", "樞紐城", CORE, &[]),
+            curated_term("Fog Islands", "霧島", CORE, &[]),
+            curated_term("Black Desert", "黑沙漠", CORE, &[]),
+            curated_term("Dust Bandit", "沙塵強盜", CORE, &[]),
         ],
         "ja" => vec![
             curated_term("cats", "キャット", CUR, &["猫", "ネコ", "ねこ"]),
+            curated_term_cs("Cat", "キャット", CUR, &["猫", "ネコ", "ねこ"]),
             curated_term("Skeleton", "スケルトン", RACE, &["骸骨", "ガイコツ"]),
+            curated_term("Beak Thing", "ビークシング", CREATURE, &["くちばし"]),
+            curated_term("Shek", "シェク", RACE, &[]),
+            curated_term("Hiver", "ハイブ", RACE, &["巣箱"]),
+            curated_term("Mongrel", "モングレル", CORE, &["雑種"]),
+            curated_term("Meitou", "メイトウ", CORE, &["銘刀"]),
+            curated_term("Holy Nation", "ホーリーネーション", CORE, &[]),
+            curated_term("High Paladin", "ハイパラディン", CORE, &[]),
+            curated_term("United Cities", "都市連合", CORE, &[]),
+            curated_term("Tengu's Vault", "テングの金庫", CORE, &[]),
+            curated_term("Beep", "ビープ", CORE, &["ビープ音"]),
+            curated_term("The Hub", "ハブ", CORE, &[]),
+            curated_term("Fog Islands", "フォグアイランド", CORE, &[]),
+            curated_term("Black Desert", "ブラックデザート", CORE, &[]),
+            curated_term("Dust Bandit", "ダスト盗賊", CORE, &[]),
         ],
-        "ko" => vec![curated_term("cats", "캣", CUR, &["고양이"])],
+        "ko" => vec![
+            curated_term("cats", "캣", CUR, &["고양이"]),
+            curated_term_cs("Cat", "캣", CUR, &["고양이"]),
+            curated_term("Skeleton", "스켈레톤", RACE, &["해골"]),
+            curated_term("Beak Thing", "비크 씽", CREATURE, &["부리"]),
+            curated_term("Shek", "셰크", RACE, &["쉑"]),
+            curated_term("Hiver", "하이브", RACE, &["벌집"]),
+            curated_term("Mongrel", "몽그렐", CORE, &["잡종"]),
+            curated_term("Meitou", "메이토", CORE, &[]),
+            curated_term("Holy Nation", "홀리 네이션", CORE, &[]),
+            curated_term("United Cities", "연합 도시", CORE, &[]),
+            curated_term("Beep", "비프", CORE, &["삐"]),
+            curated_term("The Hub", "허브", CORE, &[]),
+            curated_term("Fog Islands", "안개 섬", CORE, &[]),
+            curated_term("Black Desert", "검은 사막", CORE, &[]),
+        ],
         _ => Vec::new(),
     }
 }
@@ -2445,11 +2563,34 @@ msgstr "落日"
         assert_eq!(cats.target, "凯特币");
         assert!(cats.forbidden.contains(&"猫咪"));
         assert!(cats.forbidden.contains(&"猫"));
+        assert!(zh.iter().any(|t| t.source == "Cat" && t.case_sensitive));
+        assert!(zh.iter().any(|t| t.source == "Holy Nation" && t.target == "圣国"));
+        assert!(zh.iter().any(|t| t.source == "The Hub" && t.target == "枢纽城"));
+
+        let zh_tw = curated_kenshi_terms_for_lang("zh-TW");
+        assert!(zh_tw.iter().any(|t| t.source == "Cat" && t.case_sensitive));
+        assert!(zh_tw.iter().any(|t| t.source == "United Cities"));
 
         let ja = curated_kenshi_terms_for_lang("ja");
         assert!(ja
             .iter()
             .any(|t| t.source == "cats" && t.forbidden.contains(&"猫")));
+        assert!(ja.iter().any(|t| t.source == "Cat" && t.case_sensitive));
+        assert!(ja.iter().any(|t| t.source == "Holy Nation"));
+
+        let ko = curated_kenshi_terms_for_lang("ko");
+        assert!(ko.iter().any(|t| t.source == "Cat" && t.case_sensitive));
+        assert!(ko.iter().any(|t| t.source == "Holy Nation"));
+    }
+
+    #[test]
+    fn item_type_labels_and_word_swaps_guard() {
+        assert_eq!(item_type_label(18), Some("dialogue"));
+        assert_eq!(item_type_label(19), Some("dialogue_line"));
+        assert_eq!(item_type_label(62), Some("building_functionality"));
+        assert_eq!(item_type_label(71), Some("single_diplomatic_assault"));
+        assert_eq!(item_type_label(93), Some("faction_campaign"));
+        assert!(!is_translatable_name_type(84));
     }
 
     #[test]
@@ -2661,5 +2802,81 @@ msgstr "远古城堡"
             .any(|e| e.source == "Desert Katana" && e.target == "沙漠武士刀"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pure_dialogue_mod_ref_guard_filters_only_untouched_or_removed_refs() {
+        // Pure reference to Dialogue.mod (external bit set, modified/renamed clear) -> skip
+        assert!(is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0000));
+        assert!(is_pure_dialogue_mod_ref(19, "99-dialogue.mod", 0x8000_0000));
+        // Removed Dialogue.mod line -> skip
+        assert!(is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0004));
+        assert!(is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", i32::MAX as u32));
+        // Modified / renamed Dialogue.mod line -> keep
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0001));
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0002));
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x8000_0003));
+        // Added line (external bit clear) or non-Dialogue.mod line -> keep
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-Dialogue.mod", 0x0000_0000));
+        assert!(!is_pure_dialogue_mod_ref(19, "12345-MyMod.mod", 0x8000_0000));
+        // Non-DIALOGUE_LINE record referencing Dialogue.mod -> keep
+        assert!(!is_pure_dialogue_mod_ref(18, "12345-Dialogue.mod", 0x8000_0000));
+    }
+
+    #[test]
+    fn parse_mod_strings_skips_pure_dialogue_mod_ref_and_keeps_modified_and_added() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "beep-dialogue-ref-test-{}-{unique}.mod",
+            std::process::id()
+        ));
+
+        let mut buf = Vec::new();
+        write_i32(&mut buf, 16); // file_version
+        write_i32(&mut buf, 1); // mod version
+        write_string(&mut buf, "Author");
+        write_string(&mut buf, "Desc");
+        write_string(&mut buf, "");
+        write_string(&mut buf, "");
+        write_i32(&mut buf, 0); // lastID
+        write_i32(&mut buf, 3); // item_count
+
+        let items = [
+            // 1. Pure Dialogue.mod ref -> skipped
+            ("1-Dialogue.mod", 0x8000_0000u32 as i32, "Vanilla untouched line"),
+            // 2. Modified Dialogue.mod ref -> kept
+            ("2-Dialogue.mod", 0x8000_0001u32 as i32, "Vanilla modified line"),
+            // 3. Mod-added line -> kept
+            ("3-CustomMod.mod", 0x0000_0000u32 as i32, "Brand new mod line"),
+        ];
+        for (sid, flags, text) in items {
+            write_i32(&mut buf, 0); // legacy_id
+            write_i32(&mut buf, 19); // DIALOGUE_LINE
+            write_i32(&mut buf, 1); // id_number
+            write_string(&mut buf, ""); // item_name
+            write_string(&mut buf, sid);
+            write_i32(&mut buf, flags);
+            write_i32(&mut buf, 0); // bools
+            write_i32(&mut buf, 0); // floats
+            write_i32(&mut buf, 0); // ints
+            write_i32(&mut buf, 0); // vec3s
+            write_i32(&mut buf, 0); // quats
+            write_i32(&mut buf, 1); // strings
+            write_string(&mut buf, "text0");
+            write_string(&mut buf, text);
+            write_i32(&mut buf, 0); // files
+            write_i32(&mut buf, 0); // sections
+            write_i32(&mut buf, 0); // instances
+        }
+        fs::write(&path, &buf).unwrap();
+
+        let entries = parse_kenshi_mod_strings(&path, "custom.mod", "Custom").unwrap();
+        let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, vec!["Vanilla modified line", "Brand new mod line"]);
+
+        let _ = fs::remove_file(&path);
     }
 }

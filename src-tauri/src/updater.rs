@@ -572,7 +572,7 @@ pub async fn download_update(
     if !file_name.ends_with(".zip") {
         return json!({ "success": false, "error": "The update asset is not a .zip archive." });
     }
-    if !file_name.contains("win") && !is_trusted_asset(&download_url) {
+    if !asset_name_has_token_prefix(&file_name, "win") && !is_trusted_asset(&download_url) {
         return json!({ "success": false, "error": "Refusing to install a non-Windows build. Download the update manually." });
     }
 
@@ -636,11 +636,18 @@ pub async fn download_update(
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let source_dir = find_app_root(&staging_dir, &exe_name);
+    // Refuse before touching the install directory when the archive does
+    // not contain the expected executable (renamed exe, deeper nesting, or
+    // a wrong-layout zip): robocopying it over the app folder would copy
+    // junk in, relaunch the old build, and still report success.
+    let Some(source_dir) = find_app_root(&staging_dir, &exe_name) else {
+        log::warn!("update archive does not contain {exe_name}; refusing to install");
+        return json!({ "success": false, "error": "The update archive does not contain the expected executable. Download it manually from the release page." });
+    };
 
     // Detached helper: waits for this PID to exit, robocopy, relaunch, cleanup.
     let helper_path = tmp_dir.join("apply-update.cmd");
-    let helper_script = "@echo off\r\n:wait\r\ntasklist /FI \"PID eq %BEEP_PID%\" 2>nul | find \"%BEEP_PID%\" >nul\r\nif not errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto wait\r\n)\r\nrobocopy \"%BEEP_SRC%\" \"%BEEP_DST%\" /E /IS /IT /R:5 /W:2 /NFL /NDL /NJH /NJS >nul\r\nstart \"\" \"%BEEP_EXE%\"\r\nrd /s /q \"%BEEP_SRC%\" >nul 2>nul\r\n";
+    let helper_script = "@echo off\r\n:wait\r\ntasklist /FI \"PID eq %BEEP_PID%\" 2>nul | find \"%BEEP_PID%\" >nul\r\nif not errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto wait\r\n)\r\nrobocopy \"%BEEP_SRC%\" \"%BEEP_DST%\" /E /IS /IT /R:5 /W:2 /NFL /NDL /NJH /NJS >nul\r\nif errorlevel 8 goto keep\r\nstart \"\" \"%BEEP_EXE%\"\r\nrd /s /q \"%BEEP_SRC%\" >nul 2>nul\r\ngoto done\r\n:keep\r\nstart \"\" \"%BEEP_EXE%\"\r\n:done\r\n";
     if std::fs::write(&helper_path, helper_script).is_err() {
         return json!({ "success": false, "error": "Failed to write the update helper." });
     }
@@ -672,10 +679,13 @@ pub async fn download_update(
     json!({ "success": true, "willRestart": true })
 }
 
-/// electron-builder zips the output directory contents; tolerate one wrapping folder.
-fn find_app_root(dir: &Path, exe_name: &str) -> PathBuf {
+/// electron-builder zips the output directory contents; tolerate one wrapping
+/// folder. Returns None when the expected executable is in neither place, so
+/// the caller can refuse instead of copying an unknown layout over the
+/// install directory.
+fn find_app_root(dir: &Path, exe_name: &str) -> Option<PathBuf> {
     if dir.join(exe_name).exists() {
-        return dir.to_path_buf();
+        return Some(dir.to_path_buf());
     }
     if let Ok(entries) = std::fs::read_dir(dir) {
         let dirs: Vec<PathBuf> = entries
@@ -684,17 +694,17 @@ fn find_app_root(dir: &Path, exe_name: &str) -> PathBuf {
             .map(|e| e.path())
             .collect();
         if dirs.len() == 1 && dirs[0].join(exe_name).exists() {
-            return dirs[0].clone();
+            return Some(dirs[0].clone());
         }
     }
-    dir.to_path_buf()
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        is_workshop_path, mark_workshop_managed, merge_release_results, pick_release_zip_url_for,
-        WORKSHOP_ITEM_ID,
+        asset_name_has_token_prefix, find_app_root, is_workshop_path, mark_workshop_managed,
+        merge_release_results, pick_release_zip_url_for, WORKSHOP_ITEM_ID,
     };
     use serde_json::json;
     use std::path::Path;
@@ -819,5 +829,54 @@ mod tests {
         let merged = merge_release_results(Some(source("1.7.2", Some("u-gh"))), None).unwrap();
         assert_eq!(merged["downloadUrl"], json!("u-gh"));
         assert!(merge_release_results(None, None).is_none());
+    }
+
+    #[test]
+    fn app_root_requires_the_expected_executable() {
+        let root = std::env::temp_dir().join(format!("beep-updater-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let staging = root.join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        let exe = "beep.exe";
+
+        // Healthy: exe at the archive root.
+        std::fs::write(staging.join(exe), "").unwrap();
+        assert_eq!(find_app_root(&staging, exe), Some(staging.clone()));
+        std::fs::remove_file(staging.join(exe)).unwrap();
+
+        // Healthy: one wrapping folder containing the exe.
+        let wrapper = staging.join("app");
+        std::fs::create_dir_all(&wrapper).unwrap();
+        std::fs::write(wrapper.join(exe), "").unwrap();
+        assert_eq!(find_app_root(&staging, exe), Some(wrapper.clone()));
+
+        // Exe renamed in the new build: refuse, do not fall back to staging.
+        std::fs::remove_file(wrapper.join(exe)).unwrap();
+        std::fs::write(wrapper.join("renamed.exe"), "").unwrap();
+        assert_eq!(find_app_root(&staging, exe), None);
+
+        // Nested two levels deep: refuse.
+        let deep = wrapper.join("inner");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join(exe), "").unwrap();
+        assert_eq!(find_app_root(&staging, exe), None);
+
+        // Several folders, none holding the exe at the expected level: refuse.
+        std::fs::create_dir_all(staging.join("other")).unwrap();
+        assert_eq!(find_app_root(&staging, exe), None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn windows_zip_guard_uses_token_prefix_not_substring() {
+        // The download guard shares the asset-picking rule: `darwin` and
+        // `twin` contain `win` but are not Windows builds.
+        for name in ["beep-1.8-win.zip", "beep-1.8-windows-x64.zip", "beep-win64.zip"] {
+            assert!(asset_name_has_token_prefix(name, "win"), "{name}");
+        }
+        for name in ["beep-1.8-darwin.zip", "twin-peaks.zip", "beep-1.8-linux.zip"] {
+            assert!(!asset_name_has_token_prefix(name, "win"), "{name}");
+        }
     }
 }

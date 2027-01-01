@@ -558,6 +558,7 @@ async fn seed_official_kenshi_terms_once(
                 "target": t.target,
                 "note": t.note,
                 "forbidden": t.forbidden,
+                "caseSensitive": t.case_sensitive,
             })
         })
         .collect();

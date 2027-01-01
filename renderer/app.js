@@ -1067,7 +1067,6 @@ const detailPanelController = window.BeepDetailPanel.installDetailPanelFeature({
   showInputModal: (promptText, defaultValue) => showInputModal(promptText, defaultValue),
   showConfirmModal: (msg, isDanger) => showConfirmModal(msg, isDanger),
   setStatus: (msg, type) => setStatus(msg, type),
-  cloneJson: (val) => cloneJson(val),
 });
 
 function syncModpageState() {
