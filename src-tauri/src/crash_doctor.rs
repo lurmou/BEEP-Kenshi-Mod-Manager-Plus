@@ -223,9 +223,12 @@ fn is_system_or_core_module(basename: &str, full_path: &str) -> bool {
             | "msvcr100.dll"
             | "msvcp100.dll"
             | "mfc100u.dll"
-            | "d3d11.dll"
-            | "dxgi.dll"
     )
+    // d3d11.dll/dxgi.dll are deliberately NOT in the basename list above:
+    // they are Windows system components, so a copy loaded from the game or
+    // a mod folder is a proxy/wrapper (ReShade-style) and exactly the kind
+    // of module crash attribution must surface. The genuine system copies
+    // are already excluded by the System32/SysWOW64/WinSxS path check.
 }
 
 fn read_u16_le(buf: &[u8], off: usize) -> Option<u16> {
@@ -1306,5 +1309,44 @@ mod tests {
             extract_workshop_id(r"D:\Steam\workshop\content\233860\abc\plugin.dll"),
             None
         );
+    }
+
+    #[test]
+    fn system_module_filter_is_path_based_for_dxgi_and_d3d11() {
+        // Genuine system copies: excluded by path (healthy path unchanged).
+        assert!(is_system_or_core_module(
+            "dxgi.dll",
+            r"C:\Windows\System32\dxgi.dll"
+        ));
+        assert!(is_system_or_core_module(
+            "d3d11.dll",
+            r"C:\Windows\SysWOW64\d3d11.dll"
+        ));
+        assert!(is_system_or_core_module(
+            "DXGI.DLL",
+            r"C:\Windows\WinSxS\amd64_microsoft-windows-dxgi\dxgi.dll"
+        ));
+        // Proxy/wrapper copies in the game or a mod folder must stay visible
+        // to crash attribution instead of being filtered by basename.
+        assert!(!is_system_or_core_module(
+            "dxgi.dll",
+            r"D:\Steam\steamapps\common\Kenshi\dxgi.dll"
+        ));
+        assert!(!is_system_or_core_module(
+            "d3d11.dll",
+            r"D:\Steam\steamapps\common\Kenshi\mods\graphics\d3d11.dll"
+        ));
+        // Unknown path cannot prove a system copy either.
+        assert!(!is_system_or_core_module("dxgi.dll", ""));
+        // Game-bundled core DLLs keep the unconditional basename exclusion,
+        // and ordinary plugin DLLs stay visible.
+        assert!(is_system_or_core_module(
+            "ogremain_x64.dll",
+            r"D:\Steam\steamapps\common\Kenshi\ogremain_x64.dll"
+        ));
+        assert!(!is_system_or_core_module(
+            "some_plugin.dll",
+            r"D:\Steam\steamapps\common\Kenshi\some_plugin.dll"
+        ));
     }
 }
