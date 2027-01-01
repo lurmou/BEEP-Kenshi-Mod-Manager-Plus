@@ -43,6 +43,7 @@ const { sanitizeCrashPath, defaultTranslateTargetLang } = require('../renderer/d
 const { stripInlineMd, parseReleaseNoteLine } = require('../renderer/dist/beep-core.cjs').settingsUpdate;
 const { classifyEmbeddedOpenSettle } = require('../renderer/dist/beep-core.cjs').embeddedPanel;
 const { enqueueSharedModal } = require('../renderer/dist/beep-core.cjs').modalsUI;
+const { cloneJson } = require('../renderer/dist/beep-core.cjs').detailPanel;
 const { formatSubsCount } = require('../renderer/dist/beep-core.cjs').workshopImport;
 
 function test(name, fn) {
@@ -1841,3 +1842,28 @@ void (async () => {
     network.setProxy('');
   }
 })();
+
+// Mod-pack loading (issue #118): cloneJson must exist inside detail-panel
+// itself; app.js previously injected a wrapper around an undefined global,
+// so applyPack threw "cloneJson is not defined" before persisting anything.
+test('cloneJson deep-copies pack categories/modOrders and passes nullish through', () => {
+  assert.strictEqual(cloneJson(null), null);
+  assert.strictEqual(cloneJson(undefined), undefined);
+  assert.deepStrictEqual(cloneJson([]), []);
+  assert.deepStrictEqual(cloneJson({}), {});
+  const categories = [{ id: 'a', name: 'A', mods: ['x.mod'] }];
+  const copiedCategories = cloneJson(categories);
+  assert.deepStrictEqual(copiedCategories, categories);
+  copiedCategories[0].mods.push('y.mod');
+  assert.deepStrictEqual(categories[0].mods, ['x.mod'], 'mutating the copy must not touch the pack');
+  const modOrders = { a: ['x.mod', 'y.mod'] };
+  const copiedOrders = cloneJson(modOrders);
+  copiedOrders.a.reverse();
+  assert.deepStrictEqual(modOrders.a, ['x.mod', 'y.mod']);
+  // Healthy path: primitives round-trip unchanged.
+  assert.strictEqual(cloneJson('pack'), 'pack');
+  assert.strictEqual(cloneJson(0), 0);
+  // Regression guard: the undefined-global injection must not come back.
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  assert.ok(!appJs.includes('cloneJson: (val) => cloneJson(val)'), 'app.js must not inject cloneJson from an undefined global');
+});
