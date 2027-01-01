@@ -1925,10 +1925,10 @@ async function run() {
       if (!prompt.includes('mesh_guard.mesh')) throw new Error('Prompt missing kenshi.log tail');
       if (!prompt.includes('Loaded plugin KEO.dll')) throw new Error('Prompt missing RE_Kenshi_log.txt tail');
       if (prompt.includes('C:\\\\Users\\\\Alice') || prompt.includes('Users\\\\Alice')) {
-        throw new Error('Prompt leaked local Windows username instead of redacting to <USER>');
+        throw new Error('Prompt leaked local Windows username instead of redacting to %USER%');
       }
-      if (!prompt.includes('C:\\\\Users\\\\<USER>')) {
-        throw new Error('Prompt should contain redacted C:\\\\Users\\\\<USER> path');
+      if (!prompt.includes('C:\\\\Users\\\\%USER%')) {
+        throw new Error('Prompt should contain redacted C:\\\\Users\\\\%USER% path');
       }
 
       const copyBtn = modal.querySelector('[data-crash-copy-btn="true"]');
