@@ -7,7 +7,12 @@
 // rendering the raw key at runtime.
 
 const assert = require('assert');
-const { collectReferencedKeys } = require('./check-locales.js');
+const {
+  collectReferencedKeys,
+  parseSupportedLocales,
+  parseLanguageSelects,
+  localeSetProblems,
+} = require('./check-locales.js');
 
 function scan(js, en) {
   const missing = new Set();
@@ -69,6 +74,50 @@ for (const [shape, js, expected] of [
 {
   const { dynamicPrefixes } = scan("t(`deps.status.${status}`); t('zoneMap.' + layer);", EN);
   assert.deepStrictEqual(dynamicPrefixes, ['deps.status.', 'zoneMap.']);
+}
+
+// The declared language set, locale files and language selects must agree:
+// a deleted locale file or an orphan file previously passed this check
+// while the UI still offered (or could never reach) that language.
+{
+  const ts = [
+    'export const SUPPORTED_LOCALES: Record<string, string> = {',
+    "  en: 'English',",
+    "  'pt-BR': 'Português',",
+    '  zh: \'中文\',',
+    '};',
+  ].join('\n');
+  assert.deepStrictEqual(parseSupportedLocales(ts), ['en', 'pt-BR', 'zh']);
+  assert.deepStrictEqual(parseSupportedLocales('const x = {};'), []);
+
+  const html = [
+    '<select id="set-language" class="setting-select">',
+    '  <option value="en">English</option>',
+    '  <option value="zh">中文</option>',
+    '</select>',
+    '<select id="set-ui-scale"><option value="1">100%</option></select>',
+  ].join('\n');
+  assert.deepStrictEqual(parseLanguageSelects(html), [{ id: 'set-language', values: ['en', 'zh'] }]);
+  assert.deepStrictEqual(parseLanguageSelects('<p>none</p>'), []);
+
+  const supported = ['en', 'de', 'zh'];
+  // Healthy: exact agreement in any order reports nothing.
+  assert.deepStrictEqual(localeSetProblems('files', supported, ['zh', 'en', 'de']), []);
+  // Deleted locale file, orphan file, missing select option, extra select
+  // option and a duplicated option are each reported.
+  assert.deepStrictEqual(localeSetProblems('files', supported, ['en', 'de']), ["files: missing 'zh'"]);
+  assert.deepStrictEqual(localeSetProblems('files', supported, ['en', 'de', 'zh', 'xx']), [
+    "files: unexpected 'xx'",
+  ]);
+  assert.deepStrictEqual(localeSetProblems('select#set-language', supported, ['en', 'zh']), [
+    "select#set-language: missing 'de'",
+  ]);
+  assert.deepStrictEqual(localeSetProblems('select#set-language', supported, ['en', 'de', 'zh', 'xx']), [
+    "select#set-language: unexpected 'xx'",
+  ]);
+  assert.deepStrictEqual(localeSetProblems('select#set-language', supported, ['en', 'de', 'zh', 'zh']), [
+    "select#set-language: duplicate 'zh'",
+  ]);
 }
 
 console.log('test-check-locales: all assertions passed');
