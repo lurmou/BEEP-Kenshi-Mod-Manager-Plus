@@ -334,6 +334,40 @@ test('classifyModsForQuickSort resolves shortened and singular category renames'
   }
 });
 
+test('classifyModsForQuickSort category resolution tiers: exact beats decorated, negation rejected', () => {
+  // Weak substring matches used to claim rules ("Armored Vehicles" ->
+  // Armor & Weapons, "Not Translations" -> Translations) and, listed
+  // first, shadow later exact segment aliases ("Graphics Tweaks" over
+  // "UI"). Resolution is now tiered: full name, segment alias,
+  // shortened rename, then decorated whole-word segment.
+  const cases = [
+    // [category names, mod filename, expected target id or null]
+    [['Weaponsmith', 'Armor'], 'New Armor.mod', 'c-1'],
+    [['Graphics Tweaks', 'UI'], 'Dark UI.mod', 'c-1'],
+    [['Not Translations', 'Translation'], 'Chinese Translation.mod', 'c-1'],
+    [['Armored Vehicles'], 'New Armor.mod', null],
+    [['Weaponsmith'], 'New Armor.mod', null],
+    [['Not Translations'], 'Chinese Translation.mod', null],
+    [['No Translations'], 'Chinese Translation.mod', null],
+    [['Anti-Translations'], 'Chinese Translation.mod', null],
+    // Healthy decorated names still resolve.
+    [['01 - Translations'], 'Chinese Translation.mod', 'c-0'],
+    [['My Armor Mods'], 'New Armor.mod', 'c-0'],
+    [['Translations Archive'], 'Chinese Translation.mod', 'c-0'],
+  ];
+  for (const [names, filename, expected] of cases) {
+    const categories = names.map((name, i) => ({ id: `c-${i}`, name, order: i }));
+    const mod = { filename, displayName: filename.replace(/\.mod$/, ''), source: 'local' };
+    const plan = classifyModsForQuickSort([mod], categories, {}, [mod]);
+    if (expected === null) {
+      assert.deepStrictEqual(plan.unmatched.map((m) => m.filename), [filename], names.join(','));
+    } else {
+      assert.strictEqual(plan.matched.length, 1, `${names} should resolve for ${filename}`);
+      assert.strictEqual(plan.matched[0].targetCatId, expected, names.join(','));
+    }
+  }
+});
+
 test('classifyModsForQuickSort resolves workshop id from the standard Steam path layout', () => {
   const categories = [{ id: 'c-ui', name: 'UI, Graphics, Performance', order: 0 }];
   const details = { '222333444': { title: 'Mystery', tags: ['Graphical'] } };
