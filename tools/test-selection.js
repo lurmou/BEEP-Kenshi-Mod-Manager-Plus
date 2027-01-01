@@ -33,7 +33,7 @@ const {
   classifyModsForQuickSort,
 } = require('../renderer/quick-sort.js');
 const { parseImportedModList } = require('../renderer/dist/beep-core.cjs').modListIO;
-const { getWorkshopId, parseAiResponseText } = require('../renderer/dist/beep-core.cjs').aiSort;
+const { getWorkshopId, parseAiResponseText, conflictPairWinner } = require('../renderer/dist/beep-core.cjs').aiSort;
 const { t: translate, setLocale, getCurrentLocale, normalizeLocale } = require('../renderer/dist/beep-core.cjs').i18n;
 const { aggregateZoneConflicts, installZoneMapModal } = require('../renderer/dist/beep-core.cjs').zoneMap;
 const { evaluateConflictOrders } = require('../renderer/dist/beep-core.cjs').conflictsTab;
@@ -346,6 +346,19 @@ test('getWorkshopId parses the Steam workshop structure, not the first content s
   for (const [mod, want] of cases) {
     assert.strictEqual(getWorkshopId(mod), want, JSON.stringify(mod));
   }
+});
+
+test('conflictPairWinner never names a side that won nothing', () => {
+  // Healthy: one side wins the pair's shared records.
+  assert.strictEqual(conflictPairWinner('A.mod', 'B.mod', 2, 0), 'A.mod');
+  assert.strictEqual(conflictPairWinner('A.mod', 'B.mod', 0, 2), 'B.mod');
+  assert.strictEqual(conflictPairWinner('A.mod', 'B.mod', 2, 1), 'A.mod');
+  // A third mod won every shared record: neither side is the winner,
+  // regardless of alphabetical order (old code returned the first file).
+  assert.strictEqual(conflictPairWinner('A.mod', 'B.mod', 0, 0), 'third-party');
+  assert.strictEqual(conflictPairWinner('A.mod', 'Z.mod', 0, 0), 'third-party');
+  // Equal wins above zero: still no pair winner.
+  assert.strictEqual(conflictPairWinner('A.mod', 'B.mod', 1, 1), 'third-party');
 });
 
 test('parseAiResponseText accepts drifted category headers and filename forms', () => {

@@ -95,6 +95,22 @@ export function getWorkshopId(
   return wid || null;
 }
 
+/**
+ * Winner label for one overlapping pair in the AI-export conflict summary.
+ * Pure and exported for tests.
+ *
+ * A pair's shared records can all be won by a third mod loading after both;
+ * then neither side has a win and the label must say so instead of naming
+ * the alphabetically first file (the old `winsA >= winsB ? a : b` did that,
+ * contradicting the dead_mods table in the same export). Equal wins above
+ * zero get the same label: neither side is the pair's winner.
+ */
+export function conflictPairWinner(a: string, b: string, winsA: number, winsB: number): string {
+  if (winsA > winsB) return a;
+  if (winsB > winsA) return b;
+  return 'third-party';
+}
+
 export function normalizeKey(value: string | null | undefined): string {
   return String(value || '')
     .toLowerCase()
@@ -703,6 +719,7 @@ export function installAiSortFeature(deps: AiSortDeps): AiSortController {
 
     let s = '=== DETECTED BINARY CONFLICTS (TOON tabular format, tab-delimited) ===\n';
     s += 'In Kenshi, mods loaded LATER overwrite earlier mods on overlapping records.\n';
+    s += "winner 'third-party' means a mod outside the pair wins their shared records; neither a nor b takes effect there.\n";
     s += 'Rules: compatibility patches, fixes, and translations MUST load AFTER targets; move unintentionally dead mods AFTER their overriders.\n\n';
 
     if (deadList.length > 0) {
@@ -719,7 +736,7 @@ export function installAiSortFeature(deps: AiSortDeps): AiSortController {
 
     if (pairs.length > 0) {
       const pairRows = pairs.map((p) => {
-        const curWinner = p.winsA >= p.winsB ? p.a : p.b;
+        const curWinner = conflictPairWinner(p.a, p.b, p.winsA, p.winsB);
         const typeList = [...p.types].slice(0, 4).join('|');
         return [p.a, p.b, p.count, typeList, curWinner];
       });
