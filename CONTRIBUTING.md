@@ -18,7 +18,7 @@ The Tauri CLI is declared in `devDependencies`. If the Rust linker fails on the 
 
 ## Project conventions
 
-- Keep the `window.api` contract stable. Renderer code calls `window.api.*`; new backend operations go through `renderer/tauri-adapter.js` and a registered Tauri command.
+- Keep the `window.api` contract stable. Renderer code calls `window.api.*`; new backend operations go through `renderer/src/lib/bridge.ts` and a registered Tauri command.
 - Preserve compatibility with existing `config.json` and `mods.cfg` files. `config.json` is passed through as a JSON value, and `mods.cfg` must use CRLF line endings.
 - Keep the previous file before destructive writes. Load-order saves create `mods.cfg.backup` plus a timestamped copy; config saves create `config.json.bak`.
 - Release archives must be signed. The private key is never committed; see `tools/zip-tauri.js` and `TAURI_SIGNING_PRIVATE_KEY_PATH`.
@@ -34,7 +34,11 @@ Run the automated tests with:
 cd src-tauri
 cargo test --locked
 cd ..
+npm ci
+npm run typecheck
+npm run build:ui
 node tools/test-selection.js
+node tools/check-locales.js
 ```
 
 Before a release, at minimum:
@@ -51,7 +55,7 @@ Before a release, at minimum:
 Every push to `main`, every pull request and every manual run executes `.github/workflows/ci.yml` on `windows-latest`:
 
 - **Rust checks** — `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in `src-tauri`.
-- **Windows build** — after the checks pass, `npm ci`, JavaScript syntax checks, the Node helper tests (`node tools/test-selection.js`) and `npm run tauri:build`.
+- **Windows build** — after the checks pass, `npm ci`, TypeScript typecheck and UI build (`npm run typecheck`, `npm run build:ui`), JavaScript syntax checks, the Node helper tests (`node tools/test-selection.js`, `node tools/check-locales.js`) and `npm run tauri:build`.
 - **Artifact** — the unsigned release executable (and `WebView2Loader.dll` when produced by the toolchain) is uploaded as `beep-plus-windows-<sha>` for seven days.
 
 The CI artifact is a build check, not a release. It is not signed and must not be distributed. Publishing a release remains a manual step with the signing key.

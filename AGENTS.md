@@ -1,8 +1,8 @@
 # BEEP Kenshi Mod Manager Plus — Contributor & AI Agent Guide
 
 Windows x64 desktop load-order manager for Kenshi: Tauri 2 shell, Rust backend
-(`src-tauri/`), plain HTML/CSS/JavaScript renderer (`renderer/`, no bundler, no
-frontend build step). Read [CONTRIBUTING.md](CONTRIBUTING.md) and
+(`src-tauri/`), HTML/CSS renderer (`renderer/`) whose TypeScript core (`renderer/src/`)
+is typechecked and bundled with Vite into `renderer/dist/`. Read [CONTRIBUTING.md](CONTRIBUTING.md) and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before designing or modifying
 anything; this file is the operating contract on top of them, not a substitute.
 
@@ -15,7 +15,7 @@ anything; this file is the operating contract on top of them, not a substitute.
 - **The `window.api` contract is stable.** Renderer code calls `window.api.*`
   only. A new backend operation means three coordinated changes: a registered
   Rust command in `src-tauri/src/`, a forwarding entry in
-  `renderer/tauri-adapter.js`, and the renderer call site. The adapter must
+  `renderer/src/lib/bridge.ts` (installed by `renderer/src/core-entry.ts`), and the renderer call site. The adapter must
   keep rejecting unimplemented methods explicitly — never fail silently.
 - `tauri.conf.json` must keep `withGlobalTauri: true`; without it the adapter
   cannot see `window.__TAURI__` and the app breaks at startup.
@@ -88,9 +88,14 @@ run; a skipped or unavailable check is stated as such, never as a pass.
 ```bash
 # Rust backend
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
-cd src-tauri && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+(cd src-tauri && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
 
-# Renderer helpers and localisation integrity (11 locales, key parity)
+# Renderer helpers and localisation integrity (11 locales, key parity).
+# test-selection.js loads renderer/dist/beep-core.cjs, so build the UI
+# core first — on a fresh clone it does not exist yet.
+npm ci
+npm run typecheck
+npm run build:ui
 node tools/test-selection.js
 node tools/check-locales.js
 ```
@@ -104,7 +109,9 @@ node tools/check-locales.js
 - Pre-commit gates live in `.lefthook.yml` (gitleaks, cargo fmt, frontend and
   i18n tests, shellcheck, actionlint). Install once with `lefthook install`;
   do not bypass a failing gate with `--no-verify` to land a change.
-- CI (`.github/workflows/ci.yml`, windows-latest) runs Rust checks, a Tauri
-  audit, JS syntax checks, the Node helper tests, and a full
-  `npm run tauri:build`. A green local subset is not a substitute for CI on
+- CI (`.github/workflows/ci.yml`) runs Rust checks and the Windows build
+  (typecheck, `build:ui`, JS syntax checks, Node helper tests,
+  check-locales, full `npm run tauri:build`) on windows-latest, plus a
+  Security & Lint job (gitleaks, actionlint, zizmor, cargo-deny, Tauri
+  audit) on ubuntu-latest. A green local subset is not a substitute for CI on
   Windows-specific code paths.

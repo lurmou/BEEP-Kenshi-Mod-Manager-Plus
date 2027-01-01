@@ -1,5 +1,9 @@
-# Gate 1: Fast local pre-commit checks (< 5s, staged files only).
-# Install once: lefthook install
+# Gate 1: Fast local pre-commit checks (staged files only; the frontend
+# command typechecks and rebuilds the UI core, so it takes longer than
+# the other gates). Install once: lefthook install
+# doublestar: the default gobwas matcher requires ** to span 1+ dirs,
+# which silently skipped renderer-direct files (app.js, index.html).
+glob_matcher: doublestar
 pre-commit:
   parallel: true
   commands:
@@ -11,11 +15,11 @@ pre-commit:
       run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       fail_text: "Run `cargo fmt --manifest-path src-tauri/Cargo.toml` to format Rust code."
     frontend-and-i18n:
-      glob: "{renderer/**/*.{js,json,html},tools/*.js}"
-      run: node tools/test-selection.js && node tools/check-locales.js
+      glob: "{renderer/**/*.{js,ts,json,html,css},tools/**/*.js,vite.config.ts,package.json,tsconfig.json}"
+      run: npm run typecheck && npm run build:ui && node tools/test-selection.js && node tools/check-locales.js
       fail_text: "Frontend selection or i18n integrity test failed."
     shellcheck:
-      glob: "*.sh"
+      glob: "**/*.sh"
       run: shellcheck {staged_files}
       fail_text: "ShellCheck reported issues in staged shell scripts."
     workflow-lint:
