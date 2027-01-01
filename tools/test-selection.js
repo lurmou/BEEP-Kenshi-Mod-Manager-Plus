@@ -1901,3 +1901,156 @@ test('cloneJson deep-copies pack categories/modOrders and passes nullish through
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
   assert.ok(!appJs.includes('cloneJson: (val) => cloneJson(val)'), 'app.js must not inject cloneJson from an undefined global');
 });
+
+// Tag filter must be part of the visible-list decision: board columns hide
+// non-matching cards (board.ts createColumn), so Shift-range/Ctrl+A basis
+// (getVisibleModsInCategory) and locate-and-select must agree with what is
+// rendered, otherwise bulk actions hit invisible mods.
+test('tag filter applies to getVisibleModsInCategory and locate clears it for hidden targets', () => {
+  const { installStatePersistFeature } = require('../renderer/dist/beep-core.cjs').statePersist;
+  const { installDetailPanelFeature } = require('../renderer/dist/beep-core.cjs').detailPanel;
+  global.document = {
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  global.window = {};
+  global.requestAnimationFrame = () => 0;
+
+  const mods = [
+    { filename: 'A.mod', category: 'armor', active: true },
+    { filename: 'B.mod', category: 'armor', active: true },
+    { filename: 'C.mod', category: 'armor', active: true },
+  ];
+  const modTags = { 'A.mod': ['tag-rose'], 'C.mod': ['tag-rose'] };
+  let activeTagFilter = 'tag-rose';
+  const noop = () => {};
+  const statePersist = installStatePersistFeature({
+    getMods: () => mods,
+    getSelectedMod: () => null,
+    setSelectedMod: noop,
+    getSelectedMods: () => new Set(),
+    getLastClickedMod: () => null,
+    setLastClickedMod: noop,
+    getConfig: () => ({}),
+    getCategories: () => [{ id: 'armor', order: 0 }],
+    setCategories: noop,
+    getModCategories: () => ({}),
+    setModCategories: noop,
+    getModOrders: () => ({ armor: ['A.mod', 'B.mod', 'C.mod'] }),
+    setModOrders: noop,
+    getModNotes: () => ({}),
+    setModNotes: noop,
+    getModTagDefs: () => [],
+    setModTagDefs: noop,
+    getModTags: () => modTags,
+    setModTags: noop,
+    getActiveTagFilter: () => activeTagFilter,
+    getIgnoredMods: () => new Set(),
+    setIgnoredMods: noop,
+    getAutoIgnoredTools: () => new Set(),
+    getDuplicatePrimary: () => ({}),
+    getDuplicateAcknowledged: () => ({}),
+    getUncategorizedPinned: () => false,
+    getPinnedUncatSide: () => 'left',
+    getTutorialDismissed: () => true,
+    getHideUncatWarning: () => true,
+    getVerticalLayout: () => false,
+    getMinimizedCategories: () => new Set(),
+    getDetailPanelWidth: () => 0,
+    getPinnedPanelWidth: () => 0,
+    getConflictData: () => null,
+    getConflictsStale: () => false,
+    setConflictsStale: noop,
+    getActiveOnlyFilter: () => false,
+    getBoardFilter: () => 'all',
+    setBoardFilter: noop,
+    getSearchScope: () => 'all',
+    getUncategorizedId: () => 'uncategorized',
+    getMainScreen: () => null,
+    getStatusBar: () => null,
+    getContextMenu: () => null,
+    getModContextMenu: () => null,
+    getTabConflicts: () => null,
+    getGlobalSearchInput: () => null,
+    isActiveSlot: () => true,
+    setModActive: noop,
+    findDepMod: () => null,
+    getBoardFilterContext: () => ({}),
+    updateBoardFilterUI: noop,
+    renderConflictsTab: noop,
+    profileSnapshot: () => null,
+    moveMod: noop,
+    hideContextMenu: noop,
+    clearDetailBackStack: noop,
+    renderColumns: noop,
+  });
+  // Filter on: only rendered cards are in the selection basis.
+  assert.deepStrictEqual(
+    statePersist.getVisibleModsInCategory('armor').map((m) => m.filename),
+    ['A.mod', 'C.mod'],
+  );
+  // Healthy path: no tag filter, full category is visible as before.
+  activeTagFilter = null;
+  assert.deepStrictEqual(
+    statePersist.getVisibleModsInCategory('armor').map((m) => m.filename),
+    ['A.mod', 'B.mod', 'C.mod'],
+  );
+
+  // Locate: a target hidden by the tag filter clears it (same reveal rule
+  // as activeOnly/facet/search); a matching target keeps it.
+  activeTagFilter = 'tag-rose';
+  const detailPanel = installDetailPanelFeature({
+    UNCATEGORIZED: 'uncategorized',
+    getMods: () => mods,
+    getCategories: () => [],
+    setCategories: noop,
+    getModCategories: () => ({}),
+    setModCategories: noop,
+    getModOrders: () => ({}),
+    setModOrders: noop,
+    getModNotes: () => ({}),
+    setModNotes: noop,
+    getSelectedMod: () => null,
+    setSelectedMod: noop,
+    setSelectedMods: noop,
+    setLastClickedMod: noop,
+    getMinimizedCategories: () => new Set(),
+    getActiveOnlyFilter: () => false,
+    setActiveOnlyFilter: noop,
+    getBoardFilter: () => 'all',
+    setBoardFilter: noop,
+    getSearchScope: () => 'all',
+    setSearchScope: noop,
+    getIgnoredMods: () => new Set(),
+    getModTags: () => modTags,
+    getActiveTagFilter: () => activeTagFilter,
+    setActiveTagFilter: (id) => { activeTagFilter = id; },
+    getBoardFilterContext: () => ({}),
+    getVerticalLayout: () => false,
+    getColumnsContainer: () => null,
+    getDetailPanel: () => null,
+    getDetailContent: () => null,
+    activePrimaryMods: () => mods,
+    clearConflictsState: noop,
+    applyCategoriesToMods: noop,
+    sanitizeModOrders: noop,
+    syncModCategories: noop,
+    pushUndo: noop,
+    persistConfig: async () => {},
+    renderColumns: noop,
+    renderConflictsTab: noop,
+    updateActiveOnlyBtn: noop,
+    updateBoardFilterUI: noop,
+    findDepMod: () => undefined,
+    isDepInstalled: () => true,
+    showInputModal: async () => null,
+    showConfirmModal: async () => false,
+    setStatus: noop,
+  });
+  detailPanel.locateAndSelectMod(mods[0], false); // A.mod matches tag-rose
+  assert.strictEqual(activeTagFilter, 'tag-rose', 'matching target keeps the tag filter');
+  detailPanel.locateAndSelectMod(mods[1], false); // B.mod hidden by tag-rose
+  assert.strictEqual(activeTagFilter, null, 'hidden target clears the tag filter');
+});
