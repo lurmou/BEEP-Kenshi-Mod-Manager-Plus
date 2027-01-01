@@ -102,14 +102,9 @@ export function resolveUserCategory(
   let exact = categories.find((c) => normalizeKey(c.name) === targetNorm);
   if (exact) return exact;
 
-  const shortTokens = canonicalName
-    .split(/[,&/]/)
-    .map((s) => normalizeKey(s))
-    .filter((s) => s.length >= 2);
-  exact = categories.find((c) => {
-    const n = normalizeKey(c.name);
-    return shortTokens.some((tok) => n === tok || (tok.length >= 4 && n.includes(tok)));
-  });
+  const segments = canonicalName.split(/[,&/]/);
+  const shortTokens = segments.map((s) => normalizeKey(s)).filter((s) => s.length >= 2);
+  exact = categories.find((c) => shortTokens.includes(normalizeKey(c.name)));
   if (exact) return exact;
 
   // Shortened renames of a multi-word canonical name ("Starts" for
@@ -120,18 +115,50 @@ export function resolveUserCategory(
   // it carries at least one distinctive word — generic fragments alone
   // ("Edits", "Game", "New") must not claim a category.
   const canonicalWords = stemmedWords(canonicalName);
+  const shortened = categories.find((c) => {
+    const userWords = stemmedWords(c.name);
+    if (userWords.length === 0 || userWords.every((w) => GENERIC_CATEGORY_WORDS.has(w))) {
+      return false;
+    }
+    for (let i = 0; i + userWords.length <= canonicalWords.length; i += 1) {
+      if (userWords.every((w, j) => canonicalWords[i + j] === w)) return true;
+    }
+    return false;
+  });
+  if (shortened) return shortened;
+
+  // Decorated names ("01 - Translations", "My Armor Mods") as the weakest
+  // tier: a whole segment must appear as a contiguous whole-word run in
+  // the user name. The previous raw substring test let "Armored Vehicles"
+  // and "Weaponsmith" claim Armor & Weapons, "Not Translations" claim
+  // Translations, and any such weak match listed first shadow a later
+  // exact segment alias ("Graphics Tweaks" over "UI"). A negation word
+  // directly before the run ("Not/No/Anti Translations") rejects it.
+  const segmentWords = segments
+    .map((seg) => rawWords(seg))
+    .filter((words) => words.length > 0 && words.join('').length >= 4);
   return (
     categories.find((c) => {
-      const userWords = stemmedWords(c.name);
-      if (userWords.length === 0 || userWords.every((w) => GENERIC_CATEGORY_WORDS.has(w))) {
+      const userWords = rawWords(c.name);
+      return segmentWords.some((words) => {
+        for (let i = 0; i + words.length <= userWords.length; i += 1) {
+          if (!words.every((w, j) => userWords[i + j] === w)) continue;
+          if (i > 0 && NEGATION_WORDS.has(userWords[i - 1])) continue;
+          return true;
+        }
         return false;
-      }
-      for (let i = 0; i + userWords.length <= canonicalWords.length; i += 1) {
-        if (userWords.every((w, j) => canonicalWords[i + j] === w)) return true;
-      }
-      return false;
+      });
     }) || null
   );
+}
+
+const NEGATION_WORDS = new Set(['not', 'no', 'non', 'anti']);
+
+function rawWords(name: string | null | undefined): string[] {
+  return String(name || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
 }
 
 const GENERIC_CATEGORY_WORDS = new Set(['new', 'game', 'edit', 'addition', 'change']);
