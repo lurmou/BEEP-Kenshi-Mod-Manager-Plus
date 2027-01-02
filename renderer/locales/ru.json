@@ -363,6 +363,7 @@
   "zoneMap.overlapTitle": "Сектор {x},{y} — пересечение:",
   "zoneMap.collisions": "{count} конфликтов",
   "zoneMap.noOverlap": "Без пересечений — моды меняют разные объекты",
+  "zoneMap.unparsedMods": "Не удалось прочитать файл сектора: {mods} — результат пересечений может быть неполным",
   "zoneMap.newSector": "Сектор {x},{y} — новый сектор (без базы)",
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "Добро пожаловать в BEEP Kenshi Mod Manager",
