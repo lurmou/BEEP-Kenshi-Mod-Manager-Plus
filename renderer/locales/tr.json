@@ -363,6 +363,7 @@
   "zoneMap.overlapTitle": "Sektör {x},{y} — çakışma:",
   "zoneMap.collisions": "{count} çakışma",
   "zoneMap.noOverlap": "Ayrık — modlar farklı nesneleri düzenliyor",
+  "zoneMap.unparsedMods": "Sektör dosyası okunamadı: {mods} — çakışma sonucu eksik olabilir",
   "zoneMap.newSector": "Sektör {x},{y} — yeni sektör (temel yok)",
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "BEEP Kenshi Mod Yöneticisi'ne Hoş Geldiniz",
