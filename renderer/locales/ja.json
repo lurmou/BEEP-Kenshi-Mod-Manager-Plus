@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "AI ソートを適用しました（{matched} 件一致）が、一部の項目はスキップされました:\n\n{details}",
   "aiImport.unknownCategoriesLine": "不明なカテゴリ: {list}",
   "aiImport.missingFilesLine": "一致しないファイル名: {list}",
+  "aiImport.unassignedLine": "カテゴリ見出しより前の Mod 行（未適用）: {list}",
   "collection.openInSteam": "Steam で開く",
   "collection.updated": "更新日: {date}",
   "collection.statTotal": "合計 MOD 数",

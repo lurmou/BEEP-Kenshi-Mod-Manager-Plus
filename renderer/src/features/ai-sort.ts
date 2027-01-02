@@ -16,12 +16,15 @@ export interface ParsedAiResponse {
   groups: Map<string, string[]>;
   unknownCategories: string[];
   missing: string[];
+  /** Mod lines seen before any category header, never filed anywhere. */
+  unassigned: string[];
 }
 
 export interface AppliedAiAssignments {
   matched: number;
   missing: string[];
   unknownCategories: string[];
+  unassigned: string[];
 }
 
 export interface AiSortDeps {
@@ -192,6 +195,14 @@ export function parseAiResponseText(
   const groups = new Map<string, string[]>();
   const unknownCategories: string[] = [];
   const missing: string[] = [];
+  // Mod lines before the first header have no category to land in. They
+  // used to be dropped silently: a headerless reply parsed > 0, applied
+  // zero assignments and still reported success. Collect them so the
+  // caller can report them; a name that later appears under a header
+  // (filed, missing or under an unknown category) is already accounted
+  // for there and is filtered out at the end.
+  const unassigned: string[] = [];
+  const seenUnderHeader = new Set<string>();
 
   let currentCatId: string | null = null;
   let currentCatRaw: string | null = null;
@@ -242,9 +253,14 @@ export function parseAiResponseText(
     if (!candidate) continue;
 
     parsed += 1;
-    if (!currentCatRaw) continue;
-
     const mod = modByName.get(candidate) || modByName.get(candidate.toLowerCase());
+    if (!currentCatRaw) {
+      const label = mod ? mod.filename : candidate;
+      if (!unassigned.includes(label)) unassigned.push(label);
+      continue;
+    }
+    seenUnderHeader.add((mod ? mod.filename : candidate).toLowerCase());
+
     if (!mod) {
       if (!missing.includes(candidate)) missing.push(candidate);
       continue;
@@ -256,7 +272,13 @@ export function parseAiResponseText(
     if (!list.includes(mod.filename)) list.push(mod.filename);
   }
 
-  return { parsed, groups, unknownCategories, missing };
+  return {
+    parsed,
+    groups,
+    unknownCategories,
+    missing,
+    unassigned: unassigned.filter((name) => !seenUnderHeader.has(name.toLowerCase())),
+  };
 }
 
 function toonCell(val: unknown): string {
@@ -861,6 +883,7 @@ export function installAiSortFeature(deps: AiSortDeps): AiSortController {
       matched,
       missing: parsed.missing,
       unknownCategories: parsed.unknownCategories,
+      unassigned: parsed.unassigned,
     };
   }
 
@@ -1169,7 +1192,8 @@ export function installAiSortFeature(deps: AiSortDeps): AiSortController {
         modCountEl.textContent = t('modCount', { total: deps.uniqueModCount(), active: activeCount });
       }
 
-      const problems = result.missing.length + result.unknownCategories.length;
+      const problems =
+        result.missing.length + result.unknownCategories.length + result.unassigned.length;
       if (problems === 0) {
         deps.setStatus(t('status.aiApplied', { matched: result.matched }), 'success');
       } else {
@@ -1194,6 +1218,13 @@ export function installAiSortFeature(deps: AiSortDeps): AiSortController {
           lines.push(
             t('aiImport.missingFilesLine', {
               list: result.missing.slice(0, 10).join(', '),
+            }),
+          );
+        }
+        if (result.unassigned.length) {
+          lines.push(
+            t('aiImport.unassignedLine', {
+              list: result.unassigned.slice(0, 10).join(', '),
             }),
           );
         }

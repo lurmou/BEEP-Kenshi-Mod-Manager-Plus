@@ -542,6 +542,32 @@ test('parseAiResponseText accepts drifted category headers and filename forms', 
   assert.deepStrictEqual(r.unknownCategories, ['Nope']);
   assert.deepStrictEqual(r.missing, ['Ghost.mod']);
   assert.strictEqual(r.groups.has('patch'), false);
+
+  // Mod lines before any category header used to vanish: a headerless
+  // reply parsed > 0, applied nothing and still reported success. They
+  // are now reported as unassigned, installed and ghost alike.
+  r = parse('Fix.mod\nKatana.mod\n');
+  assert.strictEqual(r.parsed, 2);
+  assert.strictEqual(r.groups.size, 0);
+  assert.deepStrictEqual(r.unassigned, ['Fix.mod', 'Katana.mod']);
+  r = parse('Ghost.mod\n');
+  assert.deepStrictEqual(r.unassigned, ['Ghost.mod']);
+  assert.deepStrictEqual(r.missing, []);
+  // Preamble lines before a real header are reported, the rest applies.
+  r = parse('Fix.mod\n[Patches]\nKatana.mod\n');
+  assert.deepStrictEqual(r.unassigned, ['Fix.mod']);
+  assert.deepStrictEqual(r.groups.get('patch'), ['Katana.mod']);
+  // A name mentioned in the preamble but filed later is not double
+  // reported; same for a ghost later reported missing under a header.
+  r = parse('Fix.mod\n[Patches]\nFix.mod\n');
+  assert.deepStrictEqual(r.unassigned, []);
+  assert.deepStrictEqual(r.groups.get('patch'), ['Fix.mod']);
+  r = parse('Ghost.mod\n[Patches]\nGhost.mod\n');
+  assert.deepStrictEqual(r.unassigned, []);
+  assert.deepStrictEqual(r.missing, ['Ghost.mod']);
+  // Healthy replies report no unassigned lines.
+  r = parse('[Patches]\nFix.mod\n');
+  assert.deepStrictEqual(r.unassigned, []);
 });
 
 test('getModMenuState computes single, shadowed, and mixed multi-select menu states', () => {

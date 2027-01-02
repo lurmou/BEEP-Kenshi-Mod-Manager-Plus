@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "Ordenação por IA aplicada ({matched} correspondidos), mas algumas entradas foram ignoradas:\n\n{details}",
   "aiImport.unknownCategoriesLine": "Categorias desconhecidas: {list}",
   "aiImport.missingFilesLine": "Arquivos não encontrados: {list}",
+  "aiImport.unassignedLine": "Linhas de mods antes de qualquer cabeçalho de categoria (não aplicadas): {list}",
   "collection.openInSteam": "Abrir no Steam",
   "collection.updated": "Atualizado em {date}",
   "collection.statTotal": "Total de mods",

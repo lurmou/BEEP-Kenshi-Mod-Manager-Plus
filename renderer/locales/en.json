@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "AI Sort applied ({matched} matched), but some entries were skipped:\n\n{details}",
   "aiImport.unknownCategoriesLine": "Unknown categories: {list}",
   "aiImport.missingFilesLine": "Unmatched filenames: {list}",
+  "aiImport.unassignedLine": "Mod lines before any category header (not applied): {list}",
   "collection.openInSteam": "Open in Steam",
   "collection.updated": "Updated {date}",
   "collection.statTotal": "Total Mods",

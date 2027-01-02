@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "Zastosowano Sortowanie AI (dopasowano: {matched}), ale część wpisów pominięto:\n\n{details}",
   "aiImport.unknownCategoriesLine": "Nieznane kategorie: {list}",
   "aiImport.missingFilesLine": "Niedopasowane nazwy plików: {list}",
+  "aiImport.unassignedLine": "Wiersze modów przed nagłówkiem kategorii (niezastosowane): {list}",
   "collection.openInSteam": "Otwórz w Steam",
   "collection.updated": "Zaktualizowano {date}",
   "collection.statTotal": "Wszystkie mody",
