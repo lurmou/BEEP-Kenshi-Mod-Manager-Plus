@@ -368,6 +368,24 @@ fn walk_dir(dir: &Path) -> Vec<String> {
     results
 }
 
+/// First entry per key, preserving order. A mod can contribute several
+/// same-stem .level files (e.g. interiors.level in two subfolders); the
+/// per-file `seen` set resets between them, so one mod can appear twice
+/// in a level hash group. A conflict needs 2+ distinct mods, and each
+/// mod is listed once (first value wins, matching within-file dedupe).
+fn first_per_key<E, K: Eq>(entries: &[E], key: impl Fn(&E) -> K) -> Vec<&E> {
+    let mut seen: Vec<K> = Vec::new();
+    let mut out = Vec::new();
+    for e in entries {
+        let k = key(e);
+        if !seen.contains(&k) {
+            seen.push(k);
+            out.push(e);
+        }
+    }
+    out
+}
+
 fn mods_in_order(entries: &[(&String, usize)]) -> Vec<Value> {
     let mut list: Vec<(String, usize)> = entries
         .iter()
@@ -796,7 +814,10 @@ pub fn detect_conflicts(
         emit_progress("levels", li + 1, level_files.len());
     }
 
-    for (hash, entries) in level_hash_to_mods.iter_in_order() {
+    for (hash, raw_entries) in level_hash_to_mods.iter_in_order() {
+        // One entry per mod: same-stem .level files inside a single mod
+        // must not make the mod conflict with itself.
+        let entries = first_per_key(raw_entries, |(mi, _, _)| *mi);
         if entries.len() < 2 {
             continue;
         }
@@ -826,7 +847,7 @@ pub fn detect_conflicts(
             .to_string();
 
         let mut values = Map::new();
-        for (mi, value, _) in entries {
+        for (mi, value, _) in &entries {
             values.insert(filenames[*mi].clone(), json!(value));
         }
 
@@ -844,7 +865,7 @@ pub fn detect_conflicts(
                 Value::Array(zs.iter().map(|(zx, zy)| json!({ "zx": zx, "zy": zy })).collect())
             }).unwrap_or(Value::Null),
         });
-        for (mi, _, _) in entries {
+        for (mi, _, _) in &entries {
             push_conflict(&mut mod_conflicts, &filenames[*mi], conflict.clone());
         }
     }
@@ -1501,6 +1522,26 @@ mod tests {
         assert_eq!(index.len(), 2);
         assert_eq!(index["id:1-a.mod"].1.len(), 2);
         assert_eq!(index["id:2-b.mod"].1.len(), 1);
+    }
+
+    #[test]
+    fn first_per_key_collapses_same_mod_level_entries() {
+        // Same mod twice (two same-stem .level files, different values):
+        // one entry remains, so the group cannot conflict with itself.
+        let same_mod = vec![(0usize, "1"), (0, "2")];
+        assert_eq!(first_per_key(&same_mod, |(mi, _)| *mi).len(), 1);
+        // Healthy shape: two mods stay two entries, order preserved,
+        // first value per mod wins when a third entry repeats a mod.
+        let mixed = vec![(0usize, "1"), (0, "2"), (1, "3")];
+        let kept: Vec<(usize, &str)> = first_per_key(&mixed, |(mi, _)| *mi)
+            .into_iter()
+            .copied()
+            .collect();
+        assert_eq!(kept, vec![(0, "1"), (1, "3")]);
+        // Empty and single-entry groups are unchanged.
+        let empty: Vec<(usize, &str)> = Vec::new();
+        assert!(first_per_key(&empty, |(mi, _)| *mi).is_empty());
+        assert_eq!(first_per_key(&[(2usize, "x")], |(mi, _)| *mi).len(), 1);
     }
 
     #[test]
