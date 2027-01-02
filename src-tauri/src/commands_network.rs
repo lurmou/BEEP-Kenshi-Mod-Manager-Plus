@@ -763,7 +763,9 @@ fn score_match(dep_stem: &str, candidate_title: &str) -> u32 {
 /// "UI Overhaul" and "Dark UI" in "Dark UI - Updated" strong without those
 /// false positives. CJK text has no spaces to tokenize on, so a multi-char
 /// CJK needle keeps plain substring semantics; a single CJK character is
-/// too broad and must still align to a token.
+/// too broad and must still align to a token. Hangul counts as CJK here:
+/// Korean titles commonly compound without spaces (전투강화팩), so a
+/// multi-syllable needle gets the same substring semantics as Han/kana.
 fn contains_at_token_boundaries(short_norm: &str, long_text: &str) -> bool {
     let long_norm: String = long_text
         .to_lowercase()
@@ -771,7 +773,7 @@ fn contains_at_token_boundaries(short_norm: &str, long_text: &str) -> bool {
         .filter(|c| c.is_alphanumeric())
         .collect();
     let has_cjk = short_norm.chars().any(|c| {
-        matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
+        matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ac00}'..='\u{d7a3}' | '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}')
     });
     if has_cjk && short_norm.chars().count() >= 2 {
         return long_norm.contains(short_norm);
@@ -1212,6 +1214,14 @@ mod tests {
         assert_eq!(score_match("Dark UI", "Dark UI - Updated"), 85);
         assert_eq!(score_match("ReactiveWorld", "Reactive World"), 100);
         assert_eq!(score_match("战斗", "战斗增强包"), 85);
+        // Hangul is CJK too: a multi-syllable Korean needle inside a
+        // spaceless compound title is the same strong match, while a
+        // single syllable stays too broad. Whole-token Korean containment
+        // already scored 85 and must not change.
+        assert_eq!(score_match("전투", "전투강화팩"), 85);
+        assert_eq!(score_match("전", "전투강화팩"), 0);
+        assert_eq!(score_match("전투", "전투 강화"), 85);
+        assert_eq!(score_match("전투", "강화팩"), 0);
         assert_eq!(score_match("Reactive World", "Cute Cat Ears"), 0);
     }
 
