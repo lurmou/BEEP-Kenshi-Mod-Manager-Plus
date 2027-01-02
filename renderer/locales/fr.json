@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "Tri IA appliqué ({matched} correspondances), mais certaines entrées ont été ignorées :\n\n{details}",
   "aiImport.unknownCategoriesLine": "Catégories inconnues : {list}",
   "aiImport.missingFilesLine": "Fichiers non trouvés : {list}",
+  "aiImport.unassignedLine": "Lignes de mods avant tout en-tête de catégorie (non appliquées) : {list}",
   "collection.openInSteam": "Ouvrir dans Steam",
   "collection.updated": "Mis à jour le {date}",
   "collection.statTotal": "Total des mods",

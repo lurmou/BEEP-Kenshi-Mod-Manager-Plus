@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "ИИ-сортировка применена (совпало: {matched}), но часть записей пропущена:\n\n{details}",
   "aiImport.unknownCategoriesLine": "Неизвестные категории: {list}",
   "aiImport.missingFilesLine": "Ненайденные имена файлов: {list}",
+  "aiImport.unassignedLine": "Строки модов до заголовка категории (не применены): {list}",
   "collection.openInSteam": "Открыть в Steam",
   "collection.updated": "Обновлено {date}",
   "collection.statTotal": "Всего модов",

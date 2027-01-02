@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "AI Sıralama uygulandı ({matched} eşleşti), ancak bazı girdiler atlandı:\n\n{details}",
   "aiImport.unknownCategoriesLine": "Bilinmeyen kategoriler: {list}",
   "aiImport.missingFilesLine": "Eşleşmeyen dosya adları: {list}",
+  "aiImport.unassignedLine": "Kategori başlığından önce gelen mod satırları (uygulanmadı): {list}",
   "collection.openInSteam": "Steam'de Aç",
   "collection.updated": "Güncellendi: {date}",
   "collection.statTotal": "Toplam Mod",

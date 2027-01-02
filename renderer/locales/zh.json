@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "已应用 AI 排序（匹配 {matched} 个），以下条目未能匹配：\n\n{details}",
   "aiImport.unknownCategoriesLine": "未识别分类：{list}",
   "aiImport.missingFilesLine": "未找到模组文件：{list}",
+  "aiImport.unassignedLine": "分类标题之前的模组行（未应用）：{list}",
   "collection.openInSteam": "在 Steam 客户端打开",
   "collection.updated": "更新于 {date}",
   "collection.statTotal": "合集模组总数",

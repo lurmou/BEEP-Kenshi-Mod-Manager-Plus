@@ -786,6 +786,7 @@
   "aiImport.partialReportTitle": "KI-Sortierung angewendet ({matched} zugeordnet), aber einige Einträge wurden übersprungen:\n\n{details}",
   "aiImport.unknownCategoriesLine": "Unbekannte Kategorien: {list}",
   "aiImport.missingFilesLine": "Nicht gefundene Dateinamen: {list}",
+  "aiImport.unassignedLine": "Mod-Zeilen vor jeder Kategorie-Überschrift (nicht angewendet): {list}",
   "collection.openInSteam": "In Steam öffnen",
   "collection.updated": "Aktualisiert {date}",
   "collection.statTotal": "Mods gesamt",
