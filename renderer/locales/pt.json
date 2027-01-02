@@ -363,6 +363,7 @@
   "zoneMap.overlapTitle": "Setor {x},{y} — sobreposição:",
   "zoneMap.collisions": "{count} colisões",
   "zoneMap.noOverlap": "Sem sobreposição — os mods editam objetos diferentes",
+  "zoneMap.unparsedMods": "Não foi possível ler o arquivo do setor: {mods} — o resultado de sobreposição pode estar incompleto",
   "zoneMap.newSector": "Setor {x},{y} — novo setor (sem base)",
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "Bem-vindo ao BEEP Kenshi Mod Manager",

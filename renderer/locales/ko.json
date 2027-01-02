@@ -363,6 +363,7 @@
   "zoneMap.overlapTitle": "섹터 {x},{y} — 겹침:",
   "zoneMap.collisions": "충돌 {count}건",
   "zoneMap.noOverlap": "겹침 없음 — 모드가 서로 다른 오브젝트를 편집합니다",
+  "zoneMap.unparsedMods": "섹터 파일을 읽을 수 없습니다: {mods} — 겹침 결과가 불완전할 수 있습니다",
   "zoneMap.newSector": "섹터 {x},{y} — 새 섹터 (기본 데이터 없음)",
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "BEEP Kenshi 모드 매니저에 오신 것을 환영합니다",

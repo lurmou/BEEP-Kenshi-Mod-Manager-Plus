@@ -363,6 +363,7 @@
   "zoneMap.overlapTitle": "Secteur {x},{y} — chevauchement :",
   "zoneMap.collisions": "{count} collisions",
   "zoneMap.noOverlap": "Sans chevauchement — les mods modifient des objets différents",
+  "zoneMap.unparsedMods": "Fichier de secteur illisible : {mods} — le résultat de chevauchement peut être incomplet",
   "zoneMap.newSector": "Secteur {x},{y} — nouveau secteur (sans base)",
   "tutorial.heading": "Beep !",
   "tutorial.welcome": "Bienvenue dans BEEP Kenshi Gestionnaire de Mods",

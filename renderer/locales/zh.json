@@ -352,6 +352,7 @@
   "zoneMap.overlapTitle": "扇区 {x},{y} — 重叠：",
   "zoneMap.collisions": "{count} 处冲突",
   "zoneMap.noOverlap": "无交集 — 各模组改的是不同物体",
+  "zoneMap.unparsedMods": "无法读取扇区文件：{mods} — 交集结果可能不完整",
   "zoneMap.newSector": "扇区 {x},{y} — 新扇区（无原版数据）",
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "欢迎使用 BEEP Kenshi 模组管理器 Plus",
