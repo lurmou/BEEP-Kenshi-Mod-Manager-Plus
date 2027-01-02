@@ -72,7 +72,7 @@ export function cloneJson<T>(value: T): T {
 }
 
 export interface DetailPanelController {
-  syncModpageState: () => void;
+  syncModpageState: (opts?: { deferModpage?: boolean }) => void;
   switchTab: (activeTab: HTMLElement | null) => void;
   switchToTabName: (name: 'details' | 'modpage' | 'tutorial' | 'conflicts' | 'guide' | 'packs' | 'workshop') => void;
   isConflictsTabActive: () => boolean;
@@ -81,7 +81,7 @@ export interface DetailPanelController {
   persistNotesNow: () => Promise<void>;
   clearBackStack: () => void;
   locateAndSelectMod: (targetMod: ModItem | null | undefined, pushHistory?: boolean) => void;
-  updateDetailPanel: () => void;
+  updateDetailPanel: (opts?: { deferModpage?: boolean }) => void;
 }
 
 export function installDetailPanelFeature(deps: DetailPanelDeps): DetailPanelController {
@@ -104,11 +104,29 @@ export function installDetailPanelFeature(deps: DetailPanelDeps): DetailPanelCon
   const getApi = (): Record<string, unknown> =>
     ((window as unknown as { api?: Record<string, unknown> }).api) || {};
 
-  function syncModpageState(): void {
+  let modpageLoadTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function syncModpageState(opts?: { deferModpage?: boolean }): void {
+    if (modpageLoadTimer) {
+      clearTimeout(modpageLoadTimer);
+      modpageLoadTimer = null;
+    }
     const selectedMod = deps.getSelectedMod();
     const modpageActive = Boolean(tabModpage?.classList.contains('active'));
     if (selectedMod && selectedMod.url) {
-      if (modpageActive && modpageView) modpageView.src = selectedMod.url;
+      if (modpageActive && modpageView) {
+        const targetUrl = selectedMod.url;
+        if (opts?.deferModpage) {
+          modpageLoadTimer = setTimeout(() => {
+            modpageLoadTimer = null;
+            if (tabModpage?.classList.contains('active') && deps.getSelectedMod()?.url === targetUrl) {
+              modpageView.src = targetUrl;
+            }
+          }, 150);
+        } else {
+          modpageView.src = targetUrl;
+        }
+      }
       modpageView?.classList.toggle('hidden', !modpageActive);
       modpageEmpty?.classList.add('hidden');
     } else {
@@ -552,7 +570,7 @@ export function installDetailPanelFeature(deps: DetailPanelDeps): DetailPanelCon
     draw();
   }
 
-  function updateDetailPanel(): void {
+  function updateDetailPanel(opts?: { deferModpage?: boolean }): void {
     const detailPanel = deps.getDetailPanel();
     const detailContent = deps.getDetailContent();
     const placeholder = detailPanel?.querySelector('.detail-placeholder');
@@ -562,7 +580,7 @@ export function installDetailPanelFeature(deps: DetailPanelDeps): DetailPanelCon
       placeholder?.classList.remove('hidden');
       detailContent?.classList.add('hidden');
       if (detailNoteInput) detailNoteInput.value = '';
-      syncModpageState();
+      syncModpageState(opts);
       return;
     }
 
@@ -596,7 +614,7 @@ export function installDetailPanelFeature(deps: DetailPanelDeps): DetailPanelCon
       }
     }
 
-    syncModpageState();
+    syncModpageState(opts);
 
     const setText = (id: string, text: string): void => {
       const el = document.getElementById(id);

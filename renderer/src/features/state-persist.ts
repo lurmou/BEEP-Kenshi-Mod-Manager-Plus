@@ -4,11 +4,16 @@
 import { t } from '../lib/i18n';
 import {
   applyBulkActiveState,
+  buildVisualCategoryOrder,
+  classifyBoardKeydown,
+  computeKeyboardNavTarget,
+  computeShiftRange,
   decideBulkToggleTarget,
   dedupePrimaryMods,
   modMatchesFacet,
   modMatchesQuery,
   modMatchesTag,
+  type KeyboardNavDirection,
 } from '../lib/selection';
 import type { AppConfig, CategoryItem, ModFacet, ModFacetContext, ModItem, ModSearchScope, ModTagDef } from '../lib/types';
 
@@ -115,6 +120,8 @@ export interface StatePersistDeps {
   hideContextMenu: () => void;
   clearDetailBackStack: () => void;
   renderColumns: (opts?: { skipScrollRestore?: boolean }) => void;
+  syncSelectionVisuals?: (opts?: { deferModpage?: boolean }) => void;
+  scrollSelectedCardIntoView?: (mod?: ModItem | null) => void;
 }
 
 export interface StatePersistController {
@@ -145,6 +152,7 @@ export interface StatePersistController {
   moveModsBulkToCategory: (targetMods: ModItem[], catId: string) => void;
   clearMultiSelection: () => void;
   selectAllVisibleInCategory: (catId: string | null) => void;
+  navigateSelectionByKey: (direction: KeyboardNavDirection, extendRange?: boolean) => boolean;
   syncModCategories: () => void;
 }
 
@@ -564,6 +572,9 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
   }
 
   function toggleSelectedModsActive(): number {
+    if (deps.getSelectedMods().size === 1 && deps.getSelectedMod()?.shadowed) {
+      return 0;
+    }
     const selected = getSelectedPrimaryMods();
     const target = decideBulkToggleTarget(selected, deps.getIgnoredMods());
     if (target === null) return 0;
@@ -621,26 +632,107 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
     }
   }
 
-  document.addEventListener('keydown', (e) => {
-    if (deps.getMainScreen()?.classList.contains('hidden')) return;
-    if (document.querySelector('.modal-overlay:not(.hidden)')) return;
-    const target = e.target as HTMLElement | null;
-    if (
-      target instanceof HTMLInputElement
-      || target instanceof HTMLTextAreaElement
-      || target instanceof HTMLSelectElement
-      || target?.isContentEditable
-    ) {
-      return;
+  function navigateSelectionByKey(direction: KeyboardNavDirection, extendRange = false): boolean {
+    const minimized = deps.getMinimizedCategories();
+    const visualCatIds = buildVisualCategoryOrder(
+      deps.getCategories(),
+      deps.getUncategorizedId(),
+      deps.getUncategorizedPinned(),
+      deps.getPinnedUncatSide(),
+    ).filter((catId) => !minimized.has(catId));
+
+    const columns = visualCatIds.map((catId) => ({
+      catId,
+      mods: getVisibleModsInCategory(catId),
+    }));
+
+    const target = computeKeyboardNavTarget(columns, deps.getSelectedMod(), direction);
+    if (!target) return false;
+
+    const selectedMods = deps.getSelectedMods();
+    if (extendRange) {
+      const anchor = deps.getLastClickedMod();
+      const visibleFilenames = [...new Set(getVisibleModsInCategory(target.catId).map((m) => m.filename))];
+      if (anchor && visibleFilenames.includes(anchor.filename)) {
+        const range = computeShiftRange(
+          visibleFilenames,
+          anchor.filename,
+          target.mod.filename,
+          selectedMods,
+          false,
+        );
+        selectedMods.clear();
+        for (const fn of range) selectedMods.add(fn);
+        deps.setSelectedMod(target.mod);
+      } else {
+        selectedMods.clear();
+        selectedMods.add(target.mod.filename);
+        deps.setSelectedMod(target.mod);
+        deps.setLastClickedMod(target.mod);
+      }
+    } else {
+      selectedMods.clear();
+      selectedMods.add(target.mod.filename);
+      deps.setSelectedMod(target.mod);
+      deps.setLastClickedMod(target.mod);
     }
 
-    if (e.key === 'Escape') {
-      const contextMenu = deps.getContextMenu();
-      const modContextMenu = deps.getModContextMenu();
-      const menuOpen = Boolean(
-        (contextMenu && !contextMenu.classList.contains('hidden'))
-        || (modContextMenu && !modContextMenu.classList.contains('hidden')),
-      );
+    if (deps.syncSelectionVisuals) {
+      deps.syncSelectionVisuals({ deferModpage: true });
+    } else {
+      deps.clearDetailBackStack();
+      deps.renderColumns();
+    }
+    deps.scrollSelectedCardIntoView?.(target.mod);
+    return true;
+  }
+
+  const KEY_TO_NAV_DIRECTION: Record<string, KeyboardNavDirection> = {
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    Home: 'home',
+    End: 'end',
+  };
+
+  document.addEventListener('keydown', (e) => {
+    const target = e.target as HTMLElement | null;
+    const contextMenu = deps.getContextMenu();
+    const modContextMenu = deps.getModContextMenu();
+    const menuOpen = Boolean(
+      (contextMenu && !contextMenu.classList.contains('hidden'))
+      || (modContextMenu && !modContextMenu.classList.contains('hidden')),
+    );
+    const overlayMenuOpen = menuOpen
+      || Boolean(document.querySelector(
+        '.dropdown:not(.hidden), #board-filter-popover:not(.hidden), #uncat-warning-popover:not(.hidden)',
+      ));
+    const isCardCheckbox = Boolean(
+      target instanceof HTMLInputElement
+      && target.type === 'checkbox'
+      && target.closest('.card-checkbox'),
+    );
+
+    const action = classifyBoardKeydown({
+      mainHidden: Boolean(deps.getMainScreen()?.classList.contains('hidden')),
+      modalOpen: Boolean(document.querySelector('.modal-overlay:not(.hidden), .dynamic-modal-overlay')),
+      overlayMenuOpen,
+      tagName: target?.tagName || '',
+      inputType: target instanceof HTMLInputElement ? target.type : undefined,
+      isCardCheckbox,
+      isContentEditable: Boolean(target?.isContentEditable),
+      role: target?.getAttribute('role') || null,
+      key: e.key,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+      shiftKey: e.shiftKey,
+    });
+
+    if (action === 'none') return;
+
+    if (action === 'escape') {
       if (menuOpen) {
         e.preventDefault();
         deps.hideContextMenu();
@@ -653,17 +745,30 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
       return;
     }
 
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+    if (action === 'select-all') {
       e.preventDefault();
       const targetCat = deps.getLastClickedMod()?.category || deps.getSelectedMod()?.category || null;
       selectAllVisibleInCategory(targetCat);
       return;
     }
 
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === ' ' && deps.getSelectedMods().size > 0) {
-      if (target instanceof HTMLButtonElement) return;
+    if (action === 'nav') {
+      const dir = KEY_TO_NAV_DIRECTION[e.key];
+      if (!dir) return;
+      if (isCardCheckbox && target instanceof HTMLInputElement) {
+        target.blur();
+      }
+      e.preventDefault();
+      navigateSelectionByKey(dir, Boolean(e.shiftKey));
+      return;
+    }
+
+    if (action === 'toggle-active' && deps.getSelectedMods().size > 0) {
       e.preventDefault();
       toggleSelectedModsActive();
+      requestAnimationFrame(() => {
+        deps.scrollSelectedCardIntoView?.(deps.getSelectedMod());
+      });
     }
   });
 
@@ -695,6 +800,7 @@ export function installStatePersistFeature(deps: StatePersistDeps): StatePersist
     moveModsBulkToCategory,
     clearMultiSelection,
     selectAllVisibleInCategory,
+    navigateSelectionByKey,
     syncModCategories,
   };
 }

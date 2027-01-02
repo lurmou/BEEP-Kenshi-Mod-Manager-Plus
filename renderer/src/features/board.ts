@@ -72,7 +72,7 @@ export interface BoardFeatureDeps {
   showContextMenu: (x: number, y: number, catId: string) => void;
   showModContextMenu: (x: number, y: number, mod: ModItem) => void;
   clearDetailBackStack: () => void;
-  updateDetailPanel: () => void;
+  updateDetailPanel: (opts?: { deferModpage?: boolean }) => void;
   updateDepStatus: () => void;
   updateHealthBadge: () => void;
   updateActiveOnlyBtn: () => void;
@@ -91,6 +91,8 @@ export interface BoardController {
   renderColumns: (opts?: { skipScrollRestore?: boolean }) => void;
   reorderCategory: (sourceId: string | null, targetId: string, before: boolean) => void;
   useDuplicateCopy: (mod: ModItem) => Promise<void>;
+  syncSelectionVisuals: (opts?: { deferModpage?: boolean }) => void;
+  scrollSelectedCardIntoView: (targetMod?: ModItem | null) => void;
 }
 
 type AnyApi = Record<string, (...args: unknown[]) => unknown>;
@@ -98,6 +100,7 @@ type AnyApi = Record<string, (...args: unknown[]) => unknown>;
 export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
   const api = () => (window as unknown as { api?: AnyApi }).api;
   let draggingCatId: string | null = null;
+  let scrollRafId: number | null = null;
 
   function highlightLinkedTag(tagId: string | null, tagColor?: string): void {
     document.querySelectorAll<HTMLElement>('.mod-card.tag-linked-highlight').forEach((el) => {
@@ -227,6 +230,7 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
       card.addEventListener('animationend', () => card.classList.remove('mod-placed'), { once: true });
     }
     card.dataset.filename = mod.filename;
+    card.dataset.filepath = mod.filePath || '';
     if (mod.shadowed) card.classList.add('mod-shadowed');
 
     const handle = document.createElement('span');
@@ -244,6 +248,7 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
     if (mod.shadowed) cb.title = t('duplicate.shadowedCheckbox');
     cb.addEventListener('change', (e) => {
       e.stopPropagation();
+      cb.blur();
       const curSelected = deps.getSelectedMods();
       if (curSelected.size > 1 && curSelected.has(mod.filename)) {
         deps.setModsActiveBulk(deps.getSelectedPrimaryMods(), cb.checked);
@@ -442,13 +447,23 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
           }
         }
         if (problems.length > 0) {
+          const depMsg = problems.join('\n');
+          card.dataset.depTitle = depMsg;
           card.classList.add('dep-highlight-red');
-          card.title = [card.title, problems.join('\n')].filter(Boolean).join('\n');
+          card.title = [card.title, depMsg].filter(Boolean).join('\n');
         }
       }
     }
 
     card.addEventListener('click', (e) => {
+      const activeEl = document.activeElement;
+      if (
+        activeEl instanceof HTMLElement
+        && (activeEl.tagName === 'BUTTON'
+          || (activeEl instanceof HTMLInputElement && activeEl.type === 'checkbox'))
+      ) {
+        activeEl.blur();
+      }
       const lastClickedMod = deps.getLastClickedMod();
       const mods = deps.getMods();
       if (e.shiftKey && lastClickedMod) {
@@ -1054,9 +1069,151 @@ export function installBoardFeature(deps: BoardFeatureDeps): BoardController {
     if (deps.getGlobalSearchInput()?.value) deps.applyGlobalSearchFilter();
   }
 
+  function findCardElement(targetMod: ModItem | null | undefined): HTMLElement | null {
+    if (!targetMod) return null;
+    const targetPath = targetMod.filePath || '';
+    const matches = Array.from(document.querySelectorAll<HTMLElement>('.mod-card')).filter(
+      (el) => el.dataset.filename === targetMod.filename,
+    );
+    if (matches.length === 0) return null;
+    return (
+      matches.find((el) => (el.dataset.filepath || '') === targetPath)
+      || matches.find((el) => !el.classList.contains('mod-shadowed'))
+      || matches[0]
+    );
+  }
+
+  function syncSelectionVisuals(opts?: { deferModpage?: boolean }): void {
+    const selectedMods = deps.getSelectedMods();
+    const selectedMod = deps.getSelectedMod();
+    const selectedPath = selectedMod?.filePath || '';
+    const conflictData = deps.getConflictData();
+    const selConflicts = selectedMod && conflictData ? conflictData.modConflicts[selectedMod.filename] : null;
+
+    document.querySelectorAll<HTMLElement>('.mod-card').forEach((card) => {
+      const fn = card.dataset.filename || '';
+      const fp = card.dataset.filepath || '';
+      const isSelected = selectedMods.has(fn)
+        && (selectedMods.size > 1 || !selectedMod || selectedMod.filename !== fn || selectedPath === fp);
+      card.classList.toggle('selected', isSelected);
+
+      card.classList.remove('conflict-highlight-green', 'conflict-highlight-red', 'conflict-highlight-yellow');
+      let conflictTitle = '';
+      if (selectedMod && selConflicts && selectedPath !== fp) {
+        const relationship = deps.getConflictRelationship(selectedMod.filename, fn, selConflicts);
+        if (relationship === 'overwriting') {
+          card.classList.add('conflict-highlight-green');
+          conflictTitle = t('conflicts.relationshipSelectedWins');
+        } else if (relationship === 'overwritten') {
+          card.classList.add('conflict-highlight-red');
+          conflictTitle = t('conflicts.relationshipThisWins');
+        } else if (relationship === 'dead') {
+          card.classList.add('conflict-highlight-yellow');
+          conflictTitle = t('conflicts.relationshipDead');
+        }
+      }
+      const depTitle = card.dataset.depTitle || '';
+      card.title = [conflictTitle, depTitle].filter(Boolean).join('\n');
+    });
+
+    deps.clearDetailBackStack();
+    deps.updateDetailPanel(opts);
+    if (deps.getTabConflicts()?.classList.contains('active')) deps.renderConflictsTab();
+    deps.updateConflictsTabBadge();
+  }
+
+  function scrollSelectedCardIntoView(targetMod?: ModItem | null): void {
+    const mod = targetMod ?? deps.getSelectedMod();
+    if (!mod) return;
+
+    const MARGIN = 10;
+    const keepVisible = (): void => {
+      const card = findCardElement(mod);
+      if (!card) return;
+      const col = card.closest('.category-column') as HTMLElement | null;
+      const modsList = card.closest('.column-mods') as HTMLElement | null;
+      const columnsContainer = deps.getColumnsContainer();
+      const inColumns = Boolean(columnsContainer && columnsContainer.contains(card));
+
+      if (!deps.getVerticalLayout()) {
+        if (col && columnsContainer && columnsContainer.contains(col)) {
+          const cRect = columnsContainer.getBoundingClientRect();
+          const colRect = col.getBoundingClientRect();
+          const maxLeft = Math.max(0, columnsContainer.scrollWidth - columnsContainer.clientWidth);
+          if (colRect.left < cRect.left + MARGIN) {
+            columnsContainer.scrollLeft = Math.max(
+              0,
+              columnsContainer.scrollLeft + (colRect.left - (cRect.left + MARGIN)),
+            );
+          } else if (colRect.right > cRect.right - MARGIN) {
+            columnsContainer.scrollLeft = Math.min(
+              maxLeft,
+              columnsContainer.scrollLeft + (colRect.right - (cRect.right - MARGIN)),
+            );
+          }
+        }
+        if (modsList) {
+          const listRect = modsList.getBoundingClientRect();
+          const cardRect = card.getBoundingClientRect();
+          const maxTop = Math.max(0, modsList.scrollHeight - modsList.clientHeight);
+          if (cardRect.top < listRect.top + MARGIN) {
+            modsList.scrollTop = Math.max(
+              0,
+              modsList.scrollTop + (cardRect.top - (listRect.top + MARGIN)),
+            );
+          } else if (cardRect.bottom > listRect.bottom - MARGIN) {
+            modsList.scrollTop = Math.min(
+              maxTop,
+              modsList.scrollTop + (cardRect.bottom - (listRect.bottom - MARGIN)),
+            );
+          }
+        }
+      } else if (inColumns && columnsContainer) {
+        const cRect = columnsContainer.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const maxTop = Math.max(0, columnsContainer.scrollHeight - columnsContainer.clientHeight);
+        if (cardRect.top < cRect.top + MARGIN) {
+          columnsContainer.scrollTop = Math.max(
+            0,
+            columnsContainer.scrollTop + (cardRect.top - (cRect.top + MARGIN)),
+          );
+        } else if (cardRect.bottom > cRect.bottom - MARGIN) {
+          columnsContainer.scrollTop = Math.min(
+            maxTop,
+            columnsContainer.scrollTop + (cardRect.bottom - (cRect.bottom - MARGIN)),
+          );
+        }
+      } else if (modsList) {
+        const listRect = modsList.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const maxTop = Math.max(0, modsList.scrollHeight - modsList.clientHeight);
+        if (cardRect.top < listRect.top + MARGIN) {
+          modsList.scrollTop = Math.max(
+            0,
+            modsList.scrollTop + (cardRect.top - (listRect.top + MARGIN)),
+          );
+        } else if (cardRect.bottom > listRect.bottom - MARGIN) {
+          modsList.scrollTop = Math.min(
+            maxTop,
+            modsList.scrollTop + (cardRect.bottom - (listRect.bottom - MARGIN)),
+          );
+        }
+      }
+    };
+
+    keepVisible();
+    if (scrollRafId !== null) cancelAnimationFrame(scrollRafId);
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      keepVisible();
+    });
+  }
+
   return {
     renderColumns,
     reorderCategory,
     useDuplicateCopy,
+    syncSelectionVisuals,
+    scrollSelectedCardIntoView,
   };
 }

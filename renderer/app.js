@@ -539,6 +539,8 @@ const statePersistController = window.BeepStatePersist.installStatePersistFeatur
   hideContextMenu: () => hideContextMenu(),
   clearDetailBackStack: () => detailPanelController.clearBackStack(),
   renderColumns: (opts) => renderColumns(opts),
+  syncSelectionVisuals: (opts) => boardController.syncSelectionVisuals(opts),
+  scrollSelectedCardIntoView: (mod) => boardController.scrollSelectedCardIntoView(mod),
 });
 
 const {
@@ -630,7 +632,7 @@ const boardController = window.BeepBoard.installBoardFeature({
   showContextMenu: (x, y, catId) => showContextMenu(x, y, catId),
   showModContextMenu: (x, y, mod) => showModContextMenu(x, y, mod),
   clearDetailBackStack: () => detailPanelController.clearBackStack(),
-  updateDetailPanel: () => updateDetailPanel(),
+  updateDetailPanel: (opts) => updateDetailPanel(opts),
   updateDepStatus: () => updateDepStatus(),
   updateHealthBadge: () => updateHealthBadge(),
   updateActiveOnlyBtn: () => updateActiveOnlyBtn(),
@@ -1090,8 +1092,8 @@ function persistNotesNow() {
 function locateAndSelectMod(targetMod, pushHistory = true) {
   detailPanelController.locateAndSelectMod(targetMod, pushHistory);
 }
-function updateDetailPanel() {
-  detailPanelController.updateDetailPanel();
+function updateDetailPanel(opts) {
+  detailPanelController.updateDetailPanel(opts);
 }
 
 // ===== AI Sort & Quick Sort (migrated to renderer/src/features/ai-sort.ts) =====

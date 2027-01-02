@@ -28,6 +28,10 @@ const {
   modMatchesTag,
   toggleModTagBulk,
   clearModTagsBulk,
+  modSelectionKey,
+  buildVisualCategoryOrder,
+  computeKeyboardNavTarget,
+  classifyBoardKeydown,
 } = require('../renderer/selection-helpers.js');
 const {
   classifyModsForQuickSort,
@@ -1935,7 +1939,12 @@ test('cloneJson deep-copies pack categories/modOrders and passes nullish through
 test('tag filter applies to getVisibleModsInCategory and locate clears it for hidden targets', () => {
   const { installStatePersistFeature } = require('../renderer/dist/beep-core.cjs').statePersist;
   const { installDetailPanelFeature } = require('../renderer/dist/beep-core.cjs').detailPanel;
+  const prevDoc = global.document;
+  const prevWin = global.window;
+  const prevRaf = global.requestAnimationFrame;
+  const prevSetTimeout = global.setTimeout;
   global.document = {
+    documentElement: { lang: '' },
     getElementById: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -1943,6 +1952,8 @@ test('tag filter applies to getVisibleModsInCategory and locate clears it for hi
   };
   global.window = {};
   global.requestAnimationFrame = () => 0;
+  global.setTimeout = () => 0;
+  try {
 
   const mods = [
     { filename: 'A.mod', category: 'armor', active: true },
@@ -2079,4 +2090,211 @@ test('tag filter applies to getVisibleModsInCategory and locate clears it for hi
   assert.strictEqual(activeTagFilter, 'tag-rose', 'matching target keeps the tag filter');
   detailPanel.locateAndSelectMod(mods[1], false); // B.mod hidden by tag-rose
   assert.strictEqual(activeTagFilter, null, 'hidden target clears the tag filter');
+  } finally {
+    if (prevDoc === undefined) delete global.document; else global.document = prevDoc;
+    if (prevWin === undefined) delete global.window; else global.window = prevWin;
+    if (prevRaf === undefined) delete global.requestAnimationFrame; else global.requestAnimationFrame = prevRaf;
+    global.setTimeout = prevSetTimeout;
+  }
+});
+
+test('modSelectionKey uniquely distinguishes duplicate mods by filePath', () => {
+  assert.strictEqual(modSelectionKey(null), '');
+  assert.strictEqual(modSelectionKey(undefined), '');
+  assert.strictEqual(
+    modSelectionKey({ filename: 'a.mod', filePath: 'C:/Mods/a.mod' }),
+    'a.mod\0C:/Mods/a.mod',
+  );
+  assert.notStrictEqual(
+    modSelectionKey({ filename: 'dup.mod', filePath: 'C:/Mods/dup.mod' }),
+    modSelectionKey({ filename: 'dup.mod', filePath: 'C:/Workshop/123/dup.mod' }),
+  );
+});
+
+test('buildVisualCategoryOrder respects category order and pinned uncategorized side', () => {
+  const cats = [
+    { id: 'c2', name: 'B', order: 2 },
+    { id: 'c1', name: 'A', order: 0 },
+    { id: 'c3', name: 'C', order: 1 },
+  ];
+  assert.deepStrictEqual(
+    buildVisualCategoryOrder(cats, 'uncategorized', false, 'left'),
+    ['c1', 'c3', 'c2', 'uncategorized'],
+  );
+  assert.deepStrictEqual(
+    buildVisualCategoryOrder(cats, 'uncategorized', true, 'left'),
+    ['uncategorized', 'c1', 'c3', 'c2'],
+  );
+  assert.deepStrictEqual(
+    buildVisualCategoryOrder(cats, 'uncategorized', true, 'right'),
+    ['c1', 'c3', 'c2', 'uncategorized'],
+  );
+});
+
+test('computeKeyboardNavTarget handles empty board, no selection, hidden selection, clamping, skipping empty columns, and shadowed duplicates', () => {
+  assert.strictEqual(computeKeyboardNavTarget([], null, 'down'), null);
+  assert.strictEqual(
+    computeKeyboardNavTarget([{ catId: 'a', mods: [] }, { catId: 'b', mods: [] }], null, 'down'),
+    null,
+  );
+
+  const dupPrimary = { filename: 'dup.mod', filePath: 'C:/Mods/dup.mod', shadowed: false };
+  const dupShadowed = { filename: 'dup.mod', filePath: 'C:/Workshop/dup.mod', shadowed: true };
+  const columns = [
+    { catId: 'empty0', mods: [] },
+    {
+      catId: 'c1',
+      mods: [
+        { filename: 'a.mod', filePath: 'C:/a.mod' },
+        dupPrimary,
+        dupShadowed,
+        { filename: 'd.mod', filePath: 'C:/d.mod' },
+      ],
+    },
+    { catId: 'empty1', mods: [] },
+    {
+      catId: 'c2',
+      mods: [
+        { filename: 'x.mod', filePath: 'C:/x.mod' },
+        { filename: 'y.mod', filePath: 'C:/y.mod' },
+      ],
+    },
+  ];
+
+  // No selection or hidden selection picks first item of first non-empty column
+  const first = computeKeyboardNavTarget(columns, null, 'down');
+  assert.strictEqual(first.catId, 'c1');
+  assert.strictEqual(first.mod.filename, 'a.mod');
+  assert.strictEqual(first.colIndex, 0);
+  assert.strictEqual(first.rowIndex, 0);
+
+  const hiddenFallback = computeKeyboardNavTarget(
+    columns,
+    { filename: 'filtered-out.mod', filePath: 'C:/filtered.mod' },
+    'right',
+  );
+  assert.strictEqual(hiddenFallback.catId, 'c1');
+  assert.strictEqual(hiddenFallback.mod.filename, 'a.mod');
+
+  // Up/Down clamp at boundaries
+  const upClamped = computeKeyboardNavTarget(columns, columns[1].mods[0], 'up');
+  assert.strictEqual(upClamped.mod.filename, 'a.mod');
+  assert.strictEqual(upClamped.rowIndex, 0);
+
+  const downClamped = computeKeyboardNavTarget(columns, columns[1].mods[3], 'down');
+  assert.strictEqual(downClamped.mod.filename, 'd.mod');
+  assert.strictEqual(downClamped.rowIndex, 3);
+
+  // Duplicate copies navigate distinctly by filePath
+  const toShadowed = computeKeyboardNavTarget(columns, dupPrimary, 'down');
+  assert.strictEqual(toShadowed.mod, dupShadowed);
+  assert.strictEqual(toShadowed.rowIndex, 2);
+
+  const pastShadowed = computeKeyboardNavTarget(columns, dupShadowed, 'down');
+  assert.strictEqual(pastShadowed.mod.filename, 'd.mod');
+  assert.strictEqual(pastShadowed.rowIndex, 3);
+
+  // Home / End jump to first / last in current column
+  const toEnd = computeKeyboardNavTarget(columns, dupPrimary, 'end');
+  assert.strictEqual(toEnd.mod.filename, 'd.mod');
+  assert.strictEqual(toEnd.rowIndex, 3);
+  const toHome = computeKeyboardNavTarget(columns, dupShadowed, 'home');
+  assert.strictEqual(toHome.mod.filename, 'a.mod');
+  assert.strictEqual(toHome.rowIndex, 0);
+
+  // Right skips empty1 and clamps row index (row 3 -> row 1 in c2 of length 2)
+  const rightClamped = computeKeyboardNavTarget(columns, columns[1].mods[3], 'right');
+  assert.strictEqual(rightClamped.catId, 'c2');
+  assert.strictEqual(rightClamped.mod.filename, 'y.mod');
+  assert.strictEqual(rightClamped.colIndex, 1);
+  assert.strictEqual(rightClamped.rowIndex, 1);
+
+  // Right at rightmost column clamps
+  const rightEdge = computeKeyboardNavTarget(columns, columns[3].mods[1], 'right');
+  assert.strictEqual(rightEdge.catId, 'c2');
+  assert.strictEqual(rightEdge.mod.filename, 'y.mod');
+
+  // Left skips empty1 and preserves row index
+  const leftBack = computeKeyboardNavTarget(columns, columns[3].mods[1], 'left');
+  assert.strictEqual(leftBack.catId, 'c1');
+  assert.strictEqual(leftBack.mod, dupPrimary);
+  assert.strictEqual(leftBack.rowIndex, 1);
+
+  // Left at leftmost column clamps
+  const leftEdge = computeKeyboardNavTarget(columns, columns[1].mods[1], 'left');
+  assert.strictEqual(leftEdge.catId, 'c1');
+  assert.strictEqual(leftEdge.mod, dupPrimary);
+});
+
+test('classifyBoardKeydown guards inputs, modals, menus, buttons, and card checkboxes accurately', () => {
+  const base = {
+    mainHidden: false,
+    modalOpen: false,
+    overlayMenuOpen: false,
+    tagName: 'BODY',
+    isCardCheckbox: false,
+    isContentEditable: false,
+    role: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+  };
+
+  // Normal board actions
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowDown' }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowUp' }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowLeft' }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowRight' }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'Home' }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'End' }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowDown', shiftKey: true }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'Home', shiftKey: true }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowLeft', shiftKey: true }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowRight', shiftKey: true }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: ' ' }), 'toggle-active');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'Enter' }), 'toggle-active');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'a', ctrlKey: true }), 'select-all');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'Escape' }), 'escape');
+
+  // Blocked when main screen hidden or modal open
+  assert.strictEqual(classifyBoardKeydown({ ...base, mainHidden: true, key: 'ArrowDown' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, modalOpen: true, key: 'ArrowDown' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, modalOpen: true, key: 'Enter' }), 'none');
+
+  // Open overlay menu blocks nav/toggle/select-all but still allows Escape
+  assert.strictEqual(classifyBoardKeydown({ ...base, overlayMenuOpen: true, key: 'ArrowDown' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, overlayMenuOpen: true, key: 'Enter' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, overlayMenuOpen: true, key: 'Escape' }), 'escape');
+
+  // Text inputs, textareas, selects, contentEditable are never hijacked
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'INPUT', inputType: 'text', key: 'ArrowDown' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'INPUT', inputType: 'text', key: 'Enter' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'TEXTAREA', key: 'ArrowDown' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'SELECT', key: 'ArrowDown' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'DIV', isContentEditable: true, key: 'Enter' }), 'none');
+
+  // Focused card checkbox: arrows nav, Enter toggles, Space deferred to native checkbox (no double toggle)
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'INPUT', inputType: 'checkbox', isCardCheckbox: true, key: 'ArrowDown' }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'INPUT', inputType: 'checkbox', isCardCheckbox: true, key: 'ArrowRight' }), 'nav');
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'INPUT', inputType: 'checkbox', isCardCheckbox: true, key: 'Enter' }), 'toggle-active');
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'INPUT', inputType: 'checkbox', isCardCheckbox: true, key: ' ' }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, tagName: 'INPUT', inputType: 'checkbox', isCardCheckbox: true, key: 'Escape' }), 'escape');
+
+  // Buttons, links, role=button/tab/menuitem do not have Space/Enter hijacked, but arrows can still navigate
+  for (const overrides of [
+    { tagName: 'BUTTON' },
+    { tagName: 'A' },
+    { tagName: 'SPAN', role: 'button' },
+    { tagName: 'BUTTON', role: 'tab' },
+    { tagName: 'DIV', role: 'menuitem' },
+  ]) {
+    assert.strictEqual(classifyBoardKeydown({ ...base, ...overrides, key: ' ' }), 'none');
+    assert.strictEqual(classifyBoardKeydown({ ...base, ...overrides, key: 'Enter' }), 'none');
+  }
+
+  // Modifier keys reject nav / toggle
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowDown', altKey: true }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'ArrowDown', ctrlKey: true }), 'none');
+  assert.strictEqual(classifyBoardKeydown({ ...base, key: 'Enter', shiftKey: true }), 'none');
 });

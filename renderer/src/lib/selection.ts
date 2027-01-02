@@ -1,5 +1,5 @@
 // Pure multi-select, filtering, dependency resolution, and context-menu helpers.
-import type { GlobalModSlot, ModFacet, ModFacetContext, ModItem, ModSearchScope, ModTagDef } from './types';
+import type { CategoryItem, GlobalModSlot, ModFacet, ModFacetContext, ModItem, ModSearchScope, ModTagDef } from './types';
 
 export const MOD_TAG_PRESETS: readonly ModTagDef[] = [
   { id: 'tag-rose', color: '#d65a6a' },
@@ -518,4 +518,190 @@ export function clearModTagsBulk(
     }
   }
   return { next, changedCount };
+}
+
+export type KeyboardNavDirection = 'up' | 'down' | 'left' | 'right' | 'home' | 'end';
+
+export interface BoardNavColumn<T extends ModItem = ModItem> {
+  catId: string;
+  mods: T[];
+}
+
+export interface KeyboardNavResult<T extends ModItem = ModItem> {
+  catId: string;
+  mod: T;
+  colIndex: number;
+  rowIndex: number;
+}
+
+export interface KeyboardGuardContext {
+  mainHidden: boolean;
+  modalOpen: boolean;
+  overlayMenuOpen: boolean;
+  tagName: string;
+  inputType?: string;
+  isCardCheckbox?: boolean;
+  isContentEditable?: boolean;
+  role?: string | null;
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+}
+
+export type BoardKeyAction = 'none' | 'escape' | 'select-all' | 'toggle-active' | 'nav';
+
+export function modSelectionKey(mod: Pick<ModItem, 'filename' | 'filePath'> | null | undefined): string {
+  if (!mod || !mod.filename) return '';
+  return `${mod.filename}\0${mod.filePath || ''}`;
+}
+
+export function buildVisualCategoryOrder(
+  categories: readonly CategoryItem[] | null | undefined,
+  uncategorizedId: string,
+  uncategorizedPinned: boolean,
+  pinnedUncatSide: string,
+): string[] {
+  const sorted = [...(Array.isArray(categories) ? categories : [])]
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .map((c) => c.id);
+  if (uncategorizedPinned && pinnedUncatSide === 'left') {
+    return [uncategorizedId, ...sorted];
+  }
+  return [...sorted, uncategorizedId];
+}
+
+export function computeKeyboardNavTarget<T extends ModItem>(
+  columns: readonly BoardNavColumn<T>[] | null | undefined,
+  currentMod: Pick<ModItem, 'filename' | 'filePath'> | null | undefined,
+  direction: KeyboardNavDirection,
+): KeyboardNavResult<T> | null {
+  const rawColumns: readonly BoardNavColumn<T>[] = Array.isArray(columns) ? columns : [];
+  const nonEmpty = rawColumns.filter(
+    (col) => col && Array.isArray(col.mods) && col.mods.length > 0,
+  );
+  if (nonEmpty.length === 0) return null;
+
+  let curCol = -1;
+  let curRow = -1;
+  if (currentMod && currentMod.filename) {
+    const targetKey = modSelectionKey(currentMod);
+    for (let c = 0; c < nonEmpty.length && curCol < 0; c += 1) {
+      const idx = nonEmpty[c].mods.findIndex((m) => modSelectionKey(m) === targetKey);
+      if (idx >= 0) {
+        curCol = c;
+        curRow = idx;
+      }
+    }
+    if (curCol < 0) {
+      for (let c = 0; c < nonEmpty.length && curCol < 0; c += 1) {
+        const modsInCol = nonEmpty[c].mods;
+        const primaryIdx = modsInCol.findIndex((m) => m.filename === currentMod.filename && !m.shadowed);
+        const anyIdx = primaryIdx >= 0
+          ? primaryIdx
+          : modsInCol.findIndex((m) => m.filename === currentMod.filename);
+        if (anyIdx >= 0) {
+          curCol = c;
+          curRow = anyIdx;
+        }
+      }
+    }
+  }
+
+  if (curCol < 0 || curRow < 0) {
+    return {
+      catId: nonEmpty[0].catId,
+      mod: nonEmpty[0].mods[0],
+      colIndex: 0,
+      rowIndex: 0,
+    };
+  }
+
+  let nextCol = curCol;
+  let nextRow = curRow;
+
+  if (direction === 'up') {
+    nextRow = Math.max(0, curRow - 1);
+  } else if (direction === 'down') {
+    nextRow = Math.min(nonEmpty[curCol].mods.length - 1, curRow + 1);
+  } else if (direction === 'home') {
+    nextRow = 0;
+  } else if (direction === 'end') {
+    nextRow = nonEmpty[curCol].mods.length - 1;
+  } else if (direction === 'left') {
+    nextCol = Math.max(0, curCol - 1);
+    nextRow = Math.min(curRow, nonEmpty[nextCol].mods.length - 1);
+  } else if (direction === 'right') {
+    nextCol = Math.min(nonEmpty.length - 1, curCol + 1);
+    nextRow = Math.min(curRow, nonEmpty[nextCol].mods.length - 1);
+  }
+
+  const targetCol = nonEmpty[nextCol];
+  return {
+    catId: targetCol.catId,
+    mod: targetCol.mods[nextRow],
+    colIndex: nextCol,
+    rowIndex: nextRow,
+  };
+}
+
+export function classifyBoardKeydown(ctx: KeyboardGuardContext): BoardKeyAction {
+  if (ctx.mainHidden || ctx.modalOpen) return 'none';
+
+  const tag = String(ctx.tagName || '').toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || ctx.isContentEditable) {
+    return 'none';
+  }
+
+  const ctrl = Boolean(ctx.ctrlKey);
+  const meta = Boolean(ctx.metaKey);
+  const alt = Boolean(ctx.altKey);
+  const shift = Boolean(ctx.shiftKey);
+  const key = ctx.key;
+  const isNavKey =
+    key === 'ArrowUp'
+    || key === 'ArrowDown'
+    || key === 'ArrowLeft'
+    || key === 'ArrowRight'
+    || key === 'Home'
+    || key === 'End';
+  const isHorizontalNav = key === 'ArrowLeft' || key === 'ArrowRight';
+
+  if (tag === 'INPUT') {
+    if (!ctx.isCardCheckbox) return 'none';
+    if (key === 'Escape') return 'escape';
+    if (ctx.overlayMenuOpen) return 'none';
+    if (!ctrl && !meta && !alt && isNavKey) {
+      return shift && isHorizontalNav ? 'none' : 'nav';
+    }
+    if (!ctrl && !meta && !alt && !shift && key === 'Enter') {
+      return 'toggle-active';
+    }
+    // Space on a focused card checkbox is handled natively by the browser's
+    // checkbox change listener; handling it again here would double-toggle.
+    return 'none';
+  }
+
+  if (key === 'Escape') return 'escape';
+  if (ctx.overlayMenuOpen) return 'none';
+
+  if ((ctrl || meta) && !shift && !alt && key.toLowerCase() === 'a') {
+    return 'select-all';
+  }
+
+  if (!ctrl && !meta && !alt) {
+    if (isNavKey) {
+      return shift && isHorizontalNav ? 'none' : 'nav';
+    }
+    if (!shift && (key === ' ' || key === 'Enter')) {
+      const role = String(ctx.role || '').toLowerCase();
+      if (tag === 'BUTTON' || tag === 'A' || role === 'button' || role === 'tab' || role === 'menuitem') {
+        return 'none';
+      }
+      return 'toggle-active';
+    }
+  }
+
+  return 'none';
 }
