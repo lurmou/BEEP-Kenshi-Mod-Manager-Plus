@@ -363,6 +363,7 @@
   "zoneMap.overlapTitle": "Sector {x},{y} — overlap:",
   "zoneMap.collisions": "{count} collisions",
   "zoneMap.noOverlap": "Disjoint — mods edit different objects",
+  "zoneMap.unparsedMods": "Could not read sector file: {mods} — overlap result may be incomplete",
   "zoneMap.newSector": "Sector {x},{y} — new sector (no base)",
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "Welcome to BEEP Kenshi Mod Manager Plus",
