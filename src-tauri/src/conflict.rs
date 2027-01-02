@@ -1271,6 +1271,7 @@ fn conflict_diff_sector_conflict(
     let v = index_base_paths(&base_paths);
 
     let mut mods_json: Vec<Value> = Vec::new();
+    let mut unparsed_mods: Vec<String> = Vec::new();
     let mut changed_by: BTreeMap<String, Vec<(String, String, String, f64)>> = BTreeMap::new();
 
     for mod_name in &mod_files {
@@ -1280,7 +1281,12 @@ fn conflict_diff_sector_conflict(
             .unwrap_or("");
         let touches = match parse_level_data(Path::new(path), None) {
             Some(t) => t,
-            None => continue,
+            // An unreadable participant is not "no overlap": report it so
+            // the UI cannot present the remaining mods' result as complete.
+            None => {
+                unparsed_mods.push(mod_name.clone());
+                continue;
+            }
         };
         let cs = changeset(&index_zone(&touches), &v);
         for (id, (kind, label, dist)) in &cs.by_id {
@@ -1327,13 +1333,19 @@ fn conflict_diff_sector_conflict(
         })
     });
 
+    let unparsed_count = unparsed_mods.len();
     Some(json!({
         "baseline": true,
         "zx": zx,
         "zy": zy,
         "overlap": overlap,
         "mods": mods_json,
-        "summary": { "overlap": overlap.len(), "modCount": mods_json.len() },
+        "unparsedMods": unparsed_mods,
+        "summary": {
+            "overlap": overlap.len(),
+            "modCount": mod_files.len(),
+            "unparsed": unparsed_count,
+        },
     }))
 }
 
@@ -1501,6 +1513,40 @@ mod tests {
         assert_eq!(index.len(), 2);
         assert_eq!(index["id:1-a.mod"].1.len(), 2);
         assert_eq!(index["id:2-b.mod"].1.len(), 1);
+    }
+
+    #[test]
+    fn sector_conflict_reports_unparseable_participants() {
+        let root = temp_dir("zone-unparsed");
+        // Base sector present so baseline is true; contents are garbage,
+        // which parse_level_data rejects (too short / bad version).
+        let base_dir = root.join("game/data/newland/leveldata/Newwworld");
+        fs::create_dir_all(&base_dir).unwrap();
+        fs::write(base_dir.join("zone.1.2.zone"), b"junk").unwrap();
+        let mut by_mod = Map::new();
+        for name in ["Alpha.mod", "Beta.mod"] {
+            let zone = root.join(name).with_extension("zone");
+            fs::write(&zone, b"junk").unwrap();
+            by_mod.insert(name.to_string(), json!(zone.to_string_lossy()));
+        }
+        let result = conflict_diff_sector_conflict(
+            &by_mod,
+            root.join("game").to_str().unwrap(),
+            1,
+            2,
+        )
+        .expect("two participants and a base sector");
+        // Neither participant parsed: both are named instead of a silent
+        // empty mods list presenting as "no overlap".
+        assert_eq!(result["baseline"], json!(true));
+        assert_eq!(result["mods"].as_array().map(Vec::len), Some(0));
+        assert_eq!(
+            result["unparsedMods"],
+            json!(["Alpha.mod", "Beta.mod"])
+        );
+        assert_eq!(result["summary"]["modCount"], json!(2));
+        assert_eq!(result["summary"]["unparsed"], json!(2));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
