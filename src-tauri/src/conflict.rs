@@ -373,7 +373,7 @@ fn walk_dir(dir: &Path) -> Vec<String> {
 /// per-file `seen` set resets between them, so one mod can appear twice
 /// in a level hash group. A conflict needs 2+ distinct mods, and each
 /// mod is listed once (first value wins, matching within-file dedupe).
-fn first_per_key<'a, E, K: Eq>(entries: &'a [E], key: impl Fn(&E) -> K) -> Vec<&'a E> {
+fn first_per_key<E, K: Eq>(entries: &[E], key: impl Fn(&E) -> K) -> Vec<&E> {
     let mut seen: Vec<K> = Vec::new();
     let mut out = Vec::new();
     for e in entries {
