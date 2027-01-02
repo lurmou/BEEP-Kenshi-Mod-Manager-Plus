@@ -363,6 +363,7 @@
   "zoneMap.overlapTitle": "セクター {x},{y} — 重複:",
   "zoneMap.collisions": "競合 {count} 件",
   "zoneMap.noOverlap": "重複なし — 各MODは異なるオブジェクトを編集しています",
+  "zoneMap.unparsedMods": "セクターファイルを読み取れません: {mods} — 重複結果が不完全な場合があります",
   "zoneMap.newSector": "セクター {x},{y} — 新規セクター（ベースなし）",
   "tutorial.heading": "Beep!",
   "tutorial.welcome": "BEEP Kenshi Mod マネージャーへようこそ",
