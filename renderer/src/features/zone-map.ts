@@ -97,6 +97,7 @@ interface OverlapModEntry {
 interface ConflictSectorDiffResult {
   baseline?: boolean;
   overlap: Array<{ name: string; mods: OverlapModEntry[] }>;
+  unparsedMods?: string[];
   mods: Array<{
     mod: string;
     summary: SectorDiffSummary;
@@ -380,12 +381,22 @@ export function installZoneMapModal(deps: ZoneMapDeps): ZoneMapController {
         ),
         { open: true, caveat: true },
       );
-    } else {
+    } else if (!(d.unparsedMods && d.unparsedMods.length)) {
       const none = document.createElement('div');
       none.className = 'sector-diff-item';
       none.style.paddingLeft = '0';
       none.textContent = t('zoneMap.noOverlap');
       detail.appendChild(none);
+    }
+
+    if (d.unparsedMods && d.unparsedMods.length) {
+      const warn = document.createElement('div');
+      warn.className = 'sector-diff-item';
+      warn.style.paddingLeft = '0';
+      warn.textContent = t('zoneMap.unparsedMods', {
+        mods: d.unparsedMods.map(short).join(', '),
+      });
+      detail.appendChild(warn);
     }
 
     for (const m of d.mods) {
